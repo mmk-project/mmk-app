@@ -1,7 +1,8 @@
 <script setup lang="ts">
-// The top bar and the drawer share the app's mark.
+// The native title bar already shows the mark. Keep it in the drawer and browser.
 // The button draws a window with its side column, filled while the menu's names show (components/SideNav.vue,
 // lib/sidenav.ts).
+import { inTauri } from '@/lib/backend'
 import { useSideNav } from '@/lib/sidenav'
 import { t } from '@/lib/i18n'
 
@@ -30,7 +31,7 @@ const nav = useSideNav()
       </svg>
       <span v-if="dot" absolute top-0.5 right-0.5 size-2 rounded-full bg-accent ring-2 ring-panel aria-hidden="true"></span>
     </button>
-    <span flex items-center gap-2 px-1 text-base font-bold tracking-wide whitespace-nowrap>
+    <span v-if="head || !inTauri" flex items-center gap-2 px-1 text-base font-bold tracking-wide whitespace-nowrap>
       <img src="@/assets/mmk.svg?no-inline" size-6.25 alt="" />
       <span>MMK</span>
     </span>
