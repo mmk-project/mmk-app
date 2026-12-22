@@ -71,9 +71,8 @@ jobs:
           workspaces: . -> target
 
       - run: npm ci
-      - run: npm run type-check
       - run: npm run test:ui
-      # Builds the frontend the app embeds, then the app (release profile, without the dev feature).
+      # Tauri's beforeBuildCommand type-checks and builds the frontend.
       - run: npm run build:release
       - run: npm run test:rust
 

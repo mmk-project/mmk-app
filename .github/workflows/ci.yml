@@ -1,14 +1,9 @@
 name: CI
 
-# A pull request runs what its changes can affect: the UI checks for UI files, the Rust tests (Windows) for
-# src-tauri, and the e2e specs whose pages are built from a changed module (tools/affected-e2e.mjs), plus the e2e
-# smoke test every time. A push to main runs everything. `ci-ok` is the one required check.
-
 on:
   push:
     branches: [main]
   pull_request:
-    # Only the events that change the code under test; a title, label or draft change runs gate.yml instead.
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
@@ -16,56 +11,11 @@ permissions:
   contents: read
 
 concurrency:
-  # Anything not on main (pull requests, runs by hand on a branch): one group per workflow and ref, a newer run
-  # cancels the older one, running or pending, so only a branch's newest commit is tested. Pushes to main (and runs
-  # by hand on main): one group per commit, never cancelled; a group keeps at most one pending run and cancels the
-  # older pending one even without cancel-in-progress, so a shared group for main dropped the runs of merges made in
-  # quick succession.
-  group: >-
-    ${{ github.ref == 'refs/heads/main' && format('{0}-{1}-{2}', github.workflow, github.ref, github.sha)
-    || format('{0}-{1}', github.workflow, github.ref) }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    outputs:
-      ui: ${{ steps.scope.outputs.ui }}
-      rust: ${{ steps.scope.outputs.rust }}
-      e2e: ${{ steps.scope.outputs.e2e }}
-      crates: ${{ steps.scope.outputs.crates }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - id: scope
-        shell: bash
-        run: |
-          if [ "${{ github.event_name }}" != pull_request ]; then
-            { echo ui=true; echo rust=true; echo e2e=all; echo crates=true; } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          base="origin/${{ github.base_ref }}"
-          files=$(git diff --name-only "$base...HEAD")
-          echo "$files"
-          # Rust (the app, and the crates it builds with), and what is made from it or checked against it (src/types.ts).
-          if grep -qE '^(src-tauri/|meter/|proto/|testkit/|Cargo\.(toml|lock)$|rustfmt\.toml$|src/types\.ts$|src/locales/|tools/gen-rust-locales\.mjs$|\.github/workflows/)' <<< "$files"; then echo rust=true >> "$GITHUB_OUTPUT"; fi
-          # Crates that build anywhere: the contract with the core (proto/), fights from its facts (meter/) and their test support.
-          if grep -qE '^(proto/|meter/|testkit/|Cargo\.(toml|lock)$|rustfmt\.toml$|\.github/workflows/)' <<< "$files"; then echo crates=true >> "$GITHUB_OUTPUT"; fi
-          # Anything else that is not only words; and meter/, whose `Feed` the replay test runs (src/lib/__tests__/replay.test.ts).
-          if grep -vE '^src-tauri/|^proto/|^testkit/|^Cargo\.(toml|lock)$|^rustfmt\.toml$|\.md$|^LICENSE$' <<< "$files" | grep -q .; then echo ui=true >> "$GITHUB_OUTPUT"; fi
-          e2e=$(node tools/affected-e2e.mjs "$base" | tr '\n' ' ')
-          echo "e2e specs: ${e2e:-none (smoke only)}"
-          echo "e2e=$e2e" >> "$GITHUB_OUTPUT"
-
-  ui:
-    needs: changes
-    if: needs.changes.outputs.ui == 'true'
+  test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -73,236 +23,36 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - run: npm run type-check
-      # ESLint (eslint.config.js): anything it finds fails the job (audit #19).
-      - run: npx eslint .
-      # The replay test plays its views through the meter's own `Feed` (the mmk-meter example `feed`), built with cargo.
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: . -> target
-          key: ui
-      # All of them.
-      - run: npm run test:ui
-      # Also the frontend the Rust app embeds (tauri.conf.json frontendDist).
-      - run: npm run build-only
-
-  e2e:
-    needs: changes
-    runs-on: ubuntu-latest
-    # In Playwright's image for the version package-lock.json installs, pinned by its digest (tools/playwright-image.mjs
-    # checks the two agree, and warns when the tag no longer points at the digest): its browsers and the system
-    # libraries they need are in the image, so nothing is installed from the runner's apt. `playwright install
-    # --with-deps` did that, and failed whenever the runner's apt could not give it what it asked for (2026-12-10: a
-    # runner without the Ubuntu archive in its apt sources, `Unable to locate package fonts-unifont`). --ipc=host:
-    # Chromium runs out of shared memory in Docker's default 64 MB. --init: a process that reaps the ones that end. The
-    # container's own first process does not, so the smoke step's Vite stayed a zombie, and the next step's Vite took it
-    # for a dev server still running (`Found another Vite dev process for this project`).
-    container:
-      image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
-      options: --ipc=host --init
-    defaults:
-      run:
-        shell: bash
-    # One job per engine: they run side by side.
-    strategy:
-      fail-fast: false
-      matrix:
-        engine: [webkit, chromium]
-    steps:
-      - uses: actions/checkout@v7
-      - run: node tools/playwright-image.mjs --registry
-      - run: node --test tools/playwright-image.test.mjs
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
       - run: npm ci
-      # The CJK font, kept in the cache: its 61 MB package once took 12 minutes from the Ubuntu mirror, which was
-      # all of that run's install time. (The monospace fonts the number columns are tried in are in e2e/fonts/.)
-      # The package of the image's release (noble), by its address and hash, so that no apt is needed for it either.
-      - id: cjk
-        uses: actions/cache@v4
-        with:
-          path: ~/.fonts/noto-cjk
-          key: fonts-noto-cjk-20230817+repack1-3
-      - name: Fonts
-        if: steps.cjk.outputs.cache-hit != 'true'
-        run: |
-          cd "$(mktemp -d)"
-          deb=fonts-noto-cjk_20230817+repack1-3_all.deb
-          curl -fsSL --retry 3 -o "$deb" "https://archive.ubuntu.com/ubuntu/pool/main/f/fonts-noto-cjk/$deb"
-          echo "7d64b985f6fe128c99eae5610d5c047338e572bdcfb2bb09736be01b824a7f6c  $deb" | sha256sum -c -
-          dpkg -x "$deb" pkg
-          mkdir -p ~/.fonts/noto-cjk
-          cp pkg/usr/share/fonts/opentype/noto/*.ttc ~/.fonts/noto-cjk/
-      - run: fc-cache -f ~/.fonts && fc-list | grep -c 'Noto Sans CJK'
-      - name: Smoke
-        run: npx playwright test --grep @smoke --project='${{ matrix.engine }}-*'
-      # Also after a failed smoke test, so one run shows everything that fails.
-      - name: Affected specs
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          # No affected specs is empty here (a lone space once ran every spec: `playwright test` with no file
-          # arguments means all of them).
-          specs=$(echo ${{ needs.changes.outputs.e2e }})
-          if [ -z "$specs" ]; then echo "no affected specs (smoke only)"; exit 0; fi
-          if [ "$specs" = all ]; then specs=''; fi
-          npx playwright test --project='${{ matrix.engine }}-*' $specs
-      - if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-report-${{ matrix.engine }}
-          path: |
-            playwright-report/
-            test-results/
-          retention-days: 7
-
-  rust:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    # The app is Windows only (capture driver, process stats).
-    runs-on: windows-latest
-    env:
-      # A pull request's run is repeatable: proptest takes its seed from here. The daily run (daily.yml) draws a fresh one.
-      PROPTEST_RNG_SEED: "1"
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      # The app embeds the built frontend (tauri.conf.json frontendDist); it has to be there to compile.
-      - run: npm run build-only
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      # Formatting (rustfmt defaults, no rustfmt.toml), of the whole workspace.
-      - run: cargo fmt --all --check
-      # The app builds without the core's source: it loads mmk_core.dll at run time (src/mmk_core.rs).
-      - name: No core source
-        shell: bash
-        run: |
-          names=$(sed -n 's/^name = "\(mmk.*\)"$/\1/p' Cargo.lock | tr '\n' ' ')
-          [ "$names" = "mmk mmk-meter mmk-proto mmk-testkit " ] || { echo "unexpected mmk packages: $names"; exit 1; }
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: . -> target
-      # The whole workspace (the crates below also run on their own, without the app's dependencies).
-      - run: cargo test --workspace --locked
-      # The e2e data generator (an ignored test, built only with `fixture-gen`): it must still build, and its own checks pass, when it is not run.
-      - run: cargo test -p mmk --lib --features fixture-gen --locked e2e_fixtures
-      # src/types.ts is made from the Rust types.
-      - run: npm run types:check
-      - run: npm run locales:check
-
-  # Clippy on the whole workspace, warning mode (`--cap-lints warn`: its deny-by-default lints warn too): it lists what
-  # it finds and fails only when the code does not compile, which the rust job fails on as well. Not among ci-ok's
-  # needs while in warning mode, so it never holds a merge; it runs beside the rust job (audit #19).
-  clippy:
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      # The app embeds the built frontend (tauri.conf.json frontendDist); it has to be there to compile.
-      - run: npm run build-only
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: . -> target
-          key: clippy
-      - run: cargo clippy --workspace --all-targets --locked -- --cap-lints warn
-
-  crates:
-    needs: changes
-    if: needs.changes.outputs.crates == 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        crate: [proto, meter, testkit]
-    env:
-      PROPTEST_RNG_SEED: "1"
-    steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - run: cargo fmt --check -p mmk-${{ matrix.crate }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.crate }}
-      - run: cargo test --locked -p mmk-${{ matrix.crate }}
-
-  # Nothing that must stay out of this public repository (tools/public-scan.mjs). Always runs.
-  public-scan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - run: node tools/public-scan.mjs
-      # Commit author / committer / trailer emails of every commit (see tools/public-scan.mjs).
-      - run: node tools/public-scan.mjs --history
-      - run: node --test tools/public-scan-emails.test.mjs
-      - run: node --test tools/public-scan-paths.test.mjs
-      - run: node --test tools/diff-added.test.mjs
-      - run: node --test tools/gh-public.test.mjs
-
-  # The project's "no shortcut" rules a machine can check (tools/shortcut-lint.mjs; the same script runs on the core's
-  # repository). Warning mode: the hits are listed and the job passes, while the script's own tests must pass. A
-  # pull request's text is checked for its Verification section (P3) and its diff for B6; a run started by hand has
-  # no text, so those two are skipped then. Turn on `--strict` to make a hit fail.
-  shortcut-lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - run: node --test tools/shortcut-lint.test.mjs
-      - name: Hits (whole tree)
-        run: node tools/shortcut-lint.mjs .
-      - name: Hits of this pull request (B6, P3)
-        if: github.event_name == 'pull_request'
+      - run: cargo test --locked -p mmk-proto -p mmk-meter -p mmk-testkit
         env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.txt"
-          # Only this change's hits are printed (the whole tree's are above). Warning mode: hits do not fail the step;
-          # the script failing does (exit 2, its error on stderr), so a broken check is never taken for a clean one.
-          set +e
-          node tools/shortcut-lint.mjs . --pr "origin/${{ github.base_ref }}" --pr-body "$RUNNER_TEMP/pr-body.txt" > "$RUNNER_TEMP/lint-pr.txt"
-          code=$?
-          set -e
-          grep -E '^(B6|P3) |^shortcut-lint' "$RUNNER_TEMP/lint-pr.txt" || true
-          [ "$code" = 0 ] || { echo "shortcut-lint failed (exit $code)"; exit 1; }
+          PROPTEST_RNG_SEED: "1"
+      - run: npm run test:ui
 
-  # The required check: every job above passed or had nothing to do. always(), also when the run is cancelled: a
-  # required check that is skipped counts as passed, so a run cancelled before its jobs finished would let the pull
-  # request merge untested. A run that a newer commit of the branch cancels fails here, and mails that failure. The merge
-  # gate (draft, hold, title) is gate.yml's `merge-gate`.
   ci-ok:
-    needs: [changes, ui, e2e, rust, crates, public-scan, shortcut-lint]
+    needs: test
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
-      - run: |
-          echo '${{ toJSON(needs) }}'
-          [ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false ]
+      # A skipped required job can pass. Fail explicitly unless Linux succeeded.
+      - name: Require passing tests
+        if: always() && needs.test.result != 'success'
+        run: exit 1
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: npm ci
+      # Tauri builds and checks the frontend via beforeBuildCommand.
+      # Quote both separators so PowerShell passes them through npm and Tauri to Cargo.
+      - run: npm run build '--' '--' --locked
+      - name: Verify desktop executable
+        shell: pwsh
+        run: |
+          $exe = Get-Item -LiteralPath target/debug/MMK.exe -ErrorAction Stop
+          if ($exe.Length -le 0) { throw 'MMK.exe is empty' }

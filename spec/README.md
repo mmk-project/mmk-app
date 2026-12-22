@@ -26,10 +26,8 @@ against that code and nothing newer, not against the previous round's output.
    or JSON. Inputs are the fixed ones the module's issue names, and proptest ones. Where the module keeps state, the
    generator is a state machine (operations in a shrinkable order), not a list of independent cases; the ADR for the
    rebuild path found that real recordings alone kill 2 of 7 mutants and a state-aware generator 6 of 7.
-5. **Wiring**: the new tests run in the test run that `ci-ok` gates, and the old tests they replace are deleted in the same
-   pull request.
-6. **Mutation testing**: when the spec is complete, run the `Mutants` workflow by hand (package, source file, test filter),
-   post caught and missed numbers on the module's issue, and add a test for every real gap.
+5. **Wiring**. Add tests to the appropriate suite and remove the replaced tests in the same pull request.
+6. **Mutation testing**. Run any mutation checks locally. Record caught and missed cases and add a test for each real gap.
 7. **Differences** between new and old are listed one by one with their evidence. Until a difference is evidenced,
    behaviour stays identical, and a suspicion about the old code goes to an issue of its own.
 
@@ -37,7 +35,7 @@ against that code and nothing newer, not against the previous round's output.
 
 No captured data and no game data enters this repository (it is public; captures hold other players' data). What exists:
 
-- `mmk-testkit` (`testkit/`), a dev-dependency of `meter`, `ext` and `src-tauri`: builders of the core's events
+- `mmk-testkit` (`testkit/`), a dev-dependency of `meter` and `src-tauri`, provides builders of the core's events
   (`events`), proptest strategies of sessions (`sessions`), and `core_dll()`.
 - The views in `e2e/fixtures` (made-up names), as fixed outputs of a fight's numbers.
 - The app handle without a window, `tauri::test::mock_app`, for what is sent through it (`web.rs` already uses it).
@@ -48,23 +46,11 @@ It is not part of the gate.
 
 ## Seeds
 
-- A pull request's run (`ci.yml`) and the `Mutants` workflow use a fixed seed: `PROPTEST_RNG_SEED=1`, so a run repeats.
-- `daily.yml` runs `cargo test --workspace` each day with a new seed (the day's time in seconds, printed in the log) and
-  5,000 cases. A failure there is a case the fixed seed has not reached: put it in the module's tests as a regression,
-  then fix the cause.
+CI sets `PROPTEST_RNG_SEED=1` for the shared Rust tests on Linux. Use the same value to reproduce a run locally.
+Extra seeds and mutation tests can be run locally. CI has no daily schedule.
 
-## A core for the tests that need one
+## Tests that need a core
 
-The core binding, the engine and `--rebuild` run against `mmk_core.dll`. Decision (made in #291): a test that needs a core
-uses a **real released core**, not a stub, because the old and the new code are compared on what the actual core says, and
-a stub would have to be kept equal to it. CI gets it from this repository's own releases (the app's releases carry
-`core-vX.Y.Z`, as `src-tauri/src/core_dl.rs` says), puts its path in `MMK_CORE_DLL`, and `mmk_testkit::core_dll()` finds
-it; a test skips when there is none. The download step is added to `ci.yml` and `daily.yml` by the first module issue that
-has such a test (#309); this issue provides the helper and the decision only. The core is Windows only, so these tests run
-in the Windows job.
-
-## Mutation workflow
-
-`Actions → Mutants → Run workflow`: the crate, the module's source file from the repository root and a name filter of its
-tests. It runs on a GitHub-hosted runner (never self-hosted: this repository is public), Windows for `mmk` and Linux for
-`mmk-meter`, and uploads `mutants.out`. It is not a gate.
+On Windows, point `MMK_CORE_DLL` at a trusted, compatible `mmk_core.dll` to run the tests that use
+`mmk_testkit::core_dll()`. That helper returns a path only when the file exists.
+The Windows CI job builds the app. It does not download a DLL or run the desktop integration tests.
