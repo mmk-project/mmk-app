@@ -651,8 +651,6 @@ export default {
   'settings.fights.chartStepHint': '細かいほどリソースを使います。',
   'settings.fights.keep': '戦闘記録の保存期間',
   'settings.fights.mergeSummons': '召喚物を主人にまとめる',
-  'settings.fights.estimateTeammateDps': '味方の DPS を推定（実験的機能）',
-  'settings.fights.estimateTeammateDpsHint': '他のプレイヤーのダメージの一部を対象の HP 減少量から推定します。とどめの一撃は実際より低くなる場合があります。',
   'settings.fights.recordField': 'フィールド戦闘も記録',
   'settings.fights.recordFieldHint': 'オフの場合、ダンジョン・アビス・レイドのみ記録します。',
   'settings.fights.showPets': 'ペットを表示',

@@ -652,8 +652,6 @@ export default {
   'settings.fights.chartStepHint': 'Finer uses more resources.',
   'settings.fights.keep': 'Keep fight records',
   'settings.fights.mergeSummons': 'Merge summons into owner',
-  'settings.fights.estimateTeammateDps': 'Estimate teammate DPS (experimental)',
-  'settings.fights.estimateTeammateDpsHint': 'Some damage by other players is estimated from target HP loss. Finishing blows may be understated.',
   'settings.fights.recordField': 'Record field fights',
   'settings.fights.recordFieldHint': 'When off, only dungeons, abyss and raids are recorded.',
   'settings.fights.showPets': 'Show pets',

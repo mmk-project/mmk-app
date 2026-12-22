@@ -239,14 +239,6 @@ impl crate::notify::Sink for InApp {
     }
 }
 
-pub fn reset_meter(app: &AppHandle) {
-    if let Some(hub) = app.try_state::<Hub>() {
-        *hub.pending.lock() = None;
-        hub.window.lock().invalidate();
-        hub.web.lock().invalidate();
-    }
-}
-
 /// Send a meter view to the window now, and to web clients at their pace. Like web clients, the
 /// window mostly gets the end of the timelines only.
 pub fn emit_meter(app: &AppHandle, v: MeterView) {
@@ -351,9 +343,7 @@ async fn tick(app: AppHandle) {
     loop {
         every.tick().await;
         let hub = app.state::<Hub>();
-        // A scope reset must wait for an already dequeued update to be published.
-        let mut pending = hub.pending.lock();
-        let Some(v) = pending.take() else {
+        let Some(v) = hub.pending.lock().take() else {
             continue;
         };
         let u = Update::of(hub.web.lock().pack(v));

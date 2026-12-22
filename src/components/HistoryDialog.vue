@@ -75,9 +75,7 @@ async function remove() {
   try {
     const n = await api.deleteFights(ids)
     if (meter.viewingId !== null && ids.includes(meter.viewingId)) meter.follow()
-    const scope = meter.scopeVersion
-    const list = await api.fights()
-    if (scope === meter.scopeVersion) meter.history = list
+    meter.history = await api.fights()
     picked.value = new Set()
     // The fight going on is never deleted (it may have become so since it was picked).
     report(n < ids.length ? t('history.deletedNExceptLive', { n }) : t('history.deletedN', { n }))
@@ -142,7 +140,7 @@ const BOX = 'size-5 shrink-0 grid place-items-center rounded border border-line-
               <span v-if="e.current" role="img" :aria-label="t('history.live')" mr-1>🔴</span>{{ when(e.start) }} {{ names.zoneName(e.zone) }}
             </span>
             <small text-xs text-muted truncate font-mono>
-              {{ dur(e.duration) }}<template v-if="e.actors"> · {{ compact(e.total) }} · {{ t('common.peopleN', { n: e.actors }) }}</template><template v-if="e.player"> · {{ e.player }}</template>
+              {{ dur(e.duration) }} · {{ compact(e.total) }} · {{ t('common.peopleN', { n: e.actors }) }}<template v-if="e.player"> · {{ e.player }}</template>
             </small>
           </button>
           <button v-if="!viewer" type="button" class="btn-icon" :disabled="busy" :title="t('history.exportJson')" :aria-label="t('history.exportOne', { time: when(e.start) })" @click="save(e.id)">

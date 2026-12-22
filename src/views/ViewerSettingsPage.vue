@@ -136,7 +136,7 @@ const scanning = ref(false)
         <SettingRow :title="t('settings.fights.smoothing')" :hint="t('common.notFinerThanDps')">
           <Select v-model="smoothSecs" :options="SMOOTH" :label="t('settings.fights.smoothing')" w-40 />
         </SettingRow>
-        <SettingRow v-if="app.config?.estimateTeammateDps" :title="t('common.summaryCardsCountOnly')" toggle>
+        <SettingRow :title="t('common.summaryCardsCountOnly')" toggle>
           <Toggle v-model="prefs.personal" :label="t('common.summaryCardsCountOnly')" />
         </SettingRow>
         <SettingRow :title="t('viewerSettings.dpsChartZoom')">

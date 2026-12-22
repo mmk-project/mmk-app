@@ -638,8 +638,6 @@ const zhTW = {
   'settings.fights.chartStepHint': '越細越耗資源。',
   'settings.fights.keep': '戰鬥紀錄保留',
   'settings.fights.mergeSummons': '召喚物併入主人',
-  'settings.fights.estimateTeammateDps': '隊友 DPS 推算（實驗性）',
-  'settings.fights.estimateTeammateDpsHint': '部分其他玩家的傷害由目標失血量推算，尾刀可能偏低。',
   'settings.fights.recordField': '記錄野外戰鬥',
   'settings.fights.recordFieldHint': '關閉時只記錄副本、深淵與團隊副本。',
   'settings.fights.showPets': '列出寵物',

@@ -29,11 +29,7 @@ export async function createWeb(): Promise<Backend> {
   if (session && !session.ok && session.status !== 401) report('web.session')(new Error(`HTTP ${session.status}`))
 
   const handlers = new Map<string, Set<(payload: unknown) => void>>()
-  let scopeRevision = 0
-  const fire = (name: string, payload: unknown) => {
-    if (name === 'config' || name === 'prefs') scopeRevision++
-    handlers.get(name)?.forEach((h) => h(payload))
-  }
+  const fire = (name: string, payload: unknown) => handlers.get(name)?.forEach((h) => h(payload))
 
   // After a dropped connection the browser reconnects by itself; what changed meanwhile (a fight
   // that ended, say) is fetched again, as events may not come until the next hit. A browser may also
@@ -137,13 +133,11 @@ export async function createWeb(): Promise<Backend> {
       fire('problems-missed', null)
       // Notices sent while away.
       fire('notices', null)
-      const scope = scopeRevision
       const history = await invoke<{ id: number; current: boolean }[]>('fights')
-      if (scope !== scopeRevision) return
       fire('history', history)
       const cur = history.find((h) => h.current)
       const v = await invoke<Tail | null>('fight', { id: cur?.id ?? 0 })
-      if (scope === scopeRevision && v) fire('meter', v)
+      if (v) fire('meter', v)
     } catch (e) {
       // The next reconnect tries again.
       report('web.meter')(e)
