@@ -508,6 +508,7 @@ impl Engine {
             crate::progress::Book::new(crate::progress::load(&store.progress(), store.found()));
         tracker.chat = crate::chat::ChatBook::load(store.dir(), store.found());
         tracker.fights.keep = KEEP_IN_MEMORY;
+        tracker.fights.keep_hits();
         tracker.fights.number_from(store.first_id());
         tracker.fights.set_recording(true);
         // Who is who as any profile of the service kept it last: the connection it names tells whose it is again.
@@ -1237,7 +1238,8 @@ impl Ctx {
                 last_status = Instant::now();
                 let usage = sampler.sample();
                 let (in_combat, fight, idle) = {
-                    let tracker = self.tracker.lock();
+                    let mut tracker = self.tracker.lock();
+                    history.release_saved_hits(&mut tracker.fights);
                     (
                         in_combat(&tracker.fights.current, tracker.fights.idle, unix_now()),
                         tracker.fights.current.id,

@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { statLines, best, buildFight, folded, gaps, hitKindRates, perSecond, rotation, skillRows, spanOf, spanSecs, stats, type Naming } from '@/lib/analysis'
-import type { ActorView, MeterView, TimelineDetail } from '@/types'
+import { smooth, smoothPoints } from '@/lib/series'
+import { chartActors, liveParty, skillRates } from '@/lib/party'
+import { groupAverage, analysisRows, inRange, statLines, best, buildFight, folded, gaps, hitKindRates, perSecond, rotation, skillRows, spanOf, spanSecs, stats, type Naming } from '@/lib/analysis'
+import type { ActorSeries, ActorView, MeterView, TimelineDetail } from '@/types'
 import { detailStamp, healthRange } from '@/lib/detail'
 
 const actor = (id: number, over: Partial<ActorView> = {}): ActorView => ({
@@ -24,12 +27,20 @@ const view: MeterView = {
   timeline: [], hitTimeline: [], zone: null, breaks: [[2, 5]], breaksLeftOut: 0, personalOnly: false,
   actors: [a1, a2],
 }
+it('refreshes a snapshot when a teammate is identified after the last hit', () => {
+  const stamp = detailStamp(view)
+  for (const info of [{ name: 'ally' }, { job: 17 }, { pet: [3, 1] as [number, number] }]) {
+    expect(detailStamp({ ...view, actors: [a1, { ...a2, ...info }] })).not.toBe(stamp)
+  }
+})
+
 it('shares boss observations across actors and clips the selection at the replay cursor', () => {
   const health = [0, 10, 12, 32].map((t, i) => ({ t, target: 9, kind: 1, current: ['100', '80', '90', '0'][i]!, maximum: null, unreadable: false }))
   const v = { ...view, health: health.slice(-1), healthCount: 4 }
   expect(detailStamp(v)).not.toBe(detailStamp({ ...v, healthCount: 6 }))
   expect(detailStamp(v, 12)).not.toBe(detailStamp(v, 10))
-  expect(detailStamp(v)).toBe(detailStamp({ ...v, actors: [a2] }))
+  expect(detailStamp(v)).not.toBe(detailStamp({ ...v, actors: [a2] }))
+  expect(detailStamp(v, 12, [0, 1])).not.toBe(detailStamp(v, 12, [1, 2]))
   expect(healthRange(health, [10, 12])).toEqual([[health[1], health[2]]])
   expect(healthRange(health, null)).toEqual([[health[0], health[3]]])
   expect(healthRange(health, [10, 12], 11)).toEqual([[health[1], health[1]]])
@@ -130,12 +141,20 @@ describe('gaps', () => {
 })
 
 describe('best', () => {
-  it('finds the k points with the most damage', () => {
-    expect(best([1, 5, 5, 1, 9, 0], [0, 6], 2)).toEqual({ at: 1, dmg: 10 })
-    expect(best([1, 5, 5, 1, 9, 0], [3, 6], 2)).toEqual({ at: 3, dmg: 10 })
-    // A span shorter than k: all of it.
-    expect(best([1, 5, 5], [0, 3], 10)).toEqual({ at: 0, dmg: 11 })
-    expect(best([0, 0], [0, 2], 1)).toBeNull()
+  it('retains the selected duration for a short best interval', () => {
+    const f = fight()
+    f.selection = { duration: 6, from: .2, to: 1.45, best: [.2, 100], byActor: [] }
+    expect(best(f, null, 1.25, 100)?.secs).toBe(1.25)
+  })
+  it('uses the exact team, individual and folded ten-second windows', () => {
+    const f = fight()
+    f.selection = { duration: 30, from: 1, to: 27, best: [12, 99], byActor: [[1, [1.2, 30], [3.5, 44]]] }
+    const me = f.actors.find(w => w.id === 1)!
+    expect(best(f, null, 26, 100)).toEqual({ from: 12, secs: 10, dps: 9.9 })
+    expect(best(f, me, 26, 31)).toEqual({ from: 1.2, secs: 10, dps: 3 })
+    expect(best(f, { ...me, parts: [me] }, 26, 44)).toEqual({ from: 3.5, secs: 10, dps: 4.4 })
+    expect(best(f, null, 3, 11)).toEqual({ from: 1, secs: 3, dps: 11 / 3 })
+    expect(best(f, null, 3, 0)).toBeNull()
   })
 })
 
@@ -216,9 +235,18 @@ describe('rotation', () => {
 })
 
 describe('perSecond', () => {
-  it('averages around each point', () => {
+  it('uses the same trailing window at every replay cursor', () => {
+    const values = new Float64Array([0, 3, 0, 3])
+    for (const step of [0.1, 0.5, 1, 2]) for (const seconds of [0.25, 0.5, 1, 3, 5]) {
+      const k = smoothPoints(seconds, step)
+      const expected = smooth([...values], k, 1 / step)
+      for (let n = 1; n <= values.length; n++)
+        expect([...perSecond(values, n, step, k)]).toEqual(expected.slice(0, n))
+    }
+  })
+  it('never depends on future points', () => {
     expect([...perSecond([0, 3, 0, 3], 4, 1, 1)]).toEqual([0, 3, 0, 3])
-    expect([...perSecond([0, 3, 0, 3], 4, 1, 3)]).toEqual([1.5, 1, 2, 1.5])
+    expect([...perSecond([0, 3, 0, 3], 4, 1, 3)]).toEqual([0, 1.5, 1, 2])
     expect([...perSecond([2, 2], 2, 0.5, 1)]).toEqual([4, 4])
   })
 })
@@ -284,4 +312,142 @@ it('sums player counts before division, respects the span, and leaves empty or u
   delete d.actors[0]!.kinds
   const missing = buildFight(d, view, [a1], naming)!
   expect(statLines(missing, null, [0, 2], 1).rapid.every(Number.isNaN)).toBe(true)
+})
+
+describe('exact selection', () => {
+  it('keeps boundary hits in one adjacent span and includes every hit at the fight end', () => {
+    expect(inRange(5, [0, 5], 10)).toBe(false)
+    expect(inRange(5, [5, 10], 10)).toBe(true)
+    expect(inRange(10, [5, 10], 10)).toBe(true)
+    expect(inRange(10, [5, 10], 11)).toBe(false)
+    expect(inRange(10, [10, 10], 10)).toBe(false)
+    expect(spanOf({ S: 1, n: 11, duration: 10 }, 0, 10)).toEqual([0, 11])
+  })
+  it('uses only counted hits and casts and divides by the exact seconds', () => {
+    const d: TimelineDetail = { ...detail, selection: {
+      from: 0.2, to: 1.5, duration: 6, best: [0.2, 20], byActor: [[1, [0.2, 20], null]],
+      actors: [{ id: 1, kinds: [[1, 1, 0, 0]], skills: [{ id: 10, total: 20, points: [[1, 20, 1, 1]] }] }, { id: 2, kinds: [], skills: [] }],
+    } }
+    const f = buildFight(d, { ...view, timeline: [99, 200] }, [a1, a2], naming, true)!
+    const span = spanOf(f, 0.2, 1.5)
+    const s = stats(f, null, span, false)
+    expect([s.dmg, s.hits, s.crit, s.rapid]).toEqual([20, 1, 1, 1])
+    expect(s.dps).toBeCloseTo(20 / 1.3)
+    expect(s.best).toEqual({ from: 0.2, secs: 1.3, dps: 20 / 1.3 })
+    expect(skillRows(f, null, span, false).map(r => [r.dmg, r.uses])).toEqual([[20, 0]])
+  })
+})
+
+describe('complete party before display limits', () => {
+  const player = (id: number, total = 150) => actor(id, { kind: id === 1 ? 'self' : 'player', total, hits: 3, crits: 2, rapid: 1, dps: total, share: total / 800, timeline: [total], hitTimeline: [[3, 2, 3, 1, 0, 0]] })
+  const pet = (id: number, owner: number, total = 50) => actor(id, { kind: 'pet', pet: [70, owner], total, hits: 2, rapid: 2, dps: total, share: total / 800, timeline: [total], hitTimeline: [[2, 0, 0, 0, 0, 0]] })
+  const roster = [1, 2, 3, 4].flatMap(id => [player(id), pet(id + 10, id)])
+  const v = { ...view, actors: roster, total: 800, duration: 1, actorCount: 8 }
+  const series = (a: ActorView): ActorSeries => ({ id: a.id, actor: a, kinds: a.kind === 'pet' ? undefined : [[0, 1, 0, 0]], skills: [{ id: a.id, points: [[0, a.total, a.hits, a.crits]], total: a.total }] })
+  it('charts just the configured leaders and self, even below rank 32', () => {
+    const actors = [...Array.from({length:32}, (_, i) => player(20+i,100)), player(2,80),pet(3,2,70),player(1,5)]
+    for (const fold of [true, false]) {
+      const { rows, groups } = liveParty({ ...v,actors }, fold, false)
+      const lines = chartActors(rows, groups.find(a => a.kind === 'self')!, 1)
+      expect(lines.map(a => a.id)).toEqual([fold ? 2 : 20, 1])
+      expect(lines[0]!.total).toBe(fold ? 150 : 100)
+    }
+    expect(chartActors(roster, roster[0]!, 1)).toHaveLength(1)
+  })
+
+  it('uses 4 or 8 groups in comparison curves without changing team damage or flag eligibility', () => {
+    const f = buildFight({ ...detail, actors: roster.map(series) }, v, roster, naming)!
+    const merged = folded(f, true)
+    const separate = folded(f, false)
+    expect([groupAverage(f, merged, 1)[0], groupAverage(f, separate, 1)[0]]).toEqual([200, 100])
+    expect(stats(f, merged[0]!, [0, 1], true, merged)).toMatchObject({ hits: 5, dmg: 200, dps: 200, crit: 2/3, rapid: 1/3 })
+    const a = liveParty(v, true, false)
+    const b = liveParty(v, false, false)
+    expect(a.groups[0]).toMatchObject({ total: 200, dps: 200, share: .25, hits: 5, ratedHits: 3, timeline: [200], hitTimeline: [[3,2,3,1,0,0]] })
+    expect(a.groups[0]!.parts?.map(p => p.id)).toEqual([1, 11])
+    expect([a.groups.length, b.groups.length, b.rows.length]).toEqual([4,8,4])
+    expect(b.rows[0]!.share).toBe(150/800)
+    expect(b.groups.reduce((n, a) => n + a.total, 0)).toBe(800)
+    expect(roster[0]!.total).toBe(150)
+  })
+  it('admits a group above the live cap, keeps unowned summons and companions separate', () => {
+    const actors = [...Array.from({length:32}, (_, i) => player(20+i, 100)), player(1, 80), pet(3, 1, 60), pet(4, 999, 15), actor(6,{ kind:'companion', total:10 })]
+    const a = liveParty({ ...v, actors, total: 3365 }, true, true)
+    expect(a.rows).toHaveLength(32)
+    expect(a.rows[0]).toMatchObject({ id:1, total:140 })
+    expect(a.groups.slice(-2).map(p=>p.id)).toEqual([4,6])
+    expect(a.groups.reduce((n,p)=>n+p.total,0)).toBe(3365)
+  })
+  it('ranks a source at 201 first within the selection with its own skills', () => {
+    const actors = Array.from({length:201}, (_,i) => player(i+1, i===200 ? 1 : 20))
+    const selected = actors.map(a => series({ ...a, total: a.id===201 ? 1 : 0 }))
+    const f = buildFight({ step:1, actors:actors.map(series), actorsLeftOut:0, selection:{ duration:20, from:0, to:1, best:[0,1], byActor:[], actors:selected } }, { ...view, actorCount:201 }, actors, naming, true)!
+    const all = folded(f, true)
+    expect(analysisRows(all).map(a => a.id)).toHaveLength(200)
+    expect(analysisRows(all)[0]!.id).toBe(201)
+    expect(skillRows(f, all[0]!, [0,1], false)[0]).toMatchObject({ dmg:1, ownerId:201 })
+    expect(groupAverage(f, all, 1)[0]).toBe(1/201)
+  })
+})
+
+it.each([3, 86, 88, 102, 106, 123, 200])('keeps full actor and skill totals in recorded fight %i', id => {
+  // A fixture's last *playback* frame can end earlier than its saved summary.
+  const { detail: d, summary } = JSON.parse(readFileSync(`e2e/fixtures/${id}.json`, 'utf8'))
+  const actors = (d as TimelineDetail).actors.map(a => a.actor!)
+  const v = { ...view, actors, actorCount: actors.length, duration: summary.duration, total: summary.total }
+  const f = buildFight(d, v, actors, naming)!
+  const span = [0, f.n] as const
+  const team = stats(f, null, span, true)
+  expect([team.dmg, team.hits]).toEqual([summary.total, summary.hits])
+  expect(team.dps).toBeCloseTo(summary.total / summary.duration)
+  const skills = skillRows(f, null, span, true)
+  expect(skills.reduce((n, s) => n + s.dmg, 0)).toBe(summary.total)
+  expect(skills.reduce((n, s) => n + s.hits, 0)).toBe(summary.hits)
+  for (const fold of [false, true]) {
+    const groups = folded(f, fold)
+    const live = liveParty(v, fold, true)
+    const a = groups.find(a => a.self)!
+    const me = live.groups.find(a => a.kind === 'self')!
+    const mine = stats(f, a, span, true, groups)
+    expect(mine.dmg).toBe(me.total)
+    expect(mine.dps).toBeCloseTo(me.dps)
+    expect(live.groups.reduce((n, p) => n + p.total, 0)).toBe(summary.total)
+    expect(live.groups.length).toBe(groups.length)
+    if (id === 88) {
+      expect(team.dmg).toBe(81_426_280)
+      expect(mine.dps).toBeCloseTo(fold ? 493_596.21 : 493_434.06, 2)
+    }
+    if (fold && (id === 102 || id === 106)) {
+      expect(me.total - me.parts![0]!.total).toBe(id === 102 ? 12695 : 14286)
+    }
+  }
+})
+
+it('keeps the hit count but leaves rates blank when only a non-critical pet lands in a selection', () => {
+  const pet = actor(3, { kind: 'pet', pet: [7, 1] })
+  const d: TimelineDetail = { ...detail, selection: { duration:6, from:1, to:2, best:[1,9], byActor:[],
+    actors: [{ id: 1, kinds: [], skills: [] }, { id: 3, skills: [{ id: 20, total: 9, points: [[1,9,1,0]] }] }] } }
+  const f = buildFight(d, { ...view, actorCount: 5 }, [a1, pet], naming, true)!
+  const groups = folded(f, true)
+  expect(f.count).toBe(2)
+  expect(stats(f, groups[0]!, [1,2], false, groups)).toMatchObject({ hits:1, dmg:9, crit:null, rapid:null, of:1 })
+})
+
+it('preserves landed zero damage skills and leaves their shares undefined', () => {
+  const { detail: d, summary } = JSON.parse(readFileSync('e2e/fixtures/3.json', 'utf8'))
+  const actors = (d as TimelineDetail).actors.map(a => a.actor!)
+  const f = buildFight(d, { ...view, actors, duration: summary.duration }, actors, naming)!
+  const me = f.actors.find(a => a.self)!
+  const span = [60, 61] as const
+  const rows = skillRows(f, me, span, false)
+  expect(rows.map(r => r.ids[0]).sort()).toEqual([100110, 100145, 100340])
+  expect(rows.every(r => r.hits === 1 && r.dmg === 0 && r.share === null)).toBe(true)
+  expect(stats(f, me, span, false)).toMatchObject({ dmg: 0, hits: 3, crit: 1/3 })
+  expect(stats(fight(), null, [2,3], false)).toMatchObject({ dmg: 0, dps: 0, share: null })
+})
+
+it('only counts player flags on individual skill rows', () => {
+  const counts = { hits: 10, crits: 3, powerful: 10, rapid: 2, double: 1 }
+  for (const role of ['self','player'] as const) expect(skillRates(role,counts)).toEqual([.3,1,.2,.1])
+  for (const role of ['companion','pet'] as const) expect(skillRates(role,counts)).toEqual([.3,null,null,null])
 })

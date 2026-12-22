@@ -13,7 +13,7 @@ import SkillBars from '@/components/analysis/SkillBars.vue'
 import StatTiles from '@/components/analysis/StatTiles.vue'
 import PersonalOnlyNote from '@/components/PersonalOnlyNote.vue'
 import TrendChart from '@/components/analysis/TrendChart.vue'
-import { buildFight, folded, sideText, rotation, skillRows, spanOf, spanSecs, statLines, stats, type SkillRow, type Span } from '@/lib/analysis'
+import { analysisRows, buildFight, folded, sideText, rotation, skillRows, spanOf, selectedSeconds, statLines, stats, type SkillRow, type Span } from '@/lib/analysis'
 import { api } from '@/lib/backend'
 import type { TimeView, ValueView } from '@/lib/chart/view'
 import { bossHealth, detailActors, detailFrom, detailStamp, healthRange, healthText, joinDetail } from '@/lib/detail'
@@ -25,7 +25,7 @@ import { theme } from '@/lib/theme'
 import { useMeterStore } from '@/stores/meter'
 import { useNamesStore } from '@/stores/names'
 import { usePrefsStore } from '@/stores/prefs'
-import type { HitLog, Msg, TimelineDetail } from '@/types'
+import type { HitLog, MeterView, Msg, TimelineDetail } from '@/types'
 import { host, N, own, t, type Key } from '@/lib/i18n'
 
 const meter = useMeterStore()
@@ -35,6 +35,8 @@ const router = useRouter()
 useEscape(() => router.push({ name: 'meter' }))
 
 const detail = shallowRef<TimelineDetail | null>(null)
+const snapshot = shallowRef<{ view: MeterView; at?: number } | null>(null)
+const range = ref<[number, number] | null>(null)
 let loaded = ''
 let generation = 0
 let loading = false
@@ -45,21 +47,23 @@ async function load(more = false) {
   if (!v || loading) return
   const request = generation
   const at = meter.replay?.id === v.id ? meter.replay.at : undefined
-  const stamp = detailStamp(v, at)
+  const requested = range.value
+  const stamp = detailStamp(v, at, requested)
   if (stamp === loaded) return
   loading = true
   try {
     let d: TimelineDetail | null
     if (at != null) {
       // A fight played again: as it stood at the time shown.
-      d = await api.replayDetail(v.id, at)
+      d = await api.replayDetail(v.id, at, requested)
     } else {
       const old = more ? detail.value : null
       const from = detailFrom(old)
-      d = await api.fightDetail(v.id, from, detailActors(old))
-      if (d && from !== undefined) d = joinDetail(old, d) ?? (await api.fightDetail(v.id))
+      d = await api.fightDetail(v.id, from, detailActors(old), requested)
+      if (d && from !== undefined && generation === request) d = joinDetail(old, d) ?? (await api.fightDetail(v.id, undefined, undefined, requested))
     }
     if (generation === request && meter.view?.id === v.id) {
+      snapshot.value = { view: v, at }
       detail.value = d
       loaded = stamp
     }
@@ -72,25 +76,38 @@ function resetDetail() {
   loading = false
   loaded = ''
   detail.value = null
+  snapshot.value = null
   void load()
 }
+watch(() => meter.view?.id, () => (range.value = null))
 watch([() => meter.view?.id, () => meter.view?.step, () => meter.replay?.id], resetDetail, { immediate: true })
+function refreshDetail() {
+  generation++
+  loading = false
+  loaded = ''
+  void load(true)
+}
+watch(range, () => {
+  if (!detail.value && loading && !range.value) return
+  refreshDetail()
+})
 watch(() => meter.replay?.at, (at, before) => {
-  if (at != null && before != null && at < before) resetDetail()
+  if (at == null || before == null) return
+  if (at < before) resetDetail()
+  else if (!meter.replay?.playing) refreshDetail()
 })
 // A live fight, or one played again, is reloaded about once a second while it changes.
 useIntervalFn(() => {
   if (meter.viewingId === null || meter.replay) void load(true)
 }, 1000)
 
-const fight = computed(() => {
+function build(selected: boolean) {
   const d = detail.value
-  const v = meter.view
+  const v = snapshot.value?.view
   if (!d || !v || !d.actors.length) return null
-  // Pets too, also when the meter leaves them out: the list counts them in their owners, or on their own. And
-  // those past the most the view sends, from the detail.
-  const inView = new Set(v.actors.map((a) => a.id))
-  const all = [...v.actors, ...d.actors.flatMap((a) => (a.actor && !inView.has(a.id) ? [a.actor] : []))]
+  // The detail carries the identities and exact casts at the same cursor as the hits.
+  const inView = new Map(v.actors.map(a => [a.id, a]))
+  const all = d.actors.flatMap(a => (d.selection ? a.actor : inView.get(a.id)) ?? a.actor ?? [])
   const colors = actorColors(all, meter.isSelf, theme())
   return buildFight(d, v, all, {
     actorName: names.actorName,
@@ -99,12 +116,15 @@ const fight = computed(() => {
     isSelf: meter.isSelf,
     jobName: names.jobName,
     other: theme().other,
-  })
-})
+  }, selected)
+}
+const chart = computed(() => build(false))
+const fight = computed(() => detail.value?.selection?.actors ? build(true) : chart.value)
 /** Pets counted in their owners (設定 › 顯示). */
 const fold = computed(() => prefs.foldPets)
 /** The actors as listed: with their pets when folded. */
 const list = computed(() => (fight.value ? folded(fight.value, fold.value) : []))
+const rows = computed(() => analysisRows(list.value))
 const find = (id: number | null) => (id === null ? null : (list.value.find((w) => w.id === id) ?? fight.value?.actors.find((w) => w.id === id) ?? null))
 
 /** One player's id, or null for our whole side. Starts at the player picked on the meter, else our own. */
@@ -114,7 +134,14 @@ const who = computed(() => find(whoId.value))
 /** Players ticked to compare on the DPS chart. */
 const compareIds = ref<number[]>([])
 watch(() => meter.view?.id, () => (compareIds.value = []))
-const compare = computed(() => compareIds.value.map(find).filter((w) => w !== null))
+const chartList = computed(() => {
+  if (!chart.value || chart.value === fight.value) return list.value
+  // Rank on the selection, but draw every leader across the full timeline.
+  const groups = new Map(folded(chart.value, fold.value).map(w => [w.id, w]))
+  return list.value.map(w => groups.get(w.id)!)
+})
+const chartActor = (id: number | null) => chartList.value.find(w => w.id === id) ?? chart.value?.actors.find(w => w.id === id) ?? null
+const compare = computed(() => compareIds.value.map(chartActor).filter((w) => w !== null))
 // Until the fight is known, and when the player left the list (pets hidden, another fight): our own
 // character, else everyone.
 watch(
@@ -127,21 +154,23 @@ watch(
   { immediate: true },
 )
 
-/** Seconds picked on the DPS chart; null for the whole fight. */
-const range = ref<[number, number] | null>(null)
+/** Applied bounds and the statistics arrive in one response, including after a seek. */
+const applied = computed<[number, number] | null>(() => {
+  const s = detail.value?.selection
+  return s ? (s.actors ? [s.from, s.to] : null) : range.value
+})
 const health = computed(() => bossHealth(detail.value?.health, names.bosses))
 const trendHealth = computed(() =>
-  healthRange(health.value, range.value, meter.replay?.at)
+  healthRange(health.value, applied.value, snapshot.value?.at)
     .map(([first, last]) => `${names.targetName(last.target, last.kind)} ${healthText(first) || '—'} → ${healthText(last)}`)
     .join(' · '),
 )
-watch(() => meter.view?.id, () => (range.value = null))
 const span = computed<Span>(() => {
   const f = fight.value
   if (!f) return [0, 0]
-  return range.value ? spanOf(f, range.value[0], range.value[1]) : [0, f.n]
+  return applied.value ? spanOf(f, ...applied.value) : [0, f.n]
 })
-const whole = computed(() => !range.value)
+const whole = computed(() => !applied.value)
 /** Seconds the time charts show (zoomed into), or null for all; one for them all. */
 const view = ref<TimeView | null>(null)
 /** Values the DPS chart and the hits show (zoomed into), each its own, or null for their scale. */
@@ -169,7 +198,8 @@ const skills = computed(() => (fight.value ? skillRows(fight.value, who.value, s
 const savedHits = shallowRef<HitLog | null>(null)
 const hitLog = computed(() => {
   const log = savedHits.value
-  const at = meter.replay?.at
+  // A seek moves the playback clock before its detail arrives.
+  const at = snapshot.value?.at
   return log && at != null ? hitsAt(log, at) : log
 })
 const hitNote = ref<Msg | ''>('')
@@ -179,7 +209,7 @@ watch(
   async () => {
     const v = meter.view,
       w = who.value
-    const key = v && w ? `${v.id}:${(w.parts ?? [w]).map((p) => p.id).join(',')}` : ''
+    const key = v && w ? `${v.id}:${(w.parts ?? [w]).map((p) => p.id).sort((a, b) => a - b).join(',')}` : ''
     if (key === hitsFor) return
     hitsFor = key
     savedHits.value = null
@@ -210,7 +240,7 @@ const nameOf = computed(() => {
 const lanes = computed(() => (who.value ? rotation(who.value) : []))
 /** What the fight's lists and marks leave out (meter/src/view.rs, fight.rs), said where they are shown. */
 const leftOut = computed(() => ({
-  actors: detail.value?.actorsLeftOut ?? 0,
+  actors: (detail.value?.actorsLeftOut ?? 0) + list.value.length - rows.value.length,
   breaks: meter.view?.breaksLeftOut ?? 0,
   // The timeline draws the uses of the one picked (not its pets': `folded` keeps its own `uses`).
   casts: who.value?.actor.castsLeftOut ?? 0,
@@ -232,7 +262,11 @@ function pickSkill(r: SkillRow) {
   tab.value = 'hits'
 }
 
-const rangeText = computed(() => range.value && `${dur(range.value[0])}–${dur(range.value[1])}`)
+function clock(t: number) {
+  const ms = Math.round(t * 1000)
+  return dur(Math.floor(ms / 1000)) + (ms % 1000 ? '.' + String(ms % 1000).padStart(3, '0').replace(/0+$/, '') : '')
+}
+const rangeText = computed(() => range.value && (applied.value ?? range.value).map(clock).join('–'))
 const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.value && !fight.value ? t('analysis.noSkillData') : t('common.loading')))
 </script>
 
@@ -259,8 +293,8 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
             <i v-if="who" shrink-0 size-2 rounded-full :style="{ background: who.color }"></i>
             <select v-model="whoId" data-change-player :aria-label="t('analysis.changePlayer')" :title="who ? who.name + ' ' + whoNote : side" class="bg-panel text-strong max-w-36 min-w-0 truncate">
               <option :value="null">{{ t('analysis.team') }}</option>
-              <option v-for="w in list" :key="w.id" :value="w.id">{{ w.name }}</option>
-              <option v-if="who && !list.includes(who)" :value="who.id">{{ who.name }}</option>
+              <option v-for="w in rows" :key="w.id" :value="w.id">{{ w.name }}</option>
+              <option v-if="who && !rows.includes(who)" :value="who.id">{{ who.name }}</option>
             </select>
             <button v-if="who" type="button" class="btn-ghost" shrink-0 px-1 :aria-label="t('analysis.clearTeam')" :title="t('analysis.clearTeam')" @click="whoId = null">×</button>
             <span v-if="range && tab !== 'trend'" class="hint" whitespace-nowrap>{{ rangeText }}</span>
@@ -275,8 +309,9 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
               <TrendChart
                 :aria-label="t('analysis.dpsTrend')"
                 flex-1
-                :fight="fight"
-                :who="who"
+                :fight="chart!"
+                :groups="chartList"
+                :who="chartActor(whoId)"
                 :compare="compare"
                 :range="range"
                 :best="numbers?.best ?? null"
@@ -318,7 +353,7 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
               :who="who"
               :log="hitLog"
               :health="health"
-              :range="range"
+              :range="applied"
               :name-of="nameOf"
               :skill="hitSkill"
               :view="view"
@@ -346,7 +381,7 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
 
       <section v-if="tab === 'trend'" class="card" flex flex-col min-w-0 overflow-hidden>
         <div data-ranking :aria-label="t('meter.damageRanking')" overflow-auto min-h-0 flex-1>
-          <RosterTable v-model:focus="whoId" v-model:compare="compareIds" :fight="fight" :list="list" :side="side" :span="span" :secs="spanSecs(fight, span)" />
+          <RosterTable v-model:focus="whoId" v-model:compare="compareIds" :fight="fight" :list="rows" :side="side" :span="span" :secs="selectedSeconds(fight, span) || 1" />
           <p v-if="leftOut.actors" class="hint" px-2 py-1 data-left-out>{{ t('analysis.actorsLeftOut', { n: fmt(leftOut.actors) }) }}</p>
         </div>
       </section>

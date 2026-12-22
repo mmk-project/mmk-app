@@ -18,6 +18,14 @@ pub const MAX_EFFECTS: usize = 20_000;
 pub struct HitView {
     /// Seconds since the fight's first hit.
     pub t: f64,
+    /// A delayed hit is first visible at this replay cursor, still plotted at t.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub visible_at: Option<f64>,
+    /// Before a late correction its skill was unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub corrected_at: Option<f64>,
     /// Place among the record's events: tells apart what came before it at the same time.
     pub seq: u32,
     pub src: u64,
@@ -117,6 +125,9 @@ pub fn hit_log(
     let mut has_effects = false;
     let mut effects_left_out = 0u32;
     let mut id_changes = vec![];
+    let mut cursor = f64::MIN;
+    let mut delayed = HashMap::new();
+    let mut corrected = HashMap::new();
     // Effects already on as the fight started (in the snapshot) count from its first event.
     let all = snapshot
         .iter()
@@ -124,8 +135,17 @@ pub fn hit_log(
         .map(|e| (0, e, false))
         .chain(events.iter().enumerate().map(|(i, e)| (i as u32, e, true)));
     for (i, e, counted) in all {
+        if counted {
+            cursor = cursor.max(record::time(e).unwrap_or(cursor));
+        }
         match &e.kind {
-            Some(Kind::IdChanged(x)) => id_changes.push((x.t, x.old, x.new)),
+            Some(Kind::IdChanged(x)) => id_changes.push((cursor, x.old, x.new)),
+            Some(Kind::Hit(h)) if cursor > h.t => {
+                delayed.insert(h.seq, cursor);
+            }
+            Some(Kind::HitCorrected(h)) => {
+                corrected.entry(h.seq).or_insert(cursor);
+            }
             Some(Kind::Effect(x)) => {
                 has_effects = true;
                 match open.get(&(x.entity, x.instance)) {
@@ -177,6 +197,12 @@ pub fn hit_log(
     for (t, _, _) in &mut id_changes {
         *t -= t0;
     }
+    let mut who = who.clone();
+    for &(_, old, new) in &id_changes {
+        if who.remove(&old) {
+            who.insert(new);
+        }
+    }
     let log = fight.hits.as_deref().unwrap_or_default();
     let tables = game.and_then(|g| g.calc.as_ref()).map(CalcData::from);
     let no_slots = BTreeMap::new();
@@ -192,7 +218,9 @@ pub fn hit_log(
         .map(|((h, &seq), &(attack, defence))| {
             let mut v = HitView {
                 // Match the observation clock exactly. Rounding up can select future health.
-                t: h.t - t0,
+                t: (h.t - t0).max(0.),
+                visible_at: delayed.get(&h.seq).map(|t| t - t0),
+                corrected_at: corrected.get(&h.seq).filter(|&&t| t > h.t).map(|t| t - t0),
                 seq,
                 src: h.src,
                 dst: h.dst,
@@ -429,6 +457,26 @@ mod tests {
     }
 
     #[test]
+    fn replay_hit_visibility_follows_delivery_and_skill_correction() {
+        let evs = [
+            hit(1, 10., 1, 5, 50, 0, 0),
+            hit(2, 20., 2, 5, 60, 0, 0),
+            hit(3, 19., 1, 0, 70, 0, 0),
+            hit(4, 21., 2, 5, 10, 0, 0),
+            ev(Kind::HitCorrected(wire::HitCorrected {
+                seq: 3,
+                source: crate::source_of(6),
+            })),
+        ];
+        let log = hit_log(&[], &bytes(&evs), 20., &HashSet::from([1]), None).unwrap();
+        let h = &log.hits[1];
+        assert_eq!(
+            (h.t, h.visible_at, h.corrected_at, h.skill),
+            (9., Some(10.), Some(11.), 6)
+        );
+    }
+
+    #[test]
     fn hits_and_the_effects_around_them() {
         let evs = vec![
             effect(10.0, 9, 1),
@@ -460,6 +508,8 @@ mod tests {
         let log = hit_log(&[], &bytes(&evs), 20.0, &HashSet::from([1]), None).unwrap();
         let view = |t, seq, skill, amount, crit, tags: &[&str]| HitView {
             t,
+            visible_at: None,
+            corrected_at: None,
             seq,
             src: 1,
             dst: 9,

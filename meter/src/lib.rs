@@ -9,6 +9,7 @@ mod fight;
 pub mod hits;
 pub mod record;
 mod roster;
+pub mod selection;
 pub mod view;
 
 pub use fight::{ActorStats, Fight, Hit, SkillStats};
@@ -398,7 +399,7 @@ impl Fights {
                     if boss && (waited || again) {
                         c.closed |= self.split();
                     }
-                    self.ours_last = Some(h.t);
+                    self.ours_last = Some(self.ours_last.map_or(h.t, |last| last.max(h.t)));
                     self.boss_hit |= boss;
                     if let Some(k) = kind.filter(|k| self.field_bosses.contains(k)) {
                         self.field_bosses_hit.insert(h.dst);
@@ -424,7 +425,7 @@ impl Fights {
                 self.take_lead(h.t);
                 let going = self.keeps_going(h);
                 self.current.hit(h);
-                if first || going {
+                if first || (going && h.t > self.current.active) {
                     self.current.active = h.t;
                 }
                 c.updated = true;

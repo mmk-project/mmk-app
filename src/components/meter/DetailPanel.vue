@@ -3,6 +3,8 @@
 import { computed } from 'vue'
 import IconOrSlot from '@/components/IconOrSlot.vue'
 import { compact, fmt, pct } from '@/lib/format'
+import { skillRates } from '@/lib/party'
+import type { ActorView } from '@/types'
 import { useMeterStore } from '@/stores/meter'
 import { useNamesStore } from '@/stores/names'
 import { N, t } from '@/lib/i18n'
@@ -12,22 +14,22 @@ const HEADS = [N('common.skill'), N('common.damage'), N('common.share'), N('mete
 const meter = useMeterStore()
 const names = useNamesStore()
 const actor = computed(() => meter.selectedActor)
-// Without a selected actor, everyone in the ranking is summed.
-const sources = computed(() => (actor.value ? [actor.value] : meter.actors))
+// Always keep the skill's real caster, including sources outside the visible ranking.
+const sources = computed(() => actor.value ? actor.value.parts ?? [actor.value] : meter.view?.actors ?? [])
 const leftOut = computed(() => sources.value.reduce((sum, actor) => sum + actor.skillsLeftOut, 0))
 
 const rows = computed(() => {
   const list = sources.value
-  const total = list.reduce((sum, actor) => sum + actor.total, 0) || 1
+  const total = list.reduce((sum, actor) => sum + actor.total, 0)
   // Variants of one skill share its name; show them as one row.
-  const m = new Map<string, { name: string; color: string; owner: string; total: number; hits: number; crits: number; powerful: number; rapid: number; double: number; max: number; slot?: string; icon?: string }>()
+  const m = new Map<string, { kind: ActorView['kind']; name: string; color: string; owner: string; total: number; hits: number; crits: number; powerful: number; rapid: number; double: number; max: number; slot?: string; icon?: string }>()
   // Kept apart per actor, so each row has one owner.
   for (const a of list)
     for (const s of a.skills) {
       const name = names.skillName(s.id)
       const key = `${a.id}:${name}`
       const g = m.get(key)
-      if (!g) m.set(key, { name, color: meter.colorOf(a), owner: names.actorName(a), total: s.total, hits: s.hits, crits: s.crits, powerful: s.powerful, rapid: s.rapid, double: s.double, max: s.max, slot: names.skillSlot(s.id), icon: names.skillIcon(s.id) })
+      if (!g) m.set(key, { kind: a.kind, name, color: meter.colorOf(a), owner: names.actorName(a), total: s.total, hits: s.hits, crits: s.crits, powerful: s.powerful, rapid: s.rapid, double: s.double, max: s.max, slot: names.skillSlot(s.id), icon: names.skillIcon(s.id) })
       else {
         g.slot ??= names.skillSlot(s.id)
         g.icon ??= names.skillIcon(s.id)
@@ -53,8 +55,8 @@ const rows = computed(() => {
       total: s.total,
       width: (s.total / top) * 100 + '%',
       amount: fmt(s.total),
-      share: pct(s.total / total),
-      extra: [fmt(s.hits), ...[s.crits, s.powerful, s.rapid, s.double].map((n) => (s.hits ? pct(n / s.hits) : '—')), compact(s.total / s.hits), compact(s.max)],
+      share: total ? pct(s.total / total) : '—',
+      extra: [fmt(s.hits), ...skillRates(s.kind, s).map(pct), compact(s.total / s.hits), compact(s.max)],
     }))
 })
 

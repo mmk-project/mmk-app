@@ -1334,3 +1334,82 @@ fn sub_stats_keep_time_and_exclude_pet_hits() {
     );
     assert!(d.actors.iter().find(|a| a.id == 4).unwrap().kinds.is_none());
 }
+
+#[test]
+fn late_hit_keeps_clocks_and_original_slot_on_correction() {
+    for order in [[0., 10., 9.], [0., 9., 10.]] {
+        let mut f = Fights::new(20.);
+        f.keep_hits();
+        f.event(&ev(Kind::Actor(actor(1, ActorKind::Self_, Some("me")))));
+        for t in order {
+            let (seq, skill) = if t == 9. {
+                (3, 0)
+            } else if t == 0. {
+                (1, 5)
+            } else {
+                (2, 5)
+            };
+            f.event(&hit(seq, t, 1, 9, skill, 100, 0));
+        }
+        run(
+            &mut f,
+            &[
+                ev(Kind::IdChanged(wire::IdChanged {
+                    t: 10.,
+                    old: 1,
+                    new: 11,
+                })),
+                ev(Kind::HitCorrected(wire::HitCorrected {
+                    seq: 3,
+                    source: crate::source_of(77),
+                })),
+            ],
+        );
+        let v = view::meter_view(&f, &f.current, 1., 6);
+        assert_eq!((v.hits, v.total, v.duration, v.dps), (3, 300, 10., 30.));
+        assert_eq!(
+            (f.current.last, f.current.active, f.ours_last),
+            (10., 10., Some(10.))
+        );
+        let a = &f.current.actors[&11];
+        assert_eq!((a.first_ts, a.last_ts, a.skills[&77].total), (0., 10., 100));
+        let hit3 = f
+            .current
+            .hits
+            .as_ref()
+            .unwrap()
+            .iter()
+            .find(|h| h.seq == 3)
+            .unwrap();
+        assert_eq!((hit3.t, hit3.skill, hit3.src), (9., 77, 11));
+        let d = view::analysis_detail(&f, &f.current, 1., Some([9., 10.]));
+        assert_eq!(d.selection.unwrap().best, Some((9., 200)));
+        f.event(&ev(Kind::Actor(wire::Actor {
+            npc: Some(100),
+            ..actor(9, ActorKind::Npc, None)
+        })));
+        f.event(&hit(4, 12., 9, 11, 6, 500, 0));
+        let v = view::meter_view(&f, &f.current, 1., 6);
+        assert_eq!((v.total, v.duration, v.dps), (300, 10., 30.));
+        assert_eq!((f.current.last, f.ours_last), (12., Some(10.)));
+    }
+}
+
+#[test]
+fn late_hit_does_not_trigger_an_early_idle_split() {
+    let mut f = Fights::new(20.);
+    run(
+        &mut f,
+        &[
+            hit(1, 0., 1, 9, 5, 100, 0),
+            hit(2, 10., 2, 9, 5, 100, 0),
+            hit(3, 7., 2, 9, 5, 100, 0),
+        ],
+    );
+    let a = &f.current.actors[&2];
+    assert_eq!((a.first_ts, a.last_ts), (7., 10.));
+    f.event(&hit(4, 30., 1, 9, 5, 100, 0));
+    assert_eq!(f.current.total(), 400);
+    f.event(&hit(5, 51., 1, 9, 5, 100, 0));
+    assert_eq!((f.current.total(), f.ours_last), (100, Some(51.)));
+}

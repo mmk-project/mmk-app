@@ -15,9 +15,9 @@ pub const MAX_BREAKS: usize = 500;
 /// Hit flag: critical.
 const CRITICAL: u64 = 1 << wire::HitMark::Critical as u64;
 /// Hit flags: the sub-stat procs 強擊, 連擊 and 追擊 (the client's UI name for DoubleHit).
-const POWERFUL: u64 = 1 << wire::HitMark::Powerful as u64;
-const RAPID: u64 = 1 << wire::HitMark::Rapid as u64;
-const DOUBLE: u64 = 1 << wire::HitMark::DoubleHit as u64;
+pub(crate) const POWERFUL: u64 = 1 << wire::HitMark::Powerful as u64;
+pub(crate) const RAPID: u64 = 1 << wire::HitMark::Rapid as u64;
+pub(crate) const DOUBLE: u64 = 1 << wire::HitMark::DoubleHit as u64;
 /// Hit flags: the target is broken, or this hit broke it.
 const ON_BREAK: u64 = 1 << wire::HitMark::OnBroken as u64 | 1 << wire::HitMark::Break as u64;
 
@@ -244,8 +244,13 @@ impl Fight {
     }
 
     pub(crate) fn hit(&mut self, h: &wire::Hit) {
+        // A late hit belongs to its original slot without moving the fight clock back.
+        self.last = if self.is_empty() {
+            h.t
+        } else {
+            self.last.max(h.t)
+        };
         let start = *self.start.get_or_insert(h.t);
-        self.last = h.t;
         let slot = ((h.t - start).max(0.0) * (1.0 / TICK)) as usize;
         let crit = h.flags & CRITICAL != 0;
         let log_i = self.hits.as_ref().map(|v| v.len());
@@ -269,8 +274,10 @@ impl Fight {
             });
         }
         if h.flags & ON_BREAK != 0 {
-            let prev = self.break_last.insert(h.dst, h.t);
-            if prev.is_none_or(|p| h.t - p > BREAK_GAP) {
+            let last = self.break_last.entry(h.dst).or_insert(f64::NEG_INFINITY);
+            let gap = h.t - *last;
+            *last = last.max(h.t);
+            if gap > BREAK_GAP {
                 if self.breaks.len() < MAX_BREAKS {
                     self.breaks
                         .push((((h.t - start) * 10.0).round() / 10.0, h.dst));
@@ -281,6 +288,7 @@ impl Fight {
         }
         let a = self.actors.entry(h.src).or_insert_with(|| ActorStats {
             first_ts: h.t,
+            last_ts: h.t,
             ..Default::default()
         });
         a.total += h.amount;
@@ -290,7 +298,8 @@ impl Fight {
         a.rapid += (h.flags & RAPID != 0) as u32;
         a.double += (h.flags & DOUBLE != 0) as u32;
         a.max_hit = a.max_hit.max(h.amount);
-        a.last_ts = h.t;
+        a.first_ts = a.first_ts.min(h.t);
+        a.last_ts = a.last_ts.max(h.t);
         *a.targets.entry(h.dst).or_default() += h.amount;
         bump(&mut a.timeline, slot, h.amount);
         if a.hit_timeline.len() <= slot {

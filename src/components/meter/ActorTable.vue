@@ -40,7 +40,7 @@ const rows = computed(() => {
     dps: exact.value ? fmt(a.dps) : compact(a.dps),
     dpsTitle: fmt(a.dps),
     hits: fmt(a.hits),
-    crit: a.hits ? pct(a.crits / a.hits) : '—',
+    crit: (a.ratedHits ?? a.hits) ? pct(a.crits / (a.ratedHits ?? a.hits)) : '—',
     max: compact(a.maxHit),
   }))
 })
@@ -52,8 +52,7 @@ const { widths } = useColumnWidths(table, () => [rows.value, lang.value], () => 
   return { rank: col('#', 'rank'), share: col(t('common.share'), 'share'), dps: col('DPS', 'dps'), hits: col(t('common.hits'), 'hits'), crit: col(t('common.crit'), 'crit'), max: col(t('common.max'), 'max') }
 })
 
-// The view sends the top ones only: with more on our side, how many there are and how many are listed.
-const count = computed(() => rankCount(rows.value.length, meter.view?.actors.length ?? 0, meter.view?.actorCount ?? 0))
+const count = computed(() => rankCount(rows.value.length, meter.actors.length, meter.listed))
 
 const TH = RANK_TH
 // Numbers are never cut short: their columns are as wide as they are.

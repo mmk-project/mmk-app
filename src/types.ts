@@ -99,7 +99,7 @@ export type ActorView = {
    */
   castsLeftOut: number
   /**
-   * (hits, critical hits) per `MeterView::step`; our own character only.
+   * Hit counts and player-only flags per chart step.
    */
   hitTimeline: Array<HitPoint>
 }
@@ -260,22 +260,38 @@ export type ActorSeries = {
   actor?: ActorView
 }
 
+export type Selection = {
+  duration: number
+  from: number
+  to: number
+  best: [number, number] | null
+  /**
+   * Source id, best alone, best with its pets (when present).
+   */
+  byActor: Array<[number, [number, number] | null, [number, number] | null]>
+  /**
+   * Only needed for a proper subset. Whole selections reuse the chart data.
+   */
+  actors?: Array<ActorSeries>
+}
+
 /**
  * Per-skill damage over time of each actor on our side (also those past the view's [`MAX_ACTORS`]), for
  * the fight analysis.
  */
 export type TimelineDetail = {
+  selection?: Selection
   health?: Array<HealthPoint>
   /**
    * Seconds per point.
    */
   step: number
   /**
-   * Our side by damage, the first [`MAX_DETAIL_ACTORS`].
+   * All sources, before each viewer's grouping and display limit.
    */
   actors: Array<ActorSeries>
   /**
-   * Actors past [`MAX_DETAIL_ACTORS`], not in `actors`.
+   * Sources omitted by a recorded detail, if any.
    */
   actorsLeftOut: number
   /**
@@ -313,6 +329,14 @@ export type HitView = {
    * Seconds since the fight's first hit.
    */
   t: number
+  /**
+   * A delayed hit is first visible at this replay cursor, still plotted at t.
+   */
+  visibleAt?: number
+  /**
+   * Before a late correction its skill was unknown.
+   */
+  correctedAt?: number
   /**
    * Place among the record's events: tells apart what came before it at the same time.
    */

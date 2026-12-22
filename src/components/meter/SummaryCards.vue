@@ -22,9 +22,10 @@ const numbers = computed(() => {
   if (!s?.hits || !meter.view?.hits) return null
   const kinds = s.hitTimeline?.[0]?.length === 6
     ? spanRates(s.hitTimeline)
-    : hitKindRates(prefs.personal && meter.me ? [meter.me] : meter.view.actors)
+    : hitKindRates(prefs.personal && meter.me ? [meter.me.parts?.[0] ?? meter.me] : meter.view.actors)
+  const rated = prefs.personal ? meter.me?.ratedHits ?? s.hits : s.hits
   return {
-    dmg: s.total, dps: s.dps, hits: s.hits, crit: s.crits / s.hits,
+    dmg: s.total, dps: s.dps, hits: s.hits, crit: rated ? s.crits / rated : null,
     rapid: kinds?.rapid ?? null, powerful: kinds?.powerful ?? null, double: kinds?.double ?? null,
   }
 })

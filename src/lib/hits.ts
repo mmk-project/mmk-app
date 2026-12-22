@@ -4,13 +4,16 @@ import type { EffectSpan, HitLog, HitView } from '@/types'
 
 /** A saved log uses final ids. Undo later handovers to match the roster at the cursor. */
 export function hitsAt(log: HitLog, at: number): HitLog {
-  const hits = log.hits.filter((h) => h.t <= at)
-  const changes = log.idChanges?.filter(([t]) => t > at).reverse()
-  if (!changes?.length) return { ...log, hits }
+  const hits = log.hits.filter((h) => (h.visibleAt ?? h.t) <= at)
+  const changes = log.idChanges?.filter(([t]) => t > at).reverse() ?? []
   for (const [i, h] of hits.entries()) {
-    let dst = h.dst
-    for (const [, old, next] of changes) if (dst === next) dst = old
-    if (dst !== h.dst) hits[i] = { ...h, dst }
+    let { src, dst } = h
+    for (const [, old, next] of changes) {
+      if (dst === next) dst = old
+      if (src === next) src = old
+    }
+    if (h.correctedAt != null && h.correctedAt > at) hits[i] = { ...h, src, dst, skill: 0, calc: null }
+    else if (src !== h.src || dst !== h.dst) hits[i] = { ...h, src, dst }
   }
   return { ...log, hits }
 }
@@ -75,7 +78,7 @@ export type ChainItem = { dt: number; hit: HitView; use?: undefined } | { dt: nu
 export function chainBefore(log: HitLog, hit: HitView, uses: { t: number; name: string }[]): ChainItem[] {
   const from = hit.t - BEFORE_SECS
   const out: ChainItem[] = []
-  for (const h of log.hits) if (h.seq < hit.seq && h.t >= from) out.push({ dt: h.t - hit.t, hit: h })
+  for (const h of log.hits) if (h.seq < hit.seq && h.t >= from && h.t <= hit.t) out.push({ dt: h.t - hit.t, hit: h })
   for (const u of uses) if (u.t >= from && u.t <= hit.t) out.push({ dt: u.t - hit.t, use: u.name })
   // Uses before the hits at the same time (a use comes first).
   out.sort((a, b) => a.dt - b.dt || (a.use ? -1 : 0) - (b.use ? -1 : 0))

@@ -4,6 +4,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import { api } from '@/lib/backend'
 import { actorColors } from '@/lib/colors'
+import { liveParty } from '@/lib/party'
 import { useReplayClock } from '@/lib/replayClock'
 import { Receiver, type Tail } from '@/lib/tail'
 import { theme } from '@/lib/theme'
@@ -20,20 +21,15 @@ export const useMeterStore = defineStore('meter', () => {
   const selected = ref<number | null>(null)
 
   const view = computed(() => (viewingId.value === null ? live.value : snapshot.value))
-  /** Actors in the ranking and chart; without pets, shares are of what is left. */
-  const actors = computed(() => {
-    const all = view.value?.actors ?? []
-    if (prefs.showPets || !all.some((a) => a.kind === 'pet')) return all
-    const kept = all.filter((a) => a.kind !== 'pet')
-    const total = kept.reduce((s, a) => s + a.total, 0) || 1
-    return kept.map((a) => ({ ...a, share: a.total / total }))
-  })
+  const party = computed(() => liveParty(view.value, prefs.foldPets, prefs.showPets))
+  const actors = computed(() => party.value.rows)
+  const listed = computed(() => party.value.count)
 
   const selfSet = computed(() => new Set(prefs.selfNames))
   const isSelf = (a: ActorView) => a.kind === 'self' || (!!a.name && selfSet.value.has(a.name))
   /** Our own character in the view shown. */
   const me = computed(() => {
-    const a = view.value?.actors ?? []
+    const a = party.value.groups
     return a.find((x) => x.kind === 'self') ?? a.find(isSelf) ?? null
   })
 
@@ -117,5 +113,5 @@ export const useMeterStore = defineStore('meter', () => {
     }
   }
 
-  return { live, view, actors, colorOf, me, viewingId, history, current, selected, isSelf, selectedActor, follow, show, join, setLive, refresh, replay, togglePlay: clock.togglePlay, setSpeed, seek: clock.seek }
+  return { live, view, actors, listed, colorOf, me, viewingId, history, current, selected, isSelf, selectedActor, follow, show, join, setLive, refresh, replay, togglePlay: clock.togglePlay, setSpeed, seek: clock.seek }
 })

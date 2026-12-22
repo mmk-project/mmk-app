@@ -130,7 +130,7 @@ pub struct ActorView {
     /// Skill uses past what a fight keeps of an actor ([`crate::fight::MAX_CASTS`]), not in `casts`; 0 unless the
     /// timeline is sent.
     pub casts_left_out: u32,
-    /// (hits, critical hits) per `MeterView::step`; our own character only.
+    /// Hit counts and player-only flags per chart step.
     pub hit_timeline: Vec<HitPoint>,
 }
 
@@ -337,10 +337,10 @@ fn actor_view(
             false => 0,
         },
         hit_timeline: match timeline_ticks {
-            Some(k) if kind == Role::Me => {
+            Some(k) => {
                 let mut out = vec![HitPoint::default(); a.hit_timeline.len().div_ceil(k)];
                 for (i, &point) in a.hit_timeline.iter().enumerate() {
-                    out[i / k].add(hit_point(point, true));
+                    out[i / k].add(hit_point(point, matches!(kind, Role::Me | Role::Player)));
                 }
                 out
             }
@@ -476,15 +476,83 @@ fn party_duration(m: &Fight, side: &[(u64, Role, &ActorStats)]) -> f64 {
     }
 }
 
-/// Timelines (and skill uses) only for the top `chart` actors and our own character, as
-/// [`meter_view`] makes them: for a view made with more.
+/// Fold only summons whose owner is also on our side.
+pub fn owner_totals(
+    sources: impl Iterator<Item = (u64, u64, Option<u64>)> + Clone,
+) -> std::collections::HashMap<u64, u64> {
+    let mut totals: std::collections::HashMap<_, _> =
+        sources.clone().map(|(id, total, _)| (id, total)).collect();
+    for (id, total, owner) in sources {
+        if let Some(owner) = owner
+            && owner != id
+            && let Some(sum) = totals.get_mut(&owner)
+        {
+            *sum += total;
+            totals.remove(&id);
+        }
+    }
+    totals
+}
+
+/// One frame serves viewers with different pet settings. Include the sources
+/// of the leaders in either order, plus our character and their pets.
+fn chart_ids(
+    sources: impl Iterator<Item = (u64, Role, u64, Option<u64>)> + Clone,
+    chart: usize,
+) -> HashSet<u64> {
+    let mut ids: HashSet<_> = sources
+        .clone()
+        .enumerate()
+        .filter_map(|(i, (id, role, _, _))| (i < chart || role == Role::Me).then_some(id))
+        .collect();
+    if sources.clone().any(|(_, _, _, owner)| owner.is_some()) {
+        let mut groups: Vec<_> = owner_totals(
+            sources
+                .clone()
+                .map(|(id, _, total, owner)| (id, total, owner)),
+        )
+        .into_iter()
+        .collect();
+        groups.sort_by_key(|&(id, total)| (Reverse(total), id));
+        // Viewers may hide unowned pets after folding the rest into their owners.
+        let pets: HashSet<_> = sources
+            .clone()
+            .filter(|s| s.1 == Role::Pet)
+            .map(|s| s.0)
+            .collect();
+        ids.extend(
+            groups
+                .iter()
+                .filter(|g| !pets.contains(&g.0))
+                .take(chart)
+                .map(|g| g.0),
+        );
+        ids.extend(groups.into_iter().take(chart).map(|g| g.0));
+        ids.extend(
+            sources
+                .clone()
+                .filter(|s| s.1 != Role::Pet)
+                .take(chart)
+                .map(|s| s.0),
+        );
+        for (id, _, _, owner) in sources {
+            if owner.is_some_and(|o| ids.contains(&o)) {
+                ids.insert(id);
+            }
+        }
+    }
+    ids
+}
+
+/// Keep exactly the same timelines on a cached view as on the live one.
 pub fn cap_timelines(v: &mut MeterView, chart: usize) {
-    for a in v
-        .actors
-        .iter_mut()
-        .skip(chart)
-        .filter(|a| a.kind != Role::Me)
-    {
+    let ids = chart_ids(
+        v.actors
+            .iter()
+            .map(|a| (a.id, a.kind, a.total, a.pet.map(|p| p.1))),
+        chart,
+    );
+    for a in v.actors.iter_mut().filter(|a| !ids.contains(&a.id)) {
         (a.timeline, a.casts, a.hit_timeline) = (vec![], vec![], vec![]);
         a.casts_left_out = 0;
     }
@@ -540,11 +608,14 @@ pub fn meter_view(fights: &Fights, e: &Fight, step: f64, chart: usize) -> MeterV
     let side = party(r, m);
     let dur = party_duration(m, &side);
     let total: u64 = side.iter().map(|(_, _, a)| a.total).sum();
+    let ids = chart_ids(
+        side.iter()
+            .map(|&(id, kind, a)| (id, kind, a.total, r.pets.get(&id).map(|p| p.0))),
+        chart,
+    );
     let actors: Vec<ActorView> = side
         .iter()
-        .take(MAX_ACTORS)
-        .enumerate()
-        .map(|(i, &(aid, kind, a))| {
+        .map(|&(aid, kind, a)| {
             actor_view(
                 r,
                 m,
@@ -553,7 +624,7 @@ pub fn meter_view(fights: &Fights, e: &Fight, step: f64, chart: usize) -> MeterV
                 a,
                 total,
                 dur,
-                (i < chart || kind == Role::Me).then_some(k),
+                ids.contains(&aid).then_some(k),
             )
         })
         .collect();
@@ -663,8 +734,9 @@ pub struct ActorSeries {
     pub actor: Option<ActorView>,
 }
 
-/// Actors a detail has at most: everyone on our side, short of a crowd no list could show.
-pub const MAX_DETAIL_ACTORS: usize = 200;
+/// The analysis client limits groups only after ranking within its interval.
+#[cfg(test)]
+const MAX_DETAIL_ACTORS: usize = 200;
 
 /// Per-skill damage over time of each actor on our side (also those past the view's [`MAX_ACTORS`]), for
 /// the fight analysis.
@@ -672,15 +744,18 @@ pub const MAX_DETAIL_ACTORS: usize = 200;
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TimelineDetail {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub selection: Option<crate::selection::Selection>,
     // shortcut-ok(F24): empty detail omits the array on both sides of the same wire format.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<HealthPoint>>", optional))]
     pub health: Vec<HealthPoint>,
     /// Seconds per point.
     pub step: f64,
-    /// Our side by damage, the first [`MAX_DETAIL_ACTORS`].
+    /// All sources, before each viewer's grouping and display limit.
     pub actors: Vec<ActorSeries>,
-    /// Actors past [`MAX_DETAIL_ACTORS`], not in `actors`.
+    /// Sources omitted by a recorded detail, if any.
     pub actors_left_out: u32,
     /// Set when cut ([`cut_detail`]): the first point sent.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -706,6 +781,10 @@ fn group_points<T: Copy + std::ops::Add<Output = T>>(
 
 /// ``step``: seconds per point (see [``step_ticks``]).
 pub fn timeline_detail(fights: &Fights, e: &Fight, step: f64) -> TimelineDetail {
+    detail_and_duration(fights, e, step).0
+}
+
+fn detail_and_duration(fights: &Fights, e: &Fight, step: f64) -> (TimelineDetail, f64) {
     let k = step_ticks(step);
     let (r, m) = (fights.roster_of(e), e);
     let side = party(r, m);
@@ -713,7 +792,6 @@ pub fn timeline_detail(fights: &Fights, e: &Fight, step: f64) -> TimelineDetail 
     let total: u64 = side.iter().map(|(_, _, a)| a.total).sum();
     let actors = side
         .iter()
-        .take(MAX_DETAIL_ACTORS)
         .map(|&(id, kind, a)| {
             let mut skills: Vec<SkillSeries> = a
                 .skills
@@ -745,17 +823,48 @@ pub fn timeline_detail(fights: &Fights, e: &Fight, step: f64) -> TimelineDetail 
                     )
                 }),
                 skills,
-                actor: Some(actor_view(r, m, id, kind, a, total, dur, None)),
+                actor: Some({
+                    let mut actor = actor_view(r, m, id, kind, a, total, dur, None);
+                    // A cast close to a selection boundary must not cross it through rounding.
+                    let start = m.start.unwrap_or_default();
+                    actor.casts = m
+                        .casts
+                        .get(&id)
+                        .into_iter()
+                        .flatten()
+                        .map(|&(t, skill)| ((t - start).max(0.), skill))
+                        .filter(|(t, _)| *t <= dur)
+                        .collect();
+                    actor.casts_left_out = m.casts_left_out.get(&id).copied().unwrap_or(0);
+                    actor
+                }),
             }
         })
         .collect();
-    TimelineDetail {
+    let detail = TimelineDetail {
+        selection: None,
         health: health_points(r, m, &side, false).0,
         step: (k as f64 * TICK * 10.0).round() / 10.0,
         actors,
-        actors_left_out: side.len().saturating_sub(MAX_DETAIL_ACTORS) as u32,
+        actors_left_out: 0,
         from: None,
+    };
+    (detail, dur)
+}
+
+/// A consistent snapshot of the graph and the requested time interval.
+pub fn analysis_detail(
+    fights: &Fights,
+    e: &Fight,
+    step: f64,
+    range: Option<[f64; 2]>,
+) -> TimelineDetail {
+    let (mut d, duration) = detail_and_duration(fights, e, step);
+    if let Some(hits) = &e.hits {
+        let start = e.start.unwrap_or_default();
+        d.select(hits, start, duration, range);
     }
+    d
 }
 
 /// `d` from point `from` on only, for a receiver that has it up to there: each skill keeps its points
@@ -1130,8 +1239,67 @@ mod tests {
     }
 
     #[test]
+    fn selection_exact_range() {
+        let mut f = Fights::new(40.);
+        f.keep_hits();
+        f.event(&hit(1, 100., 1, 100));
+        f.event(&hit(2, 110., 1, 900));
+        let query = |f: &Fights, step, range| {
+            let d = analysis_detail(f, &f.current, step, range);
+            let s = d.selection.as_ref().unwrap();
+            let amount = s
+                .actors
+                .as_ref()
+                .unwrap_or(&d.actors)
+                .iter()
+                .flat_map(|a| &a.skills)
+                .map(|sk| sk.total)
+                .sum::<u64>();
+            (amount, s.to - s.from, s.best)
+        };
+        for step in [0.1, 0.5, 1.] {
+            assert_eq!(query(&f, step, None), (1000, 10., Some((0., 1000))));
+            assert_eq!(query(&f, step, Some([10., 0.])), query(&f, step, None));
+            assert_eq!(query(&f, step, Some([0.2, 1.2])), (0, 1., None));
+        }
+        assert_eq!(query(&f, 1., Some([12., 14.])), (0, 0., None));
+        f.event(&hit(3, 105., 1, 300));
+        f.event(&hit(4, 110., 1, 0));
+        let left = query(&f, 1., Some([-1., 5.])).0;
+        let right = query(&f, 1., Some([5., 20.])).0;
+        assert_eq!((left, right), (100, 1200));
+        f.event(&hit(5, 110., 1, 100));
+        assert_eq!(
+            query(&f, 0.5, Some([10., 5.])),
+            (1300, 5., Some((5., 1300)))
+        );
+        f.event(&hit(6, 111., 1, 40));
+        assert_eq!(query(&f, 0.5, Some([5., 10.])), (300, 5., Some((5., 300))));
+    }
+
+    #[test]
+    fn selection_best_window() {
+        let mut f = Fights::new(40.);
+        f.keep_hits();
+        for (i, (t, n)) in [(0., 1), (12., 100), (30., 1)].into_iter().enumerate() {
+            f.event(&hit(i as u64 + 1, t, 1, n));
+        }
+        let pick = |range| {
+            analysis_detail(&f, &f.current, 1., range)
+                .selection
+                .unwrap()
+                .best
+        };
+        assert_eq!(pick(None), Some((12., 100)));
+        assert_eq!(pick(Some([2., 12.])), None);
+        assert_eq!(pick(Some([2., 12.5])), Some((2.5, 100)));
+        assert_eq!(pick(Some([15., 30.])), Some((20., 1)));
+    }
+
+    #[test]
     fn detail_cut_at_a_point_carries_the_sums_before_it() {
         let mut d = TimelineDetail {
+            selection: None,
             health: vec![],
             step: 1.0,
             actors: [1, 2]
@@ -1169,6 +1337,7 @@ mod tests {
         );
         // Uncut: neither is sent.
         let whole = serde_json::to_value(TimelineDetail {
+            selection: None,
             health: vec![],
             from: None,
             actors: vec![],
@@ -1177,6 +1346,71 @@ mod tests {
         })
         .unwrap();
         assert!(whole.get("from").is_none());
+    }
+
+    #[test]
+    fn chart_includes_the_folded_leader_when_unowned_pets_are_hidden() {
+        let sources = [
+            (1, Role::Pet, 200, Some(99)),
+            (2, Role::Player, 100, None),
+            (3, Role::Player, 80, None),
+            (4, Role::Pet, 70, Some(3)),
+        ];
+        let ids = chart_ids(sources.into_iter(), 1);
+        assert!(ids.contains(&3) && ids.contains(&4));
+    }
+
+    #[test]
+    fn owner_totals_determine_which_timelines_are_needed() {
+        let mut f = Fights::new(20.);
+        f.keep_hits();
+        for id in 1..=35 {
+            f.event(&ev(E::Actor(wire::Actor {
+                id,
+                kind: if id == 35 { Kind::Self_ } else { Kind::Player } as i32,
+                name: Some(format!("p{id}")),
+                ..Default::default()
+            })));
+        }
+        std::sync::Arc::make_mut(&mut f.roster)
+            .pets
+            .extend([(36, (34, 8)), (37, (35, 7))]);
+        for id in 1..=37 {
+            let amount = match id {
+                34 => 80,
+                35 | 37 => 1,
+                36 => 70,
+                _ => 100,
+            };
+            f.event(&ev(E::Hit(wire::Hit {
+                seq: id,
+                t: 0.,
+                src: id,
+                dst: 400,
+                amount,
+                source: crate::source_of(7),
+                ..Default::default()
+            })));
+        }
+        let v = meter_view(&f, &f.current, 1., 1);
+        let ids: Vec<_> = v
+            .actors
+            .iter()
+            .filter(|a| !a.timeline.is_empty())
+            .map(|a| a.id)
+            .collect();
+        assert_eq!(ids, [1, 34, 36, 35, 37]);
+        let mut cached = meter_view(&f, &f.current, 1., MAX_ACTORS);
+        cap_timelines(&mut cached, 1);
+        assert_eq!(
+            serde_json::to_value(&cached.actors).unwrap(),
+            serde_json::to_value(&v.actors).unwrap()
+        );
+        let d = analysis_detail(&f, &f.current, 1., None).selection.unwrap();
+        assert_eq!(
+            d.by_actor.iter().find(|x| x.0 == 34).unwrap().2,
+            Some((0., 150))
+        );
     }
 
     #[test]
@@ -1228,8 +1462,11 @@ mod tests {
         let p3 = v.actors.iter().find(|a| a.id == 3).unwrap();
         assert_eq!((p3.casts.len(), p3.casts_left_out), (0, 0));
         assert_eq!(v.breaks_left_out, 2);
-        assert_eq!(v.actors.len(), MAX_ACTORS);
+        assert_eq!(v.actors.len(), MAX_DETAIL_ACTORS + 3);
         let d = timeline_detail(&f, &f.current, TICK);
-        assert_eq!((d.actors.len(), d.actors_left_out), (MAX_DETAIL_ACTORS, 3));
+        assert_eq!(
+            (d.actors.len(), d.actors_left_out),
+            (MAX_DETAIL_ACTORS + 3, 0)
+        );
     }
 }

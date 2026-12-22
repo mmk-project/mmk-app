@@ -95,6 +95,9 @@ pub struct Meta {
 /// A saved fight's content.
 #[derive(Serialize, Deserialize)]
 struct Fight {
+    // The one cached recording is also used for range queries, never exported as a hit log.
+    #[serde(skip)]
+    hits: Vec<mmk_meter::Hit>,
     view: MeterView,
     detail: TimelineDetail,
 }
@@ -1138,12 +1141,13 @@ impl History {
             return Some(f.clone());
         }
         let p = self.parsed(id)?;
-        let e = replay(&p)
+        let mut e = replay(&p)
             .map_err(|err| crate::log::warn(format_args!("history: fight {id}: {err}")))
             .ok()?;
         let fight = Arc::new(Fight {
             view: view::meter_view(&e, &e.current, TICK, view::MAX_ACTORS),
             detail: view::timeline_detail(&e, &e.current, TICK),
+            hits: e.current.hits.take().unwrap_or_default(),
         });
         *self.last.lock() = Some((id, fight.clone()));
         Some(fight)
@@ -1157,8 +1161,25 @@ impl History {
     }
 
     /// A saved fight's per-skill timeline at `step` seconds per point.
-    pub fn load_detail(&self, id: u32, step: f64) -> Option<TimelineDetail> {
-        Some(view::restep_detail(self.read(id)?.detail.clone(), step))
+    pub fn load_detail(
+        &self,
+        id: u32,
+        step: f64,
+        range: Option<[f64; 2]>,
+    ) -> Option<TimelineDetail> {
+        let cached = self.read(id)?;
+        let mut d = view::restep_detail(cached.detail.clone(), step);
+        d.select(&cached.hits, cached.view.start, cached.view.duration, range);
+        Some(d)
+    }
+
+    /// Keep closed fights queryable while the writer is still saving them.
+    pub fn release_saved_hits(&self, fights: &mut Fights) {
+        for fight in &mut fights.done {
+            if fight.hits.is_some() && self.path(fight.id).is_some() {
+                fight.hits = None;
+            }
+        }
     }
 
     /// A saved fight's numbers as plain JSON.
@@ -1393,7 +1414,7 @@ mod tests {
             serde_json::to_value(&v).unwrap(),
             serde_json::to_value(&live).unwrap()
         );
-        let d = again.load_detail(1, 1.0).unwrap();
+        let d = again.load_detail(1, 1.0, None).unwrap();
         assert_eq!(
             d.actors[0].skills[0].points,
             vec![(0, 30, 2, 0), (1, 30, 1, 0)]
@@ -1580,6 +1601,51 @@ mod tests {
     }
 
     #[test]
+    fn replay_includes_pet_owner_identified_after_the_last_hit() {
+        let tmp = temp_dir();
+        let h = History::open(tmp.path().into(), 30, "tw", &crate::fs::Found::default());
+        let mut tr = tracker(&h);
+        let start = t(0);
+        feed(
+            &h,
+            &mut tr,
+            &[(start, dmg(5, 20)), (start + 1., dmg(6, 10))],
+        );
+        tr.apply(
+            [wire::Events {
+                t: start + 5.,
+                events: vec![wire::Event {
+                    kind: Some(Kind::Actor(wire::Actor {
+                        t: start + 5.,
+                        id: 6,
+                        kind: wire::ActorKind::Pet as i32,
+                        pet: Some(30),
+                        owner: Some(5),
+                        ..Default::default()
+                    })),
+                }],
+                decoded: None,
+            }],
+            &mut Default::default(),
+        )
+        .save(&h);
+        tr.finish().save(&h);
+        h.wait();
+        let path = h.path(1).unwrap();
+        let replay = crate::replay::Replays::default();
+        let frame = replay.view(1, &path, 100., 1., 6).unwrap();
+        assert_eq!(
+            (frame.end, frame.view.duration, frame.view.total),
+            (5., 1., 30)
+        );
+        let pet = |view: &MeterView| view.actors.iter().find(|a| a.id == 6).and_then(|a| a.pet);
+        assert_eq!(pet(&frame.view), Some((30, 5)));
+        let earlier = replay.view(1, &path, 2., 1., 6).unwrap();
+        assert_eq!(pet(&earlier.view), None);
+        assert_eq!(earlier.view.total, 30);
+    }
+
+    #[test]
     fn replay_includes_a_monster_identified_after_its_last_hit() {
         let tmp = temp_dir();
         let h = History::open(tmp.path().into(), 30, "tw", &crate::fs::Found::default());
@@ -1621,7 +1687,7 @@ mod tests {
         assert_eq!(frame.end, 5.);
         assert_eq!(frame.view.health[0].kind, Some(51));
         assert_eq!(
-            replay.detail(1, &path, 3., 1.).unwrap().health[0].kind,
+            replay.detail(1, &path, 3., 1., None).unwrap().health[0].kind,
             None
         );
     }
@@ -1671,7 +1737,7 @@ mod tests {
     fn check_health_replay(h: &History, live: &MeterView) {
         let id = live.id;
         let view = h.load(id, 1., 6).unwrap();
-        let detail = h.load_detail(id, 1.).unwrap();
+        let detail = h.load_detail(id, 1., None).unwrap();
         assert_eq!(view.duration, 30.);
         assert_eq!((view.hits, view.total, view.dps), (4, 1200, 40.));
         assert_eq!((view.actors[0].id, view.actors[0].total), (5, 1200));
@@ -1696,7 +1762,7 @@ mod tests {
         let replay = crate::replay::Replays::default();
         for (at, value, count) in [(31., "90", 3), (32., "0", 4), (31., "90", 3)] {
             let frame = replay.view(id, &path, at, 1., 6).unwrap();
-            let d = replay.detail(id, &path, at, 1.).unwrap();
+            let d = replay.detail(id, &path, at, 1., None).unwrap();
             assert_eq!((frame.end, frame.view.duration), (32., 30.));
             assert_eq!(
                 (frame.view.hits, frame.view.total, frame.view.dps),
@@ -1750,6 +1816,7 @@ mod tests {
         let dir = tmp.path().to_path_buf();
         let h = History::open(dir.clone(), 30, "tw", &crate::fs::Found::default());
         let mut tracker = tracker(&h);
+        tracker.fights.keep_hits();
         // After its last hit, the fight goes on being recorded (waiting to be over) with nothing new to show
         // but a skill use: hits on us are not shown.
         let hp = |_hp: u64| Msg::Hp;
@@ -1781,6 +1848,30 @@ mod tests {
         h.wait();
         let live_id = tracker.fights.current.id;
         let path = h.path(1).unwrap();
+        let range = Some([0.2, 1.1]);
+        let live =
+            view::analysis_detail(&tracker.fights, tracker.fights.get(1).unwrap(), 1., range);
+        assert_eq!(live.selection.as_ref().unwrap().best, Some((0.2, 20)));
+        h.release_saved_hits(&mut tracker.fights);
+        assert!(tracker.fights.get(1).unwrap().hits.is_none());
+        assert!(tracker.fights.current.hits.is_some());
+        let selected = h.load_detail(1, 1., range).unwrap();
+        assert_eq!(
+            serde_json::to_value(&live.selection).unwrap(),
+            serde_json::to_value(&selected.selection).unwrap()
+        );
+        let replay = crate::replay::Replays::default();
+        let cursor = |t| {
+            replay
+                .detail(1, &path, t, 1., range)
+                .unwrap()
+                .selection
+                .unwrap()
+                .best
+        };
+        assert_eq!(cursor(1.2), Some((0.2, 20)));
+        assert_eq!(cursor(0.1), None);
+        assert_eq!(cursor(0.6), Some((0.2, 20)));
         // Its hits, the skill use and the hit on us; the hit points told say nothing of their own.
         assert_eq!(
             record::decode(&playable(&path).unwrap().events)
@@ -1816,13 +1907,13 @@ mod tests {
             serde_json::to_value(&end.view).unwrap(),
             serde_json::to_value(saved).unwrap()
         );
-        let d = r.detail(1, &path, 5.0, 1.0).unwrap();
+        let d = r.detail(1, &path, 5.0, 1.0, None).unwrap();
         assert_eq!(
             serde_json::to_value(&d).unwrap(),
-            serde_json::to_value(h.load_detail(1, 1.0).unwrap()).unwrap()
+            serde_json::to_value(h.load_detail(1, 1.0, None).unwrap()).unwrap()
         );
         assert_eq!(
-            r.detail(1, &path, 0.0, 1.0).unwrap().actors[0].skills[0].points,
+            r.detail(1, &path, 0.0, 1.0, None).unwrap().actors[0].skills[0].points,
             vec![(0, 10, 1, 0)]
         );
         // What is tracked live is left as it was.

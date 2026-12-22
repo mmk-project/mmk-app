@@ -916,14 +916,26 @@ pub struct Ranking {
 }
 
 /// The best `rows` of a fight, pets left out unless shown.
-pub fn ranking(v: &mmk_meter::view::MeterView, rows: usize, pets: bool, own: &[String]) -> Ranking {
-    use mmk_meter::view::Role;
-    let mut all: Vec<&mmk_meter::view::ActorView> = v
+pub fn ranking(
+    v: &mmk_meter::view::MeterView,
+    rows: usize,
+    pets: bool,
+    fold: bool,
+    own: &[String],
+) -> Ranking {
+    use mmk_meter::view::{Role, owner_totals};
+    let totals = owner_totals(
+        v.actors
+            .iter()
+            .map(|a| (a.id, a.total, a.pet.filter(|_| fold).map(|p| p.1))),
+    );
+    let mut all: Vec<_> = v
         .actors
         .iter()
         .filter(|a| pets || a.kind != Role::Pet)
+        .filter_map(|a| totals.get(&a.id).map(|&total| (a, total)))
         .collect();
-    all.sort_by_key(|a| std::cmp::Reverse(a.total));
+    all.sort_by_key(|(a, total)| (std::cmp::Reverse(*total), a.id));
     Ranking {
         id: v.id,
         duration: v.duration,
@@ -932,10 +944,10 @@ pub fn ranking(v: &mmk_meter::view::MeterView, rows: usize, pets: bool, own: &[S
         rows: all
             .into_iter()
             .take(rows)
-            .map(|a| RankRow {
+            .map(|(a, total)| RankRow {
                 name: a.name.clone().unwrap_or_default(),
                 job: a.job,
-                total: a.total,
+                total,
                 mine: a.kind == Role::Me || a.name.as_ref().is_some_and(|n| own.contains(n)),
                 pet: a.kind == Role::Pet,
             })
@@ -945,7 +957,7 @@ pub fn ranking(v: &mmk_meter::view::MeterView, rows: usize, pets: bool, own: &[S
 
 /// The fight going on, to the ranking panel if it is on (once a frame at most: `feed`).
 pub fn meter(app: &AppHandle, v: &mmk_meter::view::MeterView) {
-    let (on, rows, pets, own) = {
+    let (on, rows, pets, fold, own) = {
         let st = app.state::<App>();
         let p = st.prefs.lock().clone().unwrap_or_default();
         let c = st.config.lock();
@@ -953,13 +965,19 @@ pub fn meter(app: &AppHandle, v: &mmk_meter::view::MeterView) {
             c.overlay.meter.on,
             c.overlay.meter.rows as usize,
             p.show_pets,
+            p.fold_pets,
             p.self_names,
         )
     };
     if !on {
         return;
     }
-    feed(app, Widget::Meter, "ranking", &ranking(v, rows, pets, &own));
+    feed(
+        app,
+        Widget::Meter,
+        "ranking",
+        &ranking(v, rows, pets, fold, &own),
+    );
 }
 
 /// Notices for their panel, by `Channel::Overlay`; none in quiet hours.
@@ -1363,6 +1381,27 @@ mod tests {
     }
 
     #[test]
+    fn ranking_folds_before_hiding_and_limiting_rows() {
+        let mut pet = actor(3, "Pet", Role::Pet, 70);
+        pet.pet = Some((8, 2));
+        let v = fight(vec![
+            actor(1, "A", Role::Player, 100),
+            actor(2, "Me", Role::Me, 80),
+            pet,
+        ]);
+        let merged = ranking(&v, 1, false, true, &[]);
+        assert_eq!(
+            (merged.rows[0].total, merged.rows[0].mine, merged.total),
+            (150, true, 250)
+        );
+        let split = ranking(&v, 1, false, false, &[]);
+        assert_eq!(
+            (split.rows[0].total, split.rows[0].mine, split.total),
+            (100, false, 250)
+        );
+    }
+
+    #[test]
     fn the_ranking_is_the_best_first_with_pets_and_ours_marked() {
         let v = fight(vec![
             actor(1, "A", Role::Player, 100),
@@ -1371,7 +1410,7 @@ mod tests {
             actor(4, "Friend", Role::Player, 200),
         ]);
         let own = vec!["Friend".to_string()];
-        let r = ranking(&v, 10, false, &own);
+        let r = ranking(&v, 10, false, false, &own);
         let names: Vec<_> = r.rows.iter().map(|x| x.name.as_str()).collect();
         assert_eq!(names, ["Me", "Friend", "A"]);
         assert_eq!(
@@ -1379,7 +1418,7 @@ mod tests {
             [true, true, false]
         );
         // Pets shown: they count, and are marked.
-        let r = ranking(&v, 2, true, &own);
+        let r = ranking(&v, 2, true, false, &own);
         assert_eq!(r.rows.len(), 2);
         assert!(r.rows[0].pet && r.rows[0].name == "Pet");
         assert_eq!((r.id, r.total), (7, 1100));

@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { at, critRate, scaleTop, skillUses, smooth, smoothPoints } from '@/lib/series'
 
 describe('series', () => {
+  it('accepts a typed timeline and stops at the requested point', () => {
+    expect(smooth(new Float64Array([0, 3, 0, 3]), 3, 1, 3)).toEqual([0, 1.5, 1])
+  })
+  it('uses the same initial denominator when a live line goes quiet', () => {
+    expect(smooth([100], 10, 10, 12)).toEqual(smooth([100, ...Array(11).fill(0)], 10, 10))
+    expect(smooth([100], 10, 10, 12)[1]).toBe(100)
+  })
+
   it('smooths per-second rates over k points', () => {
     expect(smooth([10, 20, 30, 40], 2, 1)).toEqual([10, 15, 25, 35])
   })

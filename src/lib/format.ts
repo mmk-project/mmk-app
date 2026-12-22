@@ -50,7 +50,7 @@ export function dur(s: number) {
   return `${m}:${String(s % 60).padStart(2, '0')}`
 }
 
-export const pct = (x: number) => (x * 100).toFixed(1) + '%'
+export const pct = (x: number | null) => x === null ? '—' : (x * 100).toFixed(1) + '%'
 
 /**
  * How many are in a ranking: `shown` rows, of the `listed` the view sent, of `total` on our side. When the view
