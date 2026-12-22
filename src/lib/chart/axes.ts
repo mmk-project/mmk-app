@@ -1,4 +1,4 @@
-// Parts drawn the same way by every time chart: the grid and its labels, targets broken, skill-use lanes.
+// Parts drawn the same way by every time chart: the grid and its labels, and targets broken.
 import { compact, dur } from '@/lib/format'
 import { t as text } from '@/lib/i18n'
 import { alpha, type Theme } from '@/lib/theme'
@@ -90,19 +90,4 @@ export function drawBreaks(ctx: CanvasRenderingContext2D, breaks: [number, unkno
     last = x
   }
   ctx.setLineDash([])
-}
-
-/** Width of a skill-use tick at `pxPerSec`. */
-export const tickWidth = (pxPerSec: number, per: number) => Math.max(2, Math.min(3, pxPerSec / per))
-
-/** A lane's background, `h` px tall at `y`. */
-export function drawLane(ctx: CanvasRenderingContext2D, p: Plot, y: number, h: number, bg: string) {
-  ctx.fillStyle = bg
-  ctx.fillRect(p.left, y, p.right - p.left, h)
-}
-
-/** Skill-use ticks within `from`..`to` on a lane `h` px tall at `y`. */
-export function drawTicks(ctx: CanvasRenderingContext2D, uses: { t: number }[], color: string, from: number, to: number, X: (t: number) => number, y: number, h: number, tw: number) {
-  ctx.fillStyle = color
-  for (const { t } of uses) if (t >= from - 1 && t <= to + 1) ctx.fillRect(X(t) - tw / 2, y, tw, h)
 }

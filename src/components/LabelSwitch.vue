@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// A switch between two modes, each named inside the track (技能／目標, 全體／個人) (Reka UI Switch). Both sides
+// A switch between two modes, each named inside the track (全體／個人) (Reka UI Switch). Both sides
 // are a choice, so both are colored: accent for the first, the self blue for the second. For turning one
 // thing on or off, settings use <Toggle> instead, grey when off.
 import { SwitchRoot, SwitchThumb } from 'reka-ui'
@@ -10,7 +10,8 @@ const props = defineProps<{ offText: string; onText: string; label: string; titl
 /** As wide as the longer text needs (12 px type: a CJK character 1 em, others about half), at least 3.5 rem. */
 const width = computed(() => {
   const em = (s: string) => [...s].reduce((n, c) => n + (c.codePointAt(0)! >= 0x2e80 ? 1 : 0.6), 0)
-  return `max(3.5rem, ${(Math.max(em(props.offText), em(props.onText)) * 0.75 + 2).toFixed(2)}rem)`
+  const longer = Math.max(em(props.offText), em(props.onText))
+  return `max(var(--spacing) * 14, var(--text-xs-fontSize) * ${longer} + var(--spacing) * 8)`
 })
 </script>
 
@@ -19,7 +20,7 @@ const width = computed(() => {
     v-model="on"
     :aria-label="label"
     :title="title"
-    :style="{ width, '--travel': `calc(${width} - 1.25rem)` }"
+    :style="{ width, '--travel': `calc(${width} - var(--spacing) * 5)` }"
     class="group aria-checked:bg-self focus-visible:(outline-2 outline-offset-2 outline-accent/60) pointer-coarse:my-1.5"
     relative block shrink-0 h-5 rounded-full bg-accent overflow-hidden cursor-pointer transition-colors
   >

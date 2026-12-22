@@ -3,17 +3,16 @@
 // The x axis is in seconds; each point covers `view.step` seconds and is drawn as damage per second,
 // optionally averaged over the last `smoothSecs`. The seconds shown come from the chart view store
 // (stores/chartView.ts), which the summary cards' lines follow too. When several points share a pixel
-// column, their lowest and highest are drawn. Hovering the plot shows that point's values. Skill uses are
-// ticks in the actor's color on one lane above the plot; hovering the lane lists the uses under the
-// pointer, one line per actor and skill. Targets broken are marked by a vertical line.
+// column, their lowest and highest are drawn. Hovering the plot shows that point's values. Targets broken are marked by a vertical line.
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import ChartTip from '@/components/chart/ChartTip.vue'
-import { drawBreaks, drawLane, drawTicks, drawXLabels, drawYGrid, tickWidth } from '@/lib/chart/axes'
+import { drawBreaks, drawXLabels, drawYGrid } from '@/lib/chart/axes'
 import { useCanvas } from '@/lib/chart/canvas'
 import { useTimeGestures } from '@/lib/chart/timeGestures'
-import { laneTip, type Tip } from '@/lib/chart/tip'
+import type { Tip } from '@/lib/chart/tip'
+import { bossHealth, healthText } from '@/lib/detail'
 import { compact, fmt, units } from '@/lib/format'
-import { at, scaleTop, skillUses, smooth, smoothPoints } from '@/lib/series'
+import { at, scaleTop, smooth, smoothPoints } from '@/lib/series'
 import { theme } from '@/lib/theme'
 import { SCALE, useChartViewStore } from '@/stores/chartView'
 import { useMeterStore } from '@/stores/meter'
@@ -22,10 +21,7 @@ import { usePrefsStore } from '@/stores/prefs'
 import { lang, t, t as text } from '@/lib/i18n'
 
 const MAX_LINES = 6
-const PAD = { l: 50, r: 12, t: 4, b: 22 }
-/** Skill-use lane above the plot, and the gap below it. */
-const LANE = 8
-const LANE_GAP = 10
+const PAD = { l: 50, r: 12, t: 10, b: 22 }
 
 const meter = useMeterStore()
 const names = useNamesStore()
@@ -47,12 +43,17 @@ const lines = computed(() => {
       name: names.actorName(a),
       pts: smooth(a.timeline, k, 1 / s),
       k,
-      uses: skillUses(a.casts ?? [], names.skillName),
     }))
 })
 
+const health = computed(() => {
+  const view = meter.view
+  if (meter.replay && meter.replay.id !== view?.id) return ''
+  return bossHealth(view?.health, names.bosses, meter.replay?.at)
+    .map((p) => names.targetName(p.target, p.kind) + ' ' + healthText(p))
+    .join(' · ')
+})
 const breaksLeftOut = computed(() => meter.view?.breaksLeftOut ?? 0)
-const castsLeftOut = computed(() => lines.value.reduce((s, l) => s + l.a.castsLeftOut, 0))
 
 /** Point i of a line; past its data (a live fight's quiet seconds) the points are 0 damage, still averaged. */
 function valueAt(l: (typeof lines.value)[number], i: number, s: number) {
@@ -79,17 +80,15 @@ const { schedule } = useCanvas(
     const S = v?.step || 1
     const step = win?.scale ?? cv.scale
     const pw = w - PAD.l - PAD.r
-    const top = PAD.t + LANE + LANE_GAP
+    const top = PAD.t
     const ph = h - top - PAD.b
     const first = win?.from ?? 0
     const last = first + pw / step
     const full = win?.full ?? null
     const X = (t: number) => PAD.l + (t - first) * step
-    // Hovered point; over the lane, the hovered pixel.
     const hi =
       mouse && mouse.x >= PAD.l && mouse.x <= w - PAD.r ? Math.floor((first + (mouse.x - PAD.l) / step) / S) : -1
-    const onLane = hi >= 0 && mouse!.y < top - LANE_GAP / 2
-    const key = `${w}x${h}@${dpr}:${first}:${full}:${step}:${hi}:${onLane ? Math.round(mouse!.x) : ''}:${units.value}:${v ? v.id + ':' + v.hits + ':' + v.timeline.length + ':' + S : ''}:${lines.value.map((l) => l.color).join()}:${prefs.smoothSecs}`
+    const key = `${w}x${h}@${dpr}:${first}:${full}:${step}:${hi}:${units.value}:${v ? v.id + ':' + v.hits + ':' + v.timeline.length + ':' + S : ''}:${lines.value.map((l) => l.color).join()}:${prefs.smoothSecs}`
     if (key === drawnKey) return
     drawnKey = key
     const ctx = begin()
@@ -121,9 +120,9 @@ const { schedule } = useCanvas(
     ctx.clip()
 
     // hovered point
-    if (hi >= 0 && !onLane) {
+    if (hi >= 0) {
       ctx.fillStyle = t.hover
-      ctx.fillRect(X(hi * S), PAD.t, Math.max(1, step * S), top - PAD.t + ph)
+      ctx.fillRect(X(hi * S), top, Math.max(1, step * S), ph)
     }
 
     // per-actor lines; points sharing a pixel column become one vertical stroke from their lowest to highest
@@ -166,15 +165,10 @@ const { schedule } = useCanvas(
       ctx.stroke()
     }
 
-    // skill uses, on one lane
-    const tw = tickWidth(step, 3)
-    drawLane(ctx, plot, PAD.t, LANE, onLane ? t.laneHover : t.lane)
-    for (const { uses, color } of series) drawTicks(ctx, uses, color, first, last, X, PAD.t, LANE, tw)
-
     drawBreaks(ctx, v.breaks ?? [], first, last, X, plot, t)
 
     // values at the hovered point
-    if (hi >= 0 && !onLane) {
+    if (hi >= 0) {
       for (const l of series) {
         if (hi >= (full === null ? l.pts.length : full)) continue
         ctx.fillStyle = l.color
@@ -186,7 +180,6 @@ const { schedule } = useCanvas(
     ctx.restore()
 
     if (hi < 0 || !mouse) tip.value = null
-    else if (onLane) tip.value = laneTip(series, X, mouse.x, Math.max(tw, 4), S)
     else
       tip.value =
         hi < (full === null ? v.timeline.length : full)
@@ -196,7 +189,6 @@ const { schedule } = useCanvas(
               rows: series
                 .filter((l) => hi < (full === null ? l.pts.length : full))
                 .map((l) => ({ color: l.color, name: l.name, value: compact(valueAt(l, hi, S)) })),
-              casts: [],
               breaks: (v.breaks ?? [])
                 .filter(([t]) => t >= hi * S && t < (hi + 1) * S)
                 .map(([, k]) => names.monsterName(k) || text('common.target')),
@@ -237,24 +229,14 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="card" flex flex-col relative>
-    <div class="card-head" justify-start>
-      <h2 class="card-title">DPS</h2>
-      <span v-if="movable" class="hint">{{ t('meter.resetHint') }}</span>
-    </div>
-    <!-- What the fight did not keep of the marks drawn (meter/src/fight.rs): a line of its own under the title, each
-         note whole. -->
-    <p v-if="breaksLeftOut || castsLeftOut" flex flex-wrap gap-x-3 px-3 class="hint">
-      <span v-if="breaksLeftOut" whitespace-nowrap data-left-out>{{
-        t('chart.breaksLeftOut', { n: fmt(breaksLeftOut) })
-      }}</span>
-      <span v-if="castsLeftOut" whitespace-nowrap data-left-out>{{
-        t('chart.castsLeftOut', { n: fmt(castsLeftOut) })
-      }}</span>
+    <p v-if="breaksLeftOut" px-3 class="hint" data-left-out>
+      {{ t('chart.breaksLeftOut', { n: fmt(breaksLeftOut) }) }}
     </p>
     <!-- The pointer is handled in src/lib/chart/timeGestures.ts. -->
     <div flex-1 relative min-h-0>
       <canvas
         ref="canvas"
+        aria-label="DPS"
         absolute
         inset-0
         size-full
@@ -263,6 +245,7 @@ onBeforeUnmount(() => {
         select-none
         :class="{ 'cursor-grab active:cursor-grabbing': movable }"
       ></canvas>
+      <span v-if="health" class="plot-health">{{ health }}</span>
       <ChartTip v-if="tip" :tip="tip" :width="width" />
     </div>
   </div>

@@ -18,9 +18,6 @@ export interface Theme {
   good: string
   /** Hovered column of a chart. */
   hover: string
-  /** A chart's skill-use lane, and the lane under the pointer. */
-  lane: string
-  laneHover: string
   /** Actors in order (our own character takes `self`), and skills. */
   series: string[]
   other: string
@@ -59,8 +56,6 @@ export function theme(): Theme {
     bad: color('bad'),
     good: color('good'),
     hover: alpha(white, 0.05),
-    lane: alpha(white, 0.04),
-    laneHover: alpha(white, 0.1),
     series,
     other: color('series-other'),
     numFont: `${xs} ${v('--font-mono')}`,

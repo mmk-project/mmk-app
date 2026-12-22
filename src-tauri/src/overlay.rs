@@ -27,6 +27,11 @@ const PAGE: &str = "index.html#/overlay/stage";
 /// How often the cursor is looked at, to let the mouse through or not.
 const CURSOR_EVERY: Duration = Duration::from_millis(16);
 
+/// The stage has its own names store and may already be open when the game data arrives.
+pub(crate) fn data_ready(app: &AppHandle, event: &str) {
+    let _ = app.emit_to(STAGE, event, ());
+}
+
 /// The panels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]

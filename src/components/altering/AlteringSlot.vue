@@ -2,6 +2,7 @@
 // One work of an altering queue, as the game draws it: a ring for how far it is with the picture of what it makes inside
 // and the percent on it, then its name and the time it has left (or that it is ready to take). Only the one being made
 // counts down; one waiting its turn shows how long it takes on its own, not counting the works before it.
+import { vFit } from '@/lib/fit'
 import GameIcon from '@/components/barter/GameIcon.vue'
 import { clock, percent, type WorkRow } from '@/lib/altering'
 import { t } from '@/lib/i18n'
@@ -65,7 +66,7 @@ const name = () => props.work.name || t('common.nameUnknown')
       w-full
       tabular-nums
       whitespace-nowrap
-      class="text-[11px] sm:text-xs"
+      v-fit text-xs overflow-hidden
       :class="work.done ? 'text-good font-semibold' : work.making ? 'text-muted' : 'text-muted opacity-70'"
       :data-making="work.making || undefined"
       data-left
@@ -78,7 +79,7 @@ const name = () => props.work.name || t('common.nameUnknown')
 /* The name is never cut: its lines are shared evenly (a short one stays on one), and it has at least two lines of height,
    so the ring, percent and time of the works in a row sit alike; a longer one grows its card. */
 .work-name {
-  min-height: 2rem;
+  @apply min-h-8;
   text-wrap: balance;
   overflow-wrap: anywhere;
 }

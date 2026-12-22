@@ -85,7 +85,7 @@ const gearTip = (g: Gear) =>
     <div v-else class="grid gap-3 content-start">
       <!-- Who, and what it wears. -->
       <section
-        class="card p-3 grid gap-3 grid-cols-2 md:grid-cols-[minmax(9rem,14rem)_1fr_minmax(9rem,14rem)]"
+        class="card p-3 grid gap-3 grid-cols-2 md:grid-cols-[minmax(calc(var(--spacing)*36),calc(var(--spacing)*56))_1fr_minmax(calc(var(--spacing)*36),calc(var(--spacing)*56))]"
         data-gear
       >
         <template v-for="(col, side) in [left, right]" :key="side">

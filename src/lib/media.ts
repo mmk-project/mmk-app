@@ -20,6 +20,11 @@ export const useNarrow = () => {
   const s = size()
   return computed(() => s.value.w < BREAKPOINTS.sm)
 }
+/** At least md. */
+export const useMedium = () => {
+  const s = size()
+  return computed(() => s.value.w >= BREAKPOINTS.md)
+}
 /** At least lg. */
 export const useWide = () => {
   const s = size()

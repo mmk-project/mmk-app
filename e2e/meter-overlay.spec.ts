@@ -10,8 +10,8 @@ const view: Ranking = {
   dps: 123456,
   total: 9259200,
   rows: [
-    { name: '甲', job: null, total: 5000000, mine: true, pet: false },
-    { name: '乙', job: null, total: 2500000, mine: false, pet: false },
+    { name: '甲', job: 100005, total: 5000000, mine: true, pet: false },
+    { name: '乙的名字很長很長需要縮小字級才能閱讀', job: null, total: 2500000, mine: false, pet: false },
     { name: '', job: null, total: 500000, mine: false, pet: true },
   ],
 }
@@ -24,18 +24,34 @@ const send = async (page: Page, v: Ranking) => {
   )
 }
 
+const mockIcons = (page: Page) => page.route('**/__e2e_icon/**', r => r.fulfill({
+  contentType: 'image/svg+xml',
+  body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" /></svg>',
+}))
+
 test('the ranking lists the best first with bars by damage, then pins', async ({ page }) => {
+  await mockIcons(page)
   await page.goto('/?fixture=102&overlayOn=meter#/overlay/stage')
   await expect(page.locator('[data-panel="meter"] [data-overlay-handle]')).toBeVisible()
   await send(page, view)
   const rows = page.locator('[data-meter-row]')
   await expect(rows).toHaveCount(3)
   await expect(rows.first()).toContainText('甲')
-  // The bar of the second is half the first's.
-  const w = async (i: number) => (await rows.nth(i).locator('div').first().boundingBox())!.width
-  const [a, b] = [await w(0), await w(1)]
-  expect(b / a).toBeGreaterThan(0.45)
-  expect(b / a).toBeLessThan(0.55)
+  const icon = rows.first().locator('img')
+  await expect(icon).toHaveAttribute('src', /job_001/, {timeout: 1800})
+  await expect(rows.last().locator('[data-job] svg')).toBeVisible()
+  expect(await rows.locator('[data-job]').evaluateAll(els => els.map(e => e.getBoundingClientRect().width))).toEqual([16,16,16])
+  const metrics = await rows.evaluateAll(els => els.map(el => ({
+    width: getComputedStyle(el).backgroundSize,
+    height: el.getBoundingClientRect().height,
+    font: parseFloat(getComputedStyle(el.querySelector('[data-label]')!).fontSize),
+    right: el.lastElementChild!.getBoundingClientRect().right,
+  })))
+  expect(metrics.map(m => m.width)).toEqual(['100% 2px','50% 2px','10% 2px'])
+  expect(metrics.map(m => m.height)).toEqual([20,20,20])
+  expect(metrics[0]!.font).toBe(14)
+  expect(metrics[1]!.font).toBeLessThan(14)
+  expect(metrics[1]!.right).toBe(metrics[0]!.right)
 
   // Pinning does not move the ranking (the handle is under it; the panel keeps its top).
   const top = (await rows.first().boundingBox())!.y
@@ -43,4 +59,15 @@ test('the ranking lists the best first with bars by damage, then pins', async ({
   await expect(page.locator('[data-panel="meter"] [data-overlay-handle]')).toHaveCount(0)
   expect((await rows.first().boundingBox())!.y).toBe(top)
   await expect(rows).toHaveCount(3)
+})
+
+test('job icon appears on a delayed icons event without a new ranking', async ({page}) => {
+  await mockIcons(page)
+  await page.goto('/?fixture=102&overlayOn=meter&lateIcons#/overlay/stage')
+  await send(page, view)
+  const slot = page.locator('[data-meter-row] [data-job]').first()
+  await expect(slot).toBeVisible()
+  await expect(slot.locator('img')).toHaveCount(0)
+  await page.evaluate(() => (window as unknown as { __fixtureEmit: (k:string,p:unknown)=>void }).__fixtureEmit('icons', null))
+  await expect(slot.locator('img')).toHaveAttribute('src', /job_001/)
 })

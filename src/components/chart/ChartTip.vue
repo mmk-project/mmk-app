@@ -1,18 +1,13 @@
 <script setup lang="ts">
-// A time chart's tooltip: the time, targets broken, values by series, and skill uses.
+// A time chart's tooltip: the time, targets broken, and values by series.
 import type { Tip } from '@/lib/chart/tip'
 import { t } from '@/lib/i18n'
 
-const props = defineProps<{
+defineProps<{
   tip: Tip
   /** Width of the plot (CSS px): past its middle, the tip opens to the left. */
   width: number
-  /** Most skill uses listed. */
-  casts?: number
-  /** Room for longer names (skill｜actor). */
-  wide?: boolean
 }>()
-const limit = () => props.casts ?? 8
 </script>
 
 <template>
@@ -20,7 +15,8 @@ const limit = () => props.casts ?? 8
   <div
     class="pop"
     absolute top-1 z-10 pointer-events-none flex flex-col gap-0.5 min-w-32 px-2 py-1 whitespace-nowrap
-    :class="[tip.left > width / 2 ? '-translate-x-full -ml-3' : 'ml-3', wide ? 'max-w-sm' : 'max-w-60']"
+    max-w-60
+    :class="tip.left > width / 2 ? '-translate-x-full -ml-3' : 'ml-3'"
     :style="{ left: tip.left + 'px' }"
   >
     <b font-mono font-medium text-muted>{{ tip.time }}<template v-if="tip.total">{{ t('common.space') }}{{ tip.total }}</template></b>
@@ -30,11 +26,5 @@ const limit = () => props.casts ?? 8
       ><small v-if="r.sub" ml-2 min-w-12 text-xs text-muted font-mono>{{ r.sub }}</small></span
     >
     <span v-if="tip.more" text-muted>{{ t('chart.moreItems', { n: tip.more }) }}</span>
-    <!-- Skill uses: a thin mark, as the ticks on the lane. -->
-    <span v-for="(c, i) in tip.casts.slice(0, limit())" :key="'c' + i" flex items-center gap-1 min-w-0
-      ><i w-1 h-3 rounded-xs shrink-0 :style="{ background: c.color }"></i><span truncate :style="{ color: c.color }">{{ c.name }}</span
-      ><em v-if="c.count > 1" ml-2 not-italic font-mono text-muted>{{ t('common.times', { n: c.count }) }}</em></span
-    >
-    <span v-if="tip.casts.length > limit()" text-muted>{{ t('chart.moreSkills', { n: tip.casts.length - limit() }) }}</span>
   </div>
 </template>

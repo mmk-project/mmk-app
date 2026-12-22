@@ -16,6 +16,7 @@ export type Stage = {
 export type Panel = {
   widget: OverlayWidget
   pinned: ComputedRef<boolean>
+  above: ComputedRef<boolean>
   /** Pin it where it is. */
   pin: () => void
   /** Start dragging it (from its handle). */
@@ -77,6 +78,13 @@ export function inside(p: { x: number; y: number }, stage: Size, size: Size): { 
     x: Math.max(0, Math.min(p.x, stage.w - size.w)),
     y: Math.max(0, Math.min(p.y, stage.h - size.h)),
   }
+}
+
+/** Keep the grip where it is while it fits. Only the content consumes vertical travel. */
+export function handleAbove(y: number, travel: number, grip: number, above: boolean): boolean {
+  if (grip === 0) return false
+  if (y < grip) return false
+  return above || travel - y < grip
 }
 
 /** What the app last told of the game: it is in front, a fight is going on. */

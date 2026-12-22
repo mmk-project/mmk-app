@@ -102,16 +102,14 @@ onBeforeUnmount(() => cancelAnimationFrame(frame))
   </section>
 </template>
 
-<style scoped>
-[data-fit] > span:first-child { @apply text-xs; }
-[data-fit] > span:last-child { @apply text-base; }
-@media (height > 31.25rem) {
-  @container (min-width: 25rem) {
-    [data-fit] > span:first-child { @apply text-sm; }
-    [data-fit] > span:last-child { @apply text-lg; }
-  }
-  @container (min-width: 45rem) {
-    [data-fit] > span:last-child { @apply text-xl; }
-  }
+<style>
+[data-stat] [data-fit] > span:first-child { @apply text-xs; }
+[data-stat] [data-fit] > span:last-child { @apply text-base; }
+@container (min-width: 25rem) {
+  :root:not([data-height="compact"]) [data-stat] [data-fit] > span:first-child { @apply text-sm; }
+  :root:not([data-height="compact"]) [data-stat] [data-fit] > span:last-child { @apply text-lg; }
+}
+@container (min-width: 45rem) {
+  :root:not([data-height="compact"]) [data-stat] [data-fit] > span:last-child { @apply text-xl; }
 }
 </style>

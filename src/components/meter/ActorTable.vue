@@ -72,13 +72,9 @@ const COL = {
 
 <template>
   <div class="card @container" flex flex-col overflow-hidden>
-    <div class="card-head">
-      <h2 class="card-title">{{ t('meter.damageRanking') }}</h2>
-      <span text-xs text-muted>{{ count }}</span>
-    </div>
     <PersonalOnlyNote v-if="meter.view?.personalOnly" mx-2 mb-1 shrink-0 />
     <!-- The header stays on top while the rows scroll; its own table, so the columns are fixed widths. -->
-    <table ref="table" block overflow-auto w-full text-xs max-sm:max-h-96 short:max-h-60 class="border-separate border-spacing-0">
+    <table ref="table" :aria-label="[t('meter.damageRanking'), count].join(' ')" block overflow-auto w-full text-xs max-sm:max-h-96 short:max-h-60 class="border-separate border-spacing-0">
       <thead sticky top-0 z-1 table w-full table-fixed bg-panel>
         <tr text-muted text-left>
           <th :class="[TH, COL.rank]" :style="widths.rank" data-col="rank">#</th>

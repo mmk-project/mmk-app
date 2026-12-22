@@ -81,7 +81,7 @@ const barTone = (s: number | null) =>
             grid
             gap-x-1.5
             gap-y-2
-            class="grid-cols-[repeat(auto-fill,minmax(4.25rem,1fr))]"
+            class="grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*17),1fr))]"
             data-item-grid
           >
             <li
@@ -116,7 +116,7 @@ const barTone = (s: number | null) =>
                   bottom-0
                   text-xs
                   tabular-nums
-                  class="drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]"
+                  drop-shadow-xs
                   data-count
                 >
                   {{ x.count.toLocaleString() }}

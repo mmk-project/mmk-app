@@ -1288,11 +1288,13 @@ pub(crate) fn load_game(
         let game = Arc::new(Game::from(g));
         let _ = slot.set(game.clone());
         web::emit(&app, "names", ());
+        crate::overlay::data_ready(&app, "names");
         // A one-off copy per client update.
         match extract_icons(&dec, &game.data, &dir) {
             Ok(_) => {
                 icons.store(true, Ordering::Relaxed);
                 web::emit(&app, "icons", ());
+                crate::overlay::data_ready(&app, "icons");
             }
             Err(e) => log::warn(format_args!("icons: {e}")),
         }

@@ -47,7 +47,7 @@ function settings() {
         <span
           v-if="notify.unread"
           absolute top-0 right-0 min-w-4 h-4 px-1 rounded-full bg-accent text-on-accent font-bold leading-4 text-center ring-2 ring-panel
-          class="text-[0.625rem]"
+          text-xs
           aria-hidden="true"
         >{{ badge }}</span>
       </button>
@@ -60,7 +60,7 @@ function settings() {
         :collision-padding="8"
         class="pop"
         z-50 flex flex-col w-96 text-sm shadow-xl
-        style="max-width: var(--reka-popover-content-available-width); max-height: min(32rem, var(--reka-popover-content-available-height))"
+        style="max-width: var(--reka-popover-content-available-width); max-height: min(var(--container-lg), var(--reka-popover-content-available-height))"
         data-notify-list
       >
         <div flex items-center gap-2 px-3 py-2 border-b border-line>

@@ -23,7 +23,7 @@ const nav = useSideNav()
       :aria-expanded="nav.expanded.value"
       @click="nav.toggle()"
     >
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+      <svg size-5 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
         <rect x="3" y="4" width="18" height="16" rx="2.5" />
         <path d="M9 4v16" />
         <rect x="4" y="5" width="5" height="14" rx="1.2" fill="currentColor" stroke="none" class="transition-opacity duration-200 motion-reduce:transition-none" :opacity="nav.expanded.value ? 1 : 0" />
@@ -31,7 +31,7 @@ const nav = useSideNav()
       <span v-if="dot" absolute top-0.5 right-0.5 size-2 rounded-full bg-accent ring-2 ring-panel aria-hidden="true"></span>
     </button>
     <span flex items-center gap-2 px-1 text-base font-bold tracking-wide whitespace-nowrap>
-      <img src="@/assets/mmk.svg?no-inline" width="25" height="25" alt="" />
+      <img src="@/assets/mmk.svg?no-inline" size-6.25 alt="" />
       <span>MMK</span>
     </span>
   </div>

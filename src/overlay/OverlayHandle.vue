@@ -12,6 +12,7 @@ const panel = inject(PANEL)!
 <template>
   <div
     data-overlay-handle
+    :class="{ 'order-first': panel.above.value }"
     flex
     items-center
     gap-2

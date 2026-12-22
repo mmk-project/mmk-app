@@ -351,6 +351,7 @@
         "arbeit": {
           "rows": [
             {
+              "highValue": false,
               "quest": 1,
               "title": [
                 {
@@ -370,6 +371,7 @@
               "expired": false
             },
             {
+              "highValue": false,
               "quest": 2,
               "title": [
                 {
@@ -389,6 +391,7 @@
               "expired": false
             },
             {
+              "highValue": true,
               "quest": 3,
               "title": [
                 {
@@ -1073,6 +1076,7 @@
         "arbeit": {
           "rows": [
             {
+              "highValue": false,
               "quest": 1,
               "title": [
                 {
@@ -1092,6 +1096,7 @@
               "expired": false
             },
             {
+              "highValue": false,
               "quest": 2,
               "title": [
                 {
@@ -1111,6 +1116,7 @@
               "expired": false
             },
             {
+              "highValue": true,
               "quest": 3,
               "title": [
                 {
@@ -1528,6 +1534,7 @@
         "arbeit": {
           "rows": [
             {
+              "highValue": false,
               "quest": 1,
               "title": [
                 {
@@ -1547,6 +1554,7 @@
               "expired": false
             },
             {
+              "highValue": false,
               "quest": 2,
               "title": [
                 {
@@ -1566,6 +1574,7 @@
               "expired": false
             },
             {
+              "highValue": true,
               "quest": 3,
               "title": [
                 {

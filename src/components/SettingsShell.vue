@@ -56,32 +56,14 @@ useTabSwipe(root, () => props.tabs.map((x) => x.key), tab, narrow, pane)
   >
     <TabsList
       :aria-label="t('settings.general.sections')"
-      flex
-      flex-col
-      gap-0.5
-      w-32
       shrink-0
-      px-2
-      py-3
-      bg-panel
-      border-r
-      border-line
-      class="max-sm:(flex-row w-auto px-2 py-0.5 overflow-x-auto border-r-0 border-b)"
-      :class="narrow ? 'bleed-app' : ''"
+      :class="narrow ? 'tab-bar bleed-app' : 'flex flex-col w-32 bg-panel border-r border-line overflow-y-auto'"
     >
       <TabsTrigger
         v-for="tb in tabs"
         :key="tb.key"
         :value="tb.key"
-        relative
-        text-left
-        rounded-lg
-        px-3
-        py-2
-        text-muted
-        cursor-pointer
-        whitespace-nowrap
-        class="max-sm:(flex-1 text-center py-1) hover:(bg-raised text-text) data-[state=active]:(bg-raised text-text) before:(content-empty absolute left-0 inset-y-2 w-1 rounded-full) data-[state=active]:before:bg-accent max-sm:before:(inset-y-auto bottom-0 inset-x-3 w-auto h-0.5)"
+        class="tab-item sm:(justify-start shrink-0)"
       >
         {{ t(tb.text) }}
       </TabsTrigger>

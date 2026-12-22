@@ -210,7 +210,6 @@ const { schedule } = useCanvas(canvas, ({ w, h, begin }) => {
     left: xs(i),
     time: at(i * f.S, f.S),
     rows: shown.map((l) => ({ color: l.color, name: l.name, value: compact(l.pts[i]!) })),
-    casts: [],
     breaks: f.breaks.filter(([s]) => s >= i * f.S && s < (i + 1) * f.S).map(([, k]) => names.monsterName(k) || text('common.target')),
   }
 })

@@ -1,8 +1,7 @@
 <script setup lang="ts">
 // The UI's icons, all SVG. `label` names it for screen readers; without one it is decoration.
 const props = defineProps<{ name: GlyphName; size?: number; label?: string }>()
-// In rem: the icons scale with the page zoom (lib/zoom.ts), as the text beside them does.
-const rem = `${(props.size ?? 16) / 16}rem`
+
 </script>
 
 <script lang="ts">
@@ -138,10 +137,8 @@ const ICONS = {
 <template>
   <svg
     class="shrink-0"
-    :style="{ width: rem, height: rem, minWidth: rem }"
+    :style="{ '--icon': `calc(var(--spacing) * ${(props.size ?? 16) / 4})`, width: 'var(--icon)', height: 'var(--icon)', minWidth: 'var(--icon)' }"
     viewBox="0 0 24 24"
-    :width="props.size ?? 16"
-    :height="props.size ?? 16"
     :role="props.label ? 'img' : undefined"
     :aria-label="props.label"
     :aria-hidden="props.label ? undefined : 'true'"

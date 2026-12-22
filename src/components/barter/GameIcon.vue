@@ -14,7 +14,7 @@ const names = useNamesStore()
     shrink-0
     overflow-hidden
     :class="[bare ? '' : 'bg-raised border border-line', round ? 'rounded-full' : 'rounded-md']"
-    :style="{ width: `${size ?? 32}px`, height: `${size ?? 32}px` }"
+    :style="{ '--icon': `calc(var(--spacing) * ${(size ?? 32) / 4})`, width: 'var(--icon)', height: 'var(--icon)' }"
   >
     <IconOrSlot
       :src="names.iconsReady && name ? iconUrl(kind, name) : undefined"

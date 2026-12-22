@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CONFIG } from '@/types'
 import type { OverlayFrame } from '@/types'
-import { PANELS, cornerAt, frameOf, inside, isOn, showsNow, zoomOf } from '../stage'
+import { PANELS, handleAbove, cornerAt, frameOf, inside, isOn, showsNow, zoomOf } from '../stage'
 
 const frame = (f: Partial<OverlayFrame>): OverlayFrame => ({ ...DEFAULT_CONFIG.overlay.notice, ...f })
 
@@ -26,6 +26,18 @@ describe('a panel over the game', () => {
     expect(inside({ x: -50, y: 2000 }, stage, size)).toEqual({ x: 0, y: 800 })
     expect(inside({ x: 1500, y: -1 }, stage, size)).toEqual({ x: 1400, y: 0 })
     expect(inside({ x: 10, y: 20 }, stage, size)).toEqual({ x: 10, y: 20 })
+  })
+
+  it('keeps all 420 pixels of travel when a 36px handle changes sides', () => {
+    const stage = { w: 800, h: 600 }
+    const content = { w: 260, h: 180 }
+    expect(inside({x:0,y:600}, stage, content).y).toBe(420)
+    expect(handleAbove(420, 420, 36, false)).toBe(true)
+    expect(handleAbove(200, 420, 36, true)).toBe(true)
+    expect(handleAbove(200, 420, 36, false)).toBe(false)
+    expect(handleAbove(0, 420, 36, true)).toBe(false)
+    expect(handleAbove(350, 420, 72, false)).toBe(true)
+    expect(handleAbove(320, 330, 36, false)).toBe(true)
   })
 
   it('has its settings: every panel, each its own', () => {

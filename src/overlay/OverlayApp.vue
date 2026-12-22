@@ -53,7 +53,7 @@ onUnmounted(() => clearTimeout(idle))
 </script>
 
 <template>
-  <div data-overlay w-85 flex flex-col gap-2 p-1>
+  <div data-overlay w-85 flex flex-col gap-2 px-1>
     <div
       v-for="n in toasts"
       :key="n.key"
@@ -103,7 +103,6 @@ onUnmounted(() => clearTimeout(idle))
     >
       {{ t('common.noticesShowHere') }}
     </p>
-    <!-- Below what it shows: pinning takes it away without moving what is shown (the panel keeps its top). -->
     <OverlayHandle v-if="!pinned" @pin="pin()" />
   </div>
 </template>

@@ -62,11 +62,11 @@ interface Row {
   crit: number
   hits: number
 }
-const teamDmg = computed(() => total(props.fight.team, props.span) || 1)
+const teamDmg = computed(() => total(props.fight.team, props.span))
 function row(w: Who): Row {
   const dmg = total(w.dmg, props.span)
   const hits = total(w.hits, props.span)
-  return { w, dmg, share: dmg / teamDmg.value, dps: dmg / props.secs, crit: hits ? total(w.crits, props.span) / hits : 0, hits }
+  return { w, dmg, share: teamDmg.value ? dmg / teamDmg.value : 0, dps: dmg / props.secs, crit: hits ? total(w.crits, props.span) / hits : 0, hits }
 }
 
 const ownerName = (w: Who) => (w.owner !== null ? (props.fight.actors.find((o) => o.id === w.owner)?.name ?? '') : '')
@@ -170,7 +170,7 @@ const BOX = 'shrink-0 size-4 grid place-items-center rounded-sm border-2 border-
 <template>
   <div flex flex-col min-h-0 class="@container">
     <!-- Sideways on a phone, the search and the filters share a line to leave room for rows. -->
-    <div flex flex-row flex-wrap items-center gap-1 px-2 pb-1 text-xs>
+    <div flex flex-row flex-wrap items-center gap-1 px-2 py-1 text-xs>
       <div flex items-center gap-1 flex-1 min-w-24>
         <input v-model="query" type="search" class="field" flex-1 min-w-0 py-0.5 :placeholder="t('analysis.searchPlaceholder')" :aria-label="t('analysis.searchPlaceholder')" />
         <Select v-if="jobs.length > 2" v-model="job" :options="jobs" :label="t('analysis.job')" shrink-0 py-0.5 text-xs />

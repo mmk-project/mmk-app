@@ -26,10 +26,7 @@ const { pinned, pin } = useOverlay({
   on: (p: Progress) => (store.progress = p),
   take: (j) => (store.progress = JSON.parse(j) as Progress),
 })
-onMounted(() => {
-  void store.load()
-  void names.load()
-})
+onMounted(() => void store.load())
 
 /** The first character that has been told its facilities (the progress page's first choice too). */
 const altering = computed(() => store.progress.characters.find((c) => c.records?.altering)?.records?.altering ?? null)
@@ -41,7 +38,7 @@ const icon = (f: (typeof busy.value)[number]['facility']) => {
 </script>
 
 <template>
-  <div data-altering w-70 flex flex-col gap-1 p-1>
+  <div data-altering w-70 flex flex-col gap-1 px-1>
     <p
       v-if="!pinned && !busy.length"
       data-altering-empty
@@ -88,7 +85,6 @@ const icon = (f: (typeof busy.value)[number]['facility']) => {
         </div>
       </template>
     </div>
-    <!-- Below what it shows: pinning takes it away without moving what is shown (the panel keeps its top). -->
     <OverlayHandle v-if="!pinned" @pin="pin()" />
   </div>
 </template>

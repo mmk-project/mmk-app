@@ -56,7 +56,7 @@ const SCROLL = 'flex items-center justify-center h-5 text-muted cursor-default'
         class="pop"
         z-50 w-max overflow-hidden shadow-xl shadow-black
         :class="{ 'font-mono': mono }"
-        style="min-width: var(--reka-select-trigger-width); max-width: var(--reka-select-content-available-width); max-height: min(20rem, var(--reka-select-content-available-height))"
+        style="min-width: var(--reka-select-trigger-width); max-width: var(--reka-select-content-available-width); max-height: min(var(--container-xs), var(--reka-select-content-available-height))"
       >
         <!-- Shown only while there is more that way: a list cut off near an option's edge doesn't look like it scrolls. -->
         <SelectScrollUpButton :class="SCROLL"><Icon name="chevron" :size="12" rotate-180 /></SelectScrollUpButton>

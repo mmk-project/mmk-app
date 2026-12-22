@@ -218,7 +218,7 @@ const clear = () => ((search.value = ''), (day.value = ''))
             <span
               class="bubble"
               bg-panel border border-line px-2.5 py-1 text-sm break-words
-              style="border-radius: 4px 12px 12px 12px; max-width: 78%; white-space: pre-wrap"
+              rounded-xl rounded-tl-sm whitespace-pre-wrap style="max-width: 78%"
               >{{ r.line.text }}</span
             >
             <time class="hint" text-xs tabular-nums shrink-0>{{ timeText(r.line.timeMs) }}</time>
