@@ -23,7 +23,8 @@ import {
   type SampleKind,
 } from '@/dev/progress'
 import PROGRESS_NOW from '@/dev/progress-now.json'
-import type { Backend } from '@/lib/backend'
+import type { Backend, OverlayWidget } from '@/lib/backend'
+import { frameOf } from '@/overlay/stage'
 import { UI_COMMIT } from '@/lib/build'
 import { DEFAULT_CONFIG } from '@/types'
 import type {
@@ -381,9 +382,14 @@ export async function createFixture(): Promise<Backend> {
       ;(window as unknown as { __overlayReady?: boolean }).__overlayReady = true
       return []
     },
-    overlay_edit: () => {},
-    // As the app: kept in the settings (the page set them already); what the tests look at.
+    overlay_edit: ({ widget }) => {
+      config.overlay = structuredClone(config.overlay)
+      frameOf(config.overlay, widget as OverlayWidget).pinned = false
+      emit('overlay', null)
+    },
     overlay_place: (a) => {
+      const { widget, ...placement } = a
+      Object.assign(frameOf(config.overlay, widget as OverlayWidget), placement)
       const w = window as unknown as { __overlayPlaced?: unknown[] }
       ;(w.__overlayPlaced ||= []).push(a)
     },

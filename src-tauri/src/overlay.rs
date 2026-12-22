@@ -8,7 +8,7 @@
 //! (`watch`) looks where the cursor is every `CURSOR_EVERY` and sets it; with the settings' mouse hook on
 //! (`OverlayConfig::mouse_hook`), it is also set as each mouse event comes, before the system picks the window the
 //! event goes to (`hook`). A panel's place is kept against the
-//! game's drawing area (`OverlayFrame::rel_x`), so it can only be inside it; the window follows the game's once a
+//! game's drawing area (`OverlayFrame::rel_x`), which clips any overflow; the window follows the game's once a
 //! frame (`OverlayConfig::fps`), and what the panels show goes to the page at most once a frame. With no game window the window covers the main screen, for the notices.
 //!
 //! The window is there while the settings ask for a panel, or while a notice has something to show.
@@ -66,8 +66,10 @@ pub struct OverlayFrame {
     pub pinned: bool,
     /// Size, percent (at the game's height of `ref_h`).
     pub scale: u32,
-    /// Its top left corner in the game's drawing area, as fractions of its width and height; none: not placed yet
-    /// (the page puts it in its corner).
+    /// Signed fractions of the drawing area, from the nearest horizontal and vertical edges.
+    /// Missing edge flags on a placed panel identify an old top-left position.
+    pub right: Option<bool>,
+    pub bottom: Option<bool>,
     pub rel_x: Option<f64>,
     pub rel_y: Option<f64>,
     /// The drawing area's height (pixels) when it was placed: the panel grows and shrinks with it.
@@ -79,6 +81,8 @@ impl Default for OverlayFrame {
         Self {
             pinned: false,
             scale: 100,
+            right: None,
+            bottom: None,
             rel_x: None,
             rel_y: None,
             ref_h: None,
@@ -89,8 +93,10 @@ impl Default for OverlayFrame {
 impl OverlayFrame {
     pub fn clamped(mut self) -> Self {
         self.scale = self.scale.clamp(50, 300);
-        self.rel_x = self.rel_x.map(|v| v.clamp(0.0, 1.0));
-        self.rel_y = self.rel_y.map(|v| v.clamp(0.0, 1.0));
+        if self.right.is_none() || self.bottom.is_none() {
+            self.rel_x = self.rel_x.map(|v| v.clamp(0.0, 1.0));
+            self.rel_y = self.rel_y.map(|v| v.clamp(0.0, 1.0));
+        }
         self
     }
 }
@@ -179,6 +185,7 @@ impl OverlayConfig {
         for w in Widget::ALL {
             let (f, n) = (self.frame_mut(w), now.frame(w));
             f.pinned = n.pinned;
+            (f.right, f.bottom) = (n.right, n.bottom);
             (f.rel_x, f.rel_y, f.ref_h) = (n.rel_x, n.rel_y, n.ref_h);
         }
     }
@@ -1075,6 +1082,8 @@ pub fn overlay_place(
     rel_x: f64,
     rel_y: f64,
     ref_h: u32,
+    right: bool,
+    bottom: bool,
 ) {
     {
         let st = app.state::<App>();
@@ -1082,6 +1091,8 @@ pub fn overlay_place(
         let f = c.overlay.frame_mut(widget);
         *f = OverlayFrame {
             pinned,
+            right: Some(right),
+            bottom: Some(bottom),
             rel_x: Some(rel_x),
             rel_y: Some(rel_y),
             ref_h: Some(ref_h.max(1)),
@@ -1136,6 +1147,34 @@ pub fn overlay_idle(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anchors14_saved() {
+        let legacy: OverlayFrame = serde_json::from_value(serde_json::json!({
+            "scale": 115, "pinned": false, "relX": 0.8, "relY": 0.1, "refH": 840
+        }))
+        .unwrap();
+        assert_eq!(legacy.rel_x, Some(0.8));
+        assert!(serde_json::to_value(&legacy).unwrap()["right"].is_null());
+        let mut saved = OverlayConfig::default();
+        saved.notice = serde_json::from_value(serde_json::json!({
+            "scale": 115, "pinned": true, "relX": -0.04, "relY": 0.05,
+            "right": true, "bottom": false, "refH": 840
+        }))
+        .unwrap();
+        let reopened: OverlayConfig =
+            serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        let mut form = OverlayConfig::default();
+        form.keep_placement_of(&reopened.clamped());
+        assert_eq!(form.notice.rel_x, Some(-0.04));
+        assert_eq!(form.notice.ref_h, legacy.ref_h);
+        assert!(form.notice.pinned);
+        assert_eq!(form.notice.scale, 100);
+        assert_eq!(form.meter.frame.rel_y, None);
+        let record = serde_json::to_value(&form.notice).unwrap();
+        assert_eq!(record["right"], true);
+        assert_eq!(record["bottom"], false);
+    }
 
     #[test]
     fn what_is_out_of_range_is_brought_in() {

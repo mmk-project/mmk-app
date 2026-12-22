@@ -74,13 +74,24 @@ export function cornerAt(corner: Corner, stage: Size, size: Size): { x: number; 
   }
 }
 
+/** Signed distances let clipped panels keep their position. A tie belongs to the start edge. */
+export function anchorAxis(pos: number, size: number, span: number): { end: boolean; ratio: number } {
+  const far = span - pos - size
+  const end = Math.abs(far) < Math.abs(pos)
+  return { end, ratio: (end ? far : pos) / span }
+}
+
+export function restoreAxis(end: boolean, ratio: number, size: number, span: number): number {
+  return end ? span - size - ratio * span : ratio * span
+}
+
 export type Point = { x: number; y: number }
 export type Grip = { left: number; right: number; h: number; drag: number; pin: number; gap: number }
 export type Placement = Point & { above: boolean; pinShift: number; hidePin: boolean }
 
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(n, max))
 
-/** Coordinates always refer to the content. A pinned panel has no handle and stays where it was placed. */
+/** Coordinates always refer to the content. Use the same bounds while pinned. */
 export function fitPanel(p: Point, stage: Size, content: Size, grip: Grip | null, above: boolean): Placement {
   if (!grip) return { ...p, above: false, pinShift: 0, hidePin: false }
   const drag = Math.min(stage.w, grip.drag * 0.2)

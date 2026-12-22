@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CONFIG } from '@/types'
 import type { OverlayFrame } from '@/types'
-import { PANELS, clipRect, fitPanel, cornerAt, frameOf, isOn, showsNow, zoomOf } from '../stage'
+import { PANELS, anchorAxis, restoreAxis, clipRect, fitPanel, cornerAt, frameOf, isOn, showsNow, zoomOf } from '../stage'
 
 const frame = (f: Partial<OverlayFrame>): OverlayFrame => ({ ...DEFAULT_CONFIG.overlay.notice, ...f })
 
@@ -104,4 +104,18 @@ it('bounds13 only takes the mouse in the visible intersection', () => {
   expect(clipRect({ x: 906, y: -6, width: 254, height: 42 }, stage)).toEqual([906, 0, 94, 36])
   expect(clipRect({ x: -20, y: 566, width: 254, height: 70 }, stage)).toEqual([0, 566, 234, 34])
   expect(clipRect({ x: 1000, y: 0, width: 100, height: 20 }, stage)).toBeNull()
+})
+
+it('anchors14 restores signed edge distances without scale or content drift', () => {
+  const right = anchorAxis(840, 200, 1000)
+  expect(right).toEqual({ end: true, ratio: -0.04 })
+  expect(restoreAxis(right.end, right.ratio, 200, 1200)).toBe(1048)
+  expect(restoreAxis(right.end, right.ratio, 200, 1000)).toBe(840)
+  expect(anchorAxis(400, 200, 1000)).toEqual({ end: false, ratio: 0.4 })
+  expect(anchorAxis(-12, 200, 1000)).toEqual({ end: false, ratio: -0.012 })
+  const bottom = anchorAxis(660, 100, 800)
+  expect(bottom).toEqual({ end: true, ratio: 0.05 })
+  expect(restoreAxis(bottom.end, bottom.ratio, 160, 800)).toBe(600)
+  expect(restoreAxis(true, bottom.ratio, 200, 1600)).toBe(1320)
+  expect(restoreAxis(false, 0, 120, 900)).toBe(0)
 })

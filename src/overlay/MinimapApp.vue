@@ -182,6 +182,6 @@ onUnmounted(() => clearTimeout(timer))
         </g>
       </template>
     </svg>
-    <OverlayHandle v-if="!pinned" @pin="pin()" />
+    <OverlayHandle @pin="pin()" />
   </div>
 </template>
