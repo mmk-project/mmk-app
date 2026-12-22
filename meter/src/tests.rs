@@ -183,6 +183,24 @@ fn a_new_id_mid_fight_is_the_same_one() {
 }
 
 #[test]
+fn field_visibility_tracks_the_zone_and_setting_before_any_hit() {
+    let mut f = Fights::new(20.0);
+    f.fields.insert(7);
+    f.field_boss_zones.insert(8);
+    assert!(!f.untracked());
+    run(&mut f, &[zone(0.0, 7)]);
+    assert!(f.untracked());
+    f.record_fields = true;
+    assert!(!f.untracked());
+    f.record_fields = false;
+    assert!(f.untracked());
+    run(&mut f, &[zone(1.0, 8)]);
+    assert!(!f.untracked());
+    run(&mut f, &[zone(2.0, 9)]);
+    assert!(!f.untracked());
+}
+
+#[test]
 fn field_zones_count_nothing_unless_asked() {
     let mut f = Fights::new(20.0);
     f.fields.insert(7);

@@ -737,11 +737,11 @@ mod version_tests {
         Some((ty.trim(), num))
     }
 
-    /// AimChange, QuestChange and ArbeitJob.instance are not fight data.
+    /// AimChange, QuestChange, ArbeitJob.instance and processing slots are not fight data.
     /// Check both the opening snapshot and the events written during a fight.
     #[test]
-    fn quest_updates_leave_codec_four_record_bytes_unchanged() {
-        let record = |with_quests| {
+    fn live_updates_leave_codec_four_record_bytes_unchanged() {
+        let record = |with_updates| {
             let mut fights = Fights::new(10.);
             fights.set_recording(true);
             let job = wire::ArbeitJob {
@@ -749,10 +749,16 @@ mod version_tests {
                 ..Default::default()
             };
             for t in [1., 2.] {
-                if with_quests {
+                if with_updates {
                     fights.event(&wire::Event {
                         kind: Some(Kind::Records(wire::Records {
                             t,
+                            altering: Some(wire::AlteringBoard {
+                                queues: vec![wire::AlteringQueue {
+                                    capacity: Some(6),
+                                    ..Default::default()
+                                }],
+                            }),
                             arbeit: Some(wire::ArbeitBoard {
                                 jobs: vec![job.clone()],
                                 ..Default::default()
@@ -856,9 +862,9 @@ mod version_tests {
             "the messages records hold changed: raise CODEC_VERSION, then set RECORD_SCHEMA_FNV to the new value.\n{schema}"
         );
     }
-    // Live-only fields (quests, targeting and countdowns) also enter the Event-wide
+    // Live-only fields (quests, processing, targeting and countdowns) also enter the Event-wide
     // fingerprint. The byte comparisons above verify codec 4 stays unchanged.
-    const RECORD_SCHEMA_FNV: &str = "c29801e88d6544ca";
+    const RECORD_SCHEMA_FNV: &str = "40ff8c5034beecb5";
 
     /// The guard above notices what moved C2: `Hit.skill` (5) as 1.21 had it.
     #[test]

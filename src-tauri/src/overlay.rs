@@ -433,6 +433,7 @@ pub struct Overlay {
     height: AtomicU32,
     /// A fight is going on: what the page was last told.
     combat: AtomicBool,
+    untracked: AtomicBool,
     /// The height the page was last told.
     told_h: AtomicU32,
 }
@@ -457,6 +458,8 @@ pub struct StageView {
     /// A fight is going on (the engine's status, `in_combat`): a panel set to show only then (`MeterConfig::combat_only`)
     /// goes when it is over.
     pub combat: bool,
+    /// The current field is excluded from recording.
+    pub untracked: bool,
 }
 
 /// Where the window goes: on the game's drawing area, or with no game window the main screen (for the notices).
@@ -535,17 +538,21 @@ fn place(app: &AppHandle, win: &tauri::WebviewWindow, look: &crate::gamewin::Loo
         (h.origin, h.scale) = ((r.x, r.y), scale);
         st.height.store(r.h.max(1) as u32, Ordering::SeqCst);
     }
-    let combat = app.state::<App>().engine.status.lock().in_combat;
+    let state = app.state::<App>();
+    let combat = state.engine.status.lock().in_combat;
+    let untracked = state.engine.tracker.lock().fights.untracked();
     let st = app.state::<Overlay>();
     let view = StageView {
         front: look.shows_game(),
         height: st.height.load(Ordering::SeqCst),
         combat,
+        untracked,
     };
     let was = StageView {
         front: st.front.swap(view.front, Ordering::SeqCst),
         height: st.told_h.swap(view.height, Ordering::SeqCst),
         combat: st.combat.swap(view.combat, Ordering::SeqCst),
+        untracked: st.untracked.swap(view.untracked, Ordering::SeqCst),
     };
     if was != view
         && let Err(e) = app.emit_to(STAGE, "stage", view)
@@ -1068,6 +1075,7 @@ pub fn overlay_stage(app: AppHandle) -> StageView {
         front: st.front.load(Ordering::SeqCst),
         height: st.told_h.load(Ordering::SeqCst),
         combat: st.combat.load(Ordering::SeqCst),
+        untracked: app.state::<App>().engine.tracker.lock().fights.untracked(),
     }
 }
 

@@ -71,3 +71,30 @@ test('job icon appears on a delayed icons event without a new ranking', async ({
   await page.evaluate(() => (window as unknown as { __fixtureEmit: (k:string,p:unknown)=>void }).__fixtureEmit('icons', null))
   await expect(slot.locator('img')).toHaveAttribute('src', /job_001/)
 })
+
+test('untracked fields drop a pinned ranking before the next hit and preserve edit mode', async ({page}) => {
+  await mockIcons(page)
+  await page.goto('/?fixture=102&overlayOn=meter,altering#/overlay/stage')
+  const change = (untracked: boolean) => page.evaluate(u=>{
+    ;(window as unknown as {__fixtureEmit:(name:string,data:unknown)=>void}).__fixtureEmit('stage',{front:true,combat:true,height:0,untracked:u})
+  },untracked)
+  const meter=page.locator('[data-panel="meter"]')
+  await expect(meter).toBeVisible()
+  await send(page,view)
+  await expect(page.locator('[data-altering-facility]')).toHaveCount(6)
+  // The initial bottom-left group overlaps the ranking. Move it as the user would.
+  const grip = (await page.locator('[data-altering] [data-overlay-handle]').boundingBox())!
+  await page.mouse.move(grip.x + 10, grip.y + 12)
+  await page.mouse.down()
+  await page.mouse.move(310, grip.y + 12, { steps: 5 })
+  await page.mouse.up()
+  await change(true)
+  await expect(meter.locator('[data-meter-row]')).toHaveCount(3)
+  await meter.locator('[data-overlay-pin]').click()
+  await expect(meter).toHaveCount(0)
+  await expect(page.locator('[data-panel="altering"]')).toBeVisible()
+  await change(false)
+  await expect(meter).toHaveCount(1)
+  await change(true)
+  await expect(meter).toHaveCount(0)
+})

@@ -1014,6 +1014,10 @@ export type StageView = {
    * goes when it is over.
    */
   combat: boolean
+  /**
+   * The current field is excluded from recording.
+   */
+  untracked: boolean
 }
 
 /**

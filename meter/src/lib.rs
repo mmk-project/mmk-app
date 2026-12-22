@@ -531,7 +531,8 @@ impl Fights {
         c
     }
 
-    fn untracked(&self) -> bool {
+    /// Whether the current zone is excluded by the field recording setting.
+    pub fn untracked(&self) -> bool {
         !self.record_fields && self.in_field()
     }
 

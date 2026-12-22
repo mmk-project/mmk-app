@@ -119,7 +119,7 @@ export function clipRect(rect: Pick<DOMRectReadOnly, 'x' | 'y' | 'width' | 'heig
 }
 
 /** What the app last told of the game: it is in front, a fight is going on. */
-export type Now = { front: boolean; combat: boolean }
+export type Now = { front: boolean; combat: boolean; untracked: boolean }
 
 /**
  * A panel the settings ask for is shown now: one being placed always (so it can be); a pinned one that shows the game's
@@ -129,5 +129,5 @@ export function showsNow(c: OverlayConfig, p: (typeof PANELS)[number], now: Now)
   if (!isOn(c, p.widget)) return false
   if (!frameOf(c, p.widget).pinned) return true
   if (p.needsGame && !now.front) return false
-  return !(p.widget === 'meter' && c.meter.combatOnly && !now.combat)
+  return p.widget !== 'meter' || (!now.untracked && (!c.meter.combatOnly || now.combat))
 }

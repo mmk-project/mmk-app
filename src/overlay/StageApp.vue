@@ -32,6 +32,7 @@ provide(STAGE, { config, loaded })
 const front = ref(true)
 /** A fight is going on, as the app tells it. */
 const combat = ref(false)
+const untracked = ref(false)
 const heightPx = ref(0)
 /** The drawing area: css pixels, and its height in pixels. */
 const size = shallowRef({ w: 0, h: 0, px: 0 })
@@ -45,6 +46,7 @@ resized()
 function onStage(s: StageView) {
   front.value = s.front
   combat.value = s.combat
+  untracked.value = s.untracked
   heightPx.value = s.height
   resized()
 }
@@ -52,7 +54,7 @@ function onStage(s: StageView) {
 const shown = computed(() => {
   const c = config.value
   if (!c) return []
-  return PANELS.filter((p) => showsNow(c, p, { front: front.value, combat: combat.value }))
+  return PANELS.filter((p) => showsNow(c, p, { front: front.value, combat: combat.value, untracked: untracked.value }))
 })
 
 /** What takes the mouse, as last told to the app. */

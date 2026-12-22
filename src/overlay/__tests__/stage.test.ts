@@ -68,10 +68,10 @@ describe('which panels are shown now', () => {
     meter: { ...DEFAULT_CONFIG.overlay.meter, on: true, frame: frame({ pinned: true }), ...meter },
   })
   const all = [
-    { front: true, combat: true },
-    { front: true, combat: false },
-    { front: false, combat: true },
-    { front: false, combat: false },
+    { front: true, combat: true, untracked: false },
+    { front: true, combat: false, untracked: false },
+    { front: false, combat: true, untracked: false },
+    { front: false, combat: false, untracked: false },
   ]
 
   it('shows the ranking set to show only in a fight only while the game is in front and a fight is going on', () => {
@@ -93,6 +93,16 @@ describe('which panels are shown now', () => {
     }
     expect(all.map((n) => showsNow(c, panel('notice'), n))).toEqual([true, true, true, true])
     expect(all.map((n) => showsNow(c, panel('minimap'), n))).toEqual([true, true, false, false])
+  })
+  it('hides only the pinned ranking in fields excluded from recording, regardless of damage', () => {
+    const now = { front: true, combat: true, untracked: true }
+    const c = config({ combatOnly: false })
+    expect(showsNow(c, panel('meter'), now)).toBe(false)
+    expect(showsNow(c, panel('meter'), { ...now, untracked: false })).toBe(true)
+    c.meter.frame.pinned = false
+    expect(showsNow(c, panel('meter'), now)).toBe(true)
+    c.altering = { ...c.altering, on: true, frame: frame({ pinned: true }) }
+    expect(showsNow(c, panel('altering'), now)).toBe(true)
   })
   it('shows no panel the settings do not ask for', () => {
     expect(showsNow(config({ on: false }), panel('meter'), all[0]!)).toBe(false)
