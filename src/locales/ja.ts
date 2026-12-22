@@ -842,8 +842,7 @@ export default {
   'status.latencyTip': 'パケット受信からデコード完了まで (Avg/Max)',
   'status.lossTip': 'キャプチャドライバが落としたパケット / パケット欠落で飛ばしたデータ区間',
   'status.memory': '本体 {app} MB + UI {ui} MB',
-  'status.noCharacterWarning':
-    '警告：キャラクターデータを取得できません。エリアに入り直すか、キャラクターにログインし直してください。',
+  'status.noCharacterWarning': 'ゲームデータを受信中です。キャラクターの特定を待っています。',
   'status.notStarted': '未起動',
   'status.packetLoss': 'パケット欠落',
   'status.regionJpRunning': '日本版が実行中です。MMK は現在、台湾版に合わせています',

@@ -380,6 +380,8 @@ pub struct Store {
     region: &'static str,
     keep_days: u32,
     current: Current,
+    /// Personal snapshots follow the verified key immediately, even while a fight is still closing.
+    personal: PathBuf,
     history: Arc<History>,
     /// The account told and not moved to yet: (character, realm).
     want: Option<(u64, u32)>,
@@ -419,6 +421,7 @@ impl Store {
             root,
             region,
             keep_days,
+            personal: current.dir.clone(),
             current,
             history,
             want: None,
@@ -451,14 +454,19 @@ impl Store {
     }
 
     pub fn world(&self) -> PathBuf {
-        world(&self.current.dir)
+        world(&self.personal)
     }
 
     pub fn progress(&self) -> PathBuf {
-        progress(&self.current.dir)
+        progress(&self.personal)
     }
 
-    /// The account playing is known.
+    /// The account is known, even if its history cannot be opened until the current fight ends.
+    pub fn identified(&self) -> bool {
+        self.known() || self.want.is_some()
+    }
+
+    /// The open history belongs to a known account.
     pub fn known(&self) -> bool {
         self.current.account.is_some()
     }
@@ -601,9 +609,12 @@ impl Store {
             self.region,
             &self.found,
         );
-        tracker
-            .progress
-            .replace(crate::progress::load(&self.progress(), &self.found));
+        if self.personal != self.current.dir {
+            self.personal.clone_from(&self.current.dir);
+            tracker
+                .progress
+                .replace(crate::progress::load(&self.progress(), &self.found));
+        }
         tracker.chat = crate::chat::ChatBook::load(&self.current.dir, &self.found);
         let next = tracker.fights.current.id.max(self.first_id());
         tracker.fights.number_from(next);
@@ -622,17 +633,29 @@ impl Store {
     }
 }
 
-/// What the facts just counted told of whose game it is (`tracker.take_identity`), given to the store.
-pub fn told(store: &mut Store, tracker: &mut Tracker) {
-    if let Some((character, realm)) = tracker.take_identity() {
-        store.identity(character, realm);
+/// Called at the identity event, before its personal snapshot. Only the history waits for a fight.
+pub fn told(store: &mut Store, tracker: &mut Tracker) -> bool {
+    let Some((character, realm)) = tracker.take_identity() else {
+        return false;
+    };
+    store.identity(character, realm);
+    let dir = store.root.join(key(store.region, account_of(character)));
+    if store.personal == dir {
+        return false;
     }
+    if !tracker.progress.progress.characters.is_empty() {
+        tracker.progress.save(&store.progress());
+    }
+    store.personal = dir;
+    tracker
+        .progress
+        .replace(crate::progress::load(&store.progress(), &store.found));
+    true
 }
 
 /// Follow what the facts just counted told of whose game it is (`tracker.take_identity`) and who plays: the
 /// profile in use changes when the account does. True if it did (or data was moved in).
 pub fn follow(store: &mut Store, tracker: &mut Tracker) -> bool {
-    told(store, tracker);
     let moved = store.settle(tracker);
     if let Some(name) = tracker.progress.me().map(String::from) {
         store.named(&name);
@@ -850,6 +873,77 @@ mod tests {
 
     fn tracker() -> Tracker {
         Tracker::new(20.0)
+    }
+
+    #[test]
+    fn a_new_accounts_inventory_follows_its_key_while_the_previous_fight_closes() {
+        use mmk_proto::wire::{self, event::Kind};
+        let t = tempfile::tempdir().unwrap();
+        let mut s = Store::open(t.path().to_owned(), "tw", 30, Default::default());
+        let mut tr = tracker();
+        let ev = |kind| wire::Event { kind: Some(kind) };
+        let personal = |id, n| {
+            vec![
+                ev(Kind::SelfIdentity(wire::SelfIdentity {
+                    character_id: id,
+                    ..Default::default()
+                })),
+                ev(Kind::Records(wire::Records {
+                    t: 3.,
+                    inventory: Some(wire::InventoryRecords {
+                        items: vec![wire::ItemStock {
+                            key: 7,
+                            bag: n,
+                            ..Default::default()
+                        }],
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })),
+            ]
+        };
+        tr.count(personal(0xabc_0001, 2), |t| told(&mut s, t));
+        assert!(follow(&mut s, &mut tr));
+        let first = s.progress();
+        let history = s.history();
+        tr.facts(vec![ev(Kind::Hit(wire::Hit {
+            seq: 1,
+            t: 3.,
+            src: 1,
+            dst: 9,
+            amount: 10,
+            ..Default::default()
+        }))]);
+        tr.count(personal(0xdef_0001, 5), |t| told(&mut s, t));
+        assert!(!follow(&mut s, &mut tr));
+        assert!(Arc::ptr_eq(&history, &s.history()));
+        tr.progress.save(&s.progress());
+        assert_ne!(s.progress(), first);
+        let check = |file: &Path, id: u64, amount: u32| {
+            let rows = crate::progress::load(file, &Default::default())
+                .or_default()
+                .characters;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].id, id.to_string());
+            assert_eq!(
+                rows[0]
+                    .records
+                    .as_ref()
+                    .unwrap()
+                    .inventory
+                    .as_ref()
+                    .unwrap()
+                    .items[0]
+                    .bag,
+                amount
+            );
+        };
+        check(&first, 0xabc_0001, 2);
+        check(&s.progress(), 0xdef_0001, 5);
+        tr.finish();
+        assert!(follow(&mut s, &mut tr));
+        check(&s.progress(), 0xdef_0001, 5);
+        assert_eq!(tr.progress.progress.characters.len(), 1);
     }
 
     #[test]

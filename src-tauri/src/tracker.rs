@@ -1,6 +1,6 @@
 //! What capturing tracks and saves.
 //!
-//! [`Tracker::connect`] and [`apply`] are the one way the core's output becomes fights and saved
+//! [`Tracker::connect`] and [`apply_at`] are the one way the core's output becomes fights and saved
 //! records: live capture (engine.rs), a history made again from captures (rebuild.rs) and the history tests all
 //! go through them, so a history made again is what live would have saved.
 
@@ -131,21 +131,6 @@ impl Tracker {
         self.identity.take()
     }
 
-    /// Whose game it is, taken out of `evs`: the app's alone (the profile follows it, and our missions are kept by
-    /// it), not counted in fights. True when our missions changed.
-    fn identity(&mut self, evs: &mut Vec<wire::Event>) -> bool {
-        let mut told = false;
-        evs.retain(|e| match &e.kind {
-            Some(Kind::SelfIdentity(s)) => {
-                self.identity = Some((s.character_id, s.realm));
-                told |= self.progress.event(e);
-                false
-            }
-            _ => true,
-        });
-        told
-    }
-
     /// Receive all batches. The recording preference controls only captured packets.
     pub fn connect(dec: &Core, tap: bool) -> Result<Receiver<wire::Events>, String> {
         let (tx, rx) = std::sync::mpsc::channel();
@@ -159,7 +144,7 @@ impl Tracker {
         dec.set_sink(None);
     }
 
-    /// What [`apply`] gathers once every batch is counted: the fight going on closed once idle `now` (if given),
+    /// What [`apply_at`] gathers once every batch is counted: the fight going on closed once idle `now` (if given),
     /// and what changed made ready to show and save.
     fn applied(&mut self, a: &mut Applied, now: Option<f64>, map: bool) {
         if let Some(now) = now {
@@ -208,7 +193,7 @@ impl Tracker {
         self.fights.field_bosses = g.field_boss_monsters.iter().copied().collect();
     }
 
-    /// [`apply`] for tests.
+    /// [`apply_at`] for tests without a profile store.
     #[cfg(test)]
     pub fn apply(
         &mut self,
@@ -216,45 +201,50 @@ impl Tracker {
         news: &mut News,
     ) -> Applied {
         let t = Mutex::new(std::mem::replace(self, Tracker::new(0.0)));
-        let a = apply(&t, batches, news);
+        let a = apply_at(&t, batches, news, None, |_| false);
         *self = t.into_inner();
         a
     }
 
     /// Facts made by hand (tests), counted as the core's.
     #[cfg(test)]
-    pub fn facts(&mut self, mut evs: Vec<wire::Event>) -> Change {
-        let told = self.identity(&mut evs);
-        let mut c = self.count(evs);
-        c.progress |= told;
-        c
+    pub fn facts(&mut self, evs: Vec<wire::Event>) -> Change {
+        self.count(evs, |_| false)
     }
 
-    fn count(&mut self, evs: Vec<wire::Event>) -> Change {
+    pub(crate) fn count(
+        &mut self,
+        evs: Vec<wire::Event>,
+        mut identified: impl FnMut(&mut Self) -> bool,
+    ) -> Change {
         let mut c = Change::default();
         for e in &evs {
-            let x = self.fights.event(e);
-            c.add(e, x);
+            if let Some(Kind::SelfIdentity(s)) = &e.kind {
+                // The key belongs to personal state only. Apply it between the snapshots it separates.
+                self.identity = Some((s.character_id, s.realm));
+                c.progress |= identified(self);
+                c.world = true;
+            } else {
+                let x = self.fights.event(e);
+                c.add(e, x);
+                c.chat |= self.chat.event(e);
+                c.map |= self.map.event(e);
+                // A tentative combat actor cannot name a personal profile.
+                if matches!(&e.kind, Some(Kind::Actor(a)) if a.kind == wire::ActorKind::Self_ as i32)
+                {
+                    continue;
+                }
+            }
             c.progress |= self.progress.event(e);
-            c.chat |= self.chat.event(e);
             c.character |= self.character.event(e);
-            c.map |= self.map.event(e);
         }
         c
     }
 }
 
 /// What the core sent, in order: its facts counted, the records of the fights they open, grow or close made ready
-/// to save, and its other news set aside.
-pub fn apply(
-    tracker: &Mutex<Tracker>,
-    batches: impl IntoIterator<Item = wire::Events>,
-    news: &mut News,
-) -> Applied {
-    apply_at(tracker, batches, news, None)
-}
-
-/// [`apply`], and with `now` (live only: the clock of the packets' times) the fight going on closes once it was
+/// to save, and its other news set aside. At each verified key, `identified` selects the personal records.
+/// With `now` (live only: the clock of the packets' times) the fight going on closes once it was
 /// idle that long, as it would when the next hit came.
 ///
 /// A batch with fields alone does not advance the fight clock.
@@ -263,6 +253,7 @@ pub fn apply_at(
     batches: impl IntoIterator<Item = wire::Events>,
     news: &mut News,
     now: Option<f64>,
+    mut identified: impl FnMut(&mut Tracker) -> bool,
 ) -> Applied {
     let mut a = Applied::default();
     let mut progress = false;
@@ -295,12 +286,11 @@ pub fn apply_at(
         }
         a.last_t = Some(b.t);
         let mut t = tracker.lock();
-        let told = t.identity(&mut b.events);
-        let c = t.count(b.events);
+        let c = t.count(b.events, &mut identified);
         a.change.updated |= c.updated;
         a.change.closed |= c.closed;
         a.change.world |= c.world;
-        progress |= c.progress | told;
+        progress |= c.progress;
         character |= c.character;
         map |= c.map;
     }
@@ -372,11 +362,11 @@ mod tests {
             events: vec![],
             decoded: Some(wire::DecodedFrame::default()),
         };
-        let a = apply_at(&t, [batch.clone()], &mut News::default(), None);
+        let a = apply_at(&t, [batch.clone()], &mut News::default(), None, |_| false);
         assert_eq!(a.last_t, None);
         assert!(!a.change.updated && !a.change.closed);
         assert_eq!(t.lock().fights.current.active, 2.);
-        let a = apply_at(&t, [batch], &mut News::default(), Some(90.));
+        let a = apply_at(&t, [batch], &mut News::default(), Some(90.), |_| false);
         assert!(a.change.closed);
     }
 
@@ -415,9 +405,105 @@ mod tests {
             events: vec![me, hit(1, 1.)],
             decoded: Some(wire::DecodedFrame::default()),
         };
-        t.apply([batch], &mut News::default());
+        let applied = t.apply([batch], &mut News::default());
         assert_eq!(t.take_identity(), Some((10, 1)));
+        assert_eq!(t.character.now.id.as_deref(), Some("10"));
+        assert_eq!(applied.character.unwrap().id.as_deref(), Some("10"));
+        assert!(applied.change.world);
         assert_eq!(t.fights.current.total(), 10);
+    }
+
+    fn me(id: u64) -> Kind {
+        Kind::SelfIdentity(wire::SelfIdentity {
+            character_id: id,
+            ..Default::default()
+        })
+    }
+
+    fn inventory(bag: u32) -> Kind {
+        Kind::Records(wire::Records {
+            t: 2.,
+            inventory: Some(wire::InventoryRecords {
+                items: vec![wire::ItemStock {
+                    key: 7,
+                    bag,
+                    account_storage: 2,
+                    character_storage: 3,
+                }],
+                wallet: vec![wire::MoneyStock {
+                    money: 16,
+                    amount: 22,
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+    }
+
+    fn facts(kinds: Vec<Kind>) -> wire::Events {
+        wire::Events {
+            t: 2.,
+            events: kinds
+                .into_iter()
+                .map(|kind| wire::Event { kind: Some(kind) })
+                .collect(),
+            decoded: None,
+        }
+    }
+
+    #[test]
+    fn inventory_follows_identity_in_event_order() {
+        let mut t = Tracker::new(20.);
+        let mut news = News::default();
+        let before = t.apply([facts(vec![inventory(10)])], &mut news);
+        assert!(before.progress.is_none());
+        let late = t.apply([facts(vec![me(10)])], &mut news);
+        assert_eq!(late.character.unwrap().id.as_deref(), Some("10"));
+        assert!(!late.change.updated && late.change.world);
+        let changes = t.apply([facts(vec![inventory(4), me(11), inventory(6)])], &mut news);
+        let kept = changes.progress.unwrap().characters;
+        assert_eq!(changes.character.unwrap().id.as_deref(), Some("11"));
+        assert_eq!(kept.len(), 2);
+        for (id, bag) in [("10", 4), ("11", 6)] {
+            let records = kept
+                .iter()
+                .find(|c| c.id == id)
+                .unwrap()
+                .records
+                .as_ref()
+                .unwrap();
+            let inventory = records.inventory.as_ref().unwrap();
+            let row = &inventory.items[0];
+            assert_eq!(
+                (row.bag, row.account_storage, row.character_storage),
+                (bag, 2, 3)
+            );
+            assert_eq!(inventory.wallet[0].amount, 22);
+        }
+        assert!(
+            t.apply([facts(vec![me(11)])], &mut news)
+                .character
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn provisional_actor_does_not_name_a_verified_character() {
+        let mut t = Tracker::new(20.);
+        let actor = Kind::Actor(wire::Actor {
+            id: 1,
+            kind: wire::ActorKind::Self_ as i32,
+            name: Some("Nearby".into()),
+            job: Some(4),
+            ..Default::default()
+        });
+        let got = t.apply(
+            [facts(vec![actor, me(10), inventory(4)])],
+            &mut News::default(),
+        );
+        let character = got.character.unwrap();
+        assert_eq!((character.name, character.job), (None, None));
+        assert_eq!(got.progress.unwrap().characters[0].name, "");
     }
 
     /// What changed comes back: our missions (also when whose game it is was told), the minimap's view.

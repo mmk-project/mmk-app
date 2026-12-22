@@ -301,8 +301,11 @@ impl Book {
             Some(Kind::SelfIdentity(i)) => {
                 let id = i.character_id.to_string();
                 if c.id.as_ref().is_some_and(|x| *x != id) {
-                    // Another character: who it is is told anew.
-                    (c.name, c.job, c.level, c.combat_score) = (None, None, None, None);
+                    *c = Character {
+                        zone: c.zone,
+                        ..Default::default()
+                    };
+                    self.at = None;
                 }
                 c.id = Some(id);
             }
@@ -443,7 +446,9 @@ mod tests {
             (b.now.id.as_deref(), b.now.name.as_deref()),
             (Some("10"), Some("甲"))
         );
+        b.event(&state(Some(85)));
         assert!(b.event(&identity(11)));
+        assert!(b.now.bag.is_none() && b.now.equipment.is_empty() && !b.now.equipment_known);
         assert_eq!(
             (b.now.id.as_deref(), b.now.name.as_deref(), b.now.job),
             (Some("11"), None, None)
