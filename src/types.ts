@@ -1433,6 +1433,7 @@ export type DimensionHoleLimits = { maxDaily: number; maxWeekly: number }
  * A part-time job as the client describes it.
  */
 export type ArbeitInfo = {
+  highValue: boolean
   /**
    * As the game shows it (it may hold the game's own `$...$` markers).
    */
@@ -1790,6 +1791,7 @@ export type ArbeitBoardState = {
 }
 
 export type ArbeitJobState = {
+  instance: number
   /**
    * Its quest, as in `GameNames::arbeits`.
    */
@@ -2268,6 +2270,7 @@ export type ArbeitBoard = {
  * A part-time job on the board as it stands.
  */
 export type ArbeitRow = {
+  highValue: boolean
   quest: number
   title: Array<Piece>
   /**

@@ -296,6 +296,8 @@ pub struct ArbeitBoardState {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ArbeitJobState {
+    #[serde(default)]
+    pub instance: u64,
     /// Its quest, as in `GameNames::arbeits`.
     pub quest: u64,
     /// Its title as the game told it (for a job the names lack).
@@ -387,6 +389,67 @@ pub struct DimensionState {
     pub weekly: u32,
 }
 
+impl From<&wire::ArbeitJob> for ArbeitJobState {
+    fn from(j: &wire::ArbeitJob) -> Self {
+        ArbeitJobState {
+            instance: j.instance,
+            quest: j.quest,
+            title: j.title.clone(),
+            status: match j.status() {
+                wire::ArbeitStatus::Accepted => ArbeitStatus::Accepted,
+                wire::ArbeitStatus::Done => ArbeitStatus::Done,
+                wire::ArbeitStatus::Open | wire::ArbeitStatus::Unspecified => ArbeitStatus::Open,
+            },
+            accepted: j.accepted,
+            deadline: j.deadline,
+            rewarded: j.rewarded,
+            npc: j.npc.clone(),
+            npc_icon: j.npc_icon.clone(),
+        }
+    }
+}
+
+impl From<&wire::QuestState> for QuestState {
+    fn from(q: &wire::QuestState) -> Self {
+        QuestState {
+            instance: q.instance,
+            quest: q.quest,
+            kind: match q.kind() {
+                wire::QuestKind::Main => QuestKind::Main,
+                wire::QuestKind::Side => QuestKind::Side,
+                wire::QuestKind::SubMain => QuestKind::SubMain,
+                wire::QuestKind::Event => QuestKind::Event,
+                wire::QuestKind::Unspecified => QuestKind::Unknown,
+            },
+            name: q.name.clone(),
+            title: q.title.clone(),
+            description: q.description.clone(),
+            npc: q.npc.clone(),
+            npc_icon: q.npc_icon.clone(),
+            status: match q.status() {
+                wire::QuestStatus::Accepted => QuestStatus::Accepted,
+                wire::QuestStatus::Done => QuestStatus::Done,
+                wire::QuestStatus::Open | wire::QuestStatus::Unspecified => QuestStatus::Open,
+            },
+            accepted: q.accepted,
+            deadline: q.deadline,
+            rewarded: q.rewarded,
+            step: q.step,
+            step_title: q.step_title.clone(),
+            objectives: q
+                .objectives
+                .iter()
+                .map(|o| QuestObjectiveState {
+                    text: o.text.clone(),
+                    count: o.count,
+                    goal: o.goal,
+                })
+                .collect(),
+            repeatable: q.repeatable,
+        }
+    }
+}
+
 impl From<&wire::Records> for Records {
     fn from(r: &wire::Records) -> Self {
         Records {
@@ -445,71 +508,13 @@ impl From<&wire::Records> for Records {
             }),
             summon_circle_rewards: r.summon_circle_rewards,
             arbeit: r.arbeit.as_ref().map(|b| ArbeitBoardState {
-                jobs: b
-                    .jobs
-                    .iter()
-                    .map(|j| ArbeitJobState {
-                        quest: j.quest,
-                        title: j.title.clone(),
-                        status: match j.status() {
-                            wire::ArbeitStatus::Accepted => ArbeitStatus::Accepted,
-                            wire::ArbeitStatus::Done => ArbeitStatus::Done,
-                            wire::ArbeitStatus::Open | wire::ArbeitStatus::Unspecified => {
-                                ArbeitStatus::Open
-                            }
-                        },
-                        accepted: j.accepted,
-                        deadline: j.deadline,
-                        rewarded: j.rewarded,
-                        npc: j.npc.clone(),
-                        npc_icon: j.npc_icon.clone(),
-                    })
-                    .collect(),
+                jobs: b.jobs.iter().map(ArbeitJobState::from).collect(),
                 renewed: b.renewed,
             }),
-            quests: r.quests.as_ref().map(|b| {
-                b.quests
-                    .iter()
-                    .map(|q| QuestState {
-                        instance: q.instance,
-                        quest: q.quest,
-                        kind: match q.kind() {
-                            wire::QuestKind::Main => QuestKind::Main,
-                            wire::QuestKind::Side => QuestKind::Side,
-                            wire::QuestKind::SubMain => QuestKind::SubMain,
-                            wire::QuestKind::Event => QuestKind::Event,
-                            wire::QuestKind::Unspecified => QuestKind::Unknown,
-                        },
-                        name: q.name.clone(),
-                        title: q.title.clone(),
-                        description: q.description.clone(),
-                        npc: q.npc.clone(),
-                        npc_icon: q.npc_icon.clone(),
-                        status: match q.status() {
-                            wire::QuestStatus::Accepted => QuestStatus::Accepted,
-                            wire::QuestStatus::Done => QuestStatus::Done,
-                            wire::QuestStatus::Open | wire::QuestStatus::Unspecified => {
-                                QuestStatus::Open
-                            }
-                        },
-                        accepted: q.accepted,
-                        deadline: q.deadline,
-                        rewarded: q.rewarded,
-                        step: q.step,
-                        step_title: q.step_title.clone(),
-                        objectives: q
-                            .objectives
-                            .iter()
-                            .map(|o| QuestObjectiveState {
-                                text: o.text.clone(),
-                                count: o.count,
-                                goal: o.goal,
-                            })
-                            .collect(),
-                        repeatable: q.repeatable,
-                    })
-                    .collect()
-            }),
+            quests: r
+                .quests
+                .as_ref()
+                .map(|b| b.quests.iter().map(QuestState::from).collect()),
             barter: r.barter.as_ref().map(|b| {
                 b.purchases
                     .iter()
@@ -669,6 +674,7 @@ impl Book {
                     false
                 }
             },
+            Some(Kind::QuestChange(delta)) => self.quest_change(delta),
             Some(Kind::Records(r)) => match self.me {
                 Some(id) => self.put_records(id, r),
                 None => {
@@ -682,6 +688,69 @@ impl Book {
             Some(Kind::SelfNamed(n)) => self.named(&n.name),
             _ => false,
         }
+    }
+
+    fn quest_change(&mut self, delta: &wire::QuestChange) -> bool {
+        use wire::quest_change::Change;
+        let Some(id) = self.me else { return false };
+        let key = id.to_string();
+        let Some(r) = self
+            .progress
+            .characters
+            .iter_mut()
+            .find(|c| c.id == key)
+            .and_then(|c| c.records.as_mut())
+        else {
+            return false;
+        };
+        match delta.change.as_ref() {
+            Some(Change::Job(job)) => {
+                let Some(b) = r.arbeit.as_mut() else {
+                    return false;
+                };
+                let new = ArbeitJobState::from(job);
+                if let Some(old) = b.jobs.iter_mut().find(|j| {
+                    j.instance == job.instance || (j.instance == 0 && j.quest == job.quest)
+                }) {
+                    if *old == new {
+                        return false;
+                    }
+                    *old = new;
+                } else {
+                    b.jobs.push(new)
+                }
+            }
+            Some(Change::Quest(q)) => {
+                let Some(qs) = r.quests.as_mut() else {
+                    return false;
+                };
+                let new = QuestState::from(q);
+                if let Some(old) = qs.iter_mut().find(|j| j.instance == q.instance) {
+                    if *old == new {
+                        return false;
+                    }
+                    *old = new;
+                } else {
+                    qs.push(new)
+                }
+            }
+            Some(Change::Removed(id)) => {
+                if let Some(b) = &mut r.arbeit
+                    && let Some(i) = b.jobs.iter().position(|j| j.instance == *id)
+                {
+                    b.jobs.remove(i);
+                } else if let Some(qs) = &mut r.quests
+                    && let Some(i) = qs.iter().position(|q| q.instance == *id)
+                {
+                    qs.remove(i);
+                } else {
+                    return false;
+                }
+            }
+            None => return false,
+        }
+        r.updated = delta.t;
+        true
     }
 
     fn identified(&mut self, id: u64) -> bool {
@@ -959,6 +1028,43 @@ mod tests {
         // Another character's key: the name is not carried over.
         b.event(&id(11));
         assert_eq!(b.me(), None);
+    }
+
+    #[test]
+    fn resumed_job_changes_only_touch_the_identified_characters_board() {
+        use wire::quest_change::Change;
+        let mut b = Book::default();
+        let job = |instance| wire::ArbeitJob {
+            instance,
+            quest: instance + 10,
+            ..Default::default()
+        };
+        let change = |change| {
+            ev(Kind::QuestChange(wire::QuestChange {
+                t: 9.0,
+                change: Some(change),
+            }))
+        };
+        b.event(&id(10));
+        b.event(&ev(Kind::Records(wire::Records {
+            arbeit: Some(wire::ArbeitBoard {
+                jobs: (1..=6).map(job).collect(),
+                renewed: 1.0,
+            }),
+            ..Default::default()
+        })));
+        b.me = None;
+        assert!(!b.event(&change(Change::Removed(5))));
+        b.event(&id(10));
+        let mut accepted = job(6);
+        accepted.deadline = 21601.0;
+        assert!(b.event(&change(Change::Job(accepted))));
+        for i in 1..=4 {
+            assert!(b.event(&change(Change::Removed(i))));
+        }
+        let r = b.progress.characters[0].records.as_ref().unwrap();
+        let jobs = &r.arbeit.as_ref().unwrap().jobs;
+        assert_eq!((jobs.len(), jobs[1].deadline, r.updated), (2, 21601.0, 9.0));
     }
 
     fn records(t: f64, snapshot: bool, today: u32) -> wire::Event {

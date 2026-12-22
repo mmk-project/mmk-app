@@ -95,6 +95,7 @@ describe('arbeitLog by distance', () => {
     place,
     spot,
     reward: '',
+    highValue: false,
     kind: 'basic',
     difficulty: 'easy',
     status: 'open',
@@ -103,6 +104,13 @@ describe('arbeitLog by distance', () => {
     expired: false,
   })
   const board = (rows: ArbeitRow[]): ArbeitBoard => ({ rows, done: 0, next: 0, stale: false })
+  it('keeps the membership and high reward tags separate from difficulty and reward', async () => {
+    const { arbeitLog } = await import('@/lib/quests')
+    const job = { ...row(1, '', ''), kind: 'special' as const, highValue: true, reward: 'Gold' }
+    const tags = arbeitLog(board([job]))[0]!.rows[0]!.tags
+    expect(tags).toHaveLength(4)
+    expect(tags[2]).toBe('Gold')
+  })
   it('puts the nearest in the zone first, then the rest in board order, whatever their text says; the distance is floored to 5 m', async () => {
     const { arbeitLog } = await import('@/lib/quests')
     const rows = [row(1, '庫漢旅館', 'A'), row(2, '杜巴頓銀行', 'Nowhere'), row(3, '杜巴頓鐵匠鋪', 'C'), row(4, '杜巴頓學校', 'D')]

@@ -160,29 +160,24 @@ fn trim(mut t: Text) -> Text {
 /// Of a marker's arguments, the one naming its word.
 type NamingArg = fn(&[&str]) -> String;
 
-/// How a marker of `kind` is written in the game's text (`%<marker>,args%`), and which of its arguments names its word:
-/// every kind is matched here, so a kind added to the contract does not build until it is.
-fn quest_marker(kind: QuestWordKind) -> Option<(&'static str, NamingArg)> {
-    let all = |args: &[&str]| args.join(",");
-    let last = |args: &[&str]| args.last().copied().unwrap_or_default().to_string();
-    match kind {
-        QuestWordKind::Unspecified => None,
-        QuestWordKind::World => Some(("world", all)),
-        // A quest item: its quest's name comes first.
-        QuestWordKind::FakeItem => Some(("fakeitem", last)),
-        QuestWordKind::Item => Some(("item", all)),
-    }
-}
-
-/// The kind whose markers are written `marker` (`quest_marker`), of all the contract's kinds.
+/// Text markers use the lower-case contract name without its prefix or separators.
 fn quest_word_kind(marker: &str) -> Option<(QuestWordKind, NamingArg)> {
-    (1..)
+    let kind = (1..)
         .map_while(|i| QuestWordKind::try_from(i).ok())
-        .find_map(|k| {
-            quest_marker(k)
-                .filter(|(m, _)| *m == marker)
-                .map(|(_, arg)| (k, arg))
-        })
+        .find(|k| {
+            k.as_str_name()
+                .trim_start_matches("QUEST_WORD_KIND_")
+                .bytes()
+                .filter(|&b| b != b'_')
+                .map(|b| b.to_ascii_lowercase())
+                .eq(marker.bytes())
+        })?;
+    let name: NamingArg = match kind {
+        // Quest items put the quest name first.
+        QuestWordKind::FakeItem => |args| args.last().copied().unwrap_or_default().to_string(),
+        _ => |args| args.join(","),
+    };
+    Some((kind, name))
 }
 
 /// A marker filled in: an NPC's with its name, a rune's tier as the client's format, one whose word
@@ -688,6 +683,7 @@ pub fn quests(r: &Records, names: &GameNames, at: f64) -> Option<Vec<QuestRow>> 
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ArbeitRow {
+    pub high_value: bool,
     pub quest: u64,
     pub title: Text,
     /// Who gives it, as the game shows it (empty: not known).
@@ -746,6 +742,7 @@ pub fn arbeit(r: &Records, names: &GameNames, at: f64) -> Option<ArbeitBoard> {
                 .unwrap_or(&j.title);
             let kind = info.map(|i| i.kind).unwrap_or_default();
             ArbeitRow {
+                high_value: info.is_some_and(|i| i.high_value),
                 quest: j.quest,
                 title: game_text(title, names),
                 npc: npc_name(names, &j.npc)
@@ -1066,10 +1063,10 @@ mod tests {
         let kinds: Vec<_> = (1..)
             .map_while(|i| QuestWordKind::try_from(i).ok())
             .collect();
-        assert_eq!(kinds.len(), 3, "a new kind needs a test case here");
+        assert_eq!(kinds.len(), 5, "a new kind needs a test case here");
         for k in kinds {
-            let (marker, _) = quest_marker(k).expect("every kind is written somehow");
-            assert_eq!(quest_word_kind(marker).map(|(found, _)| found), Some(k));
+            let marker = format!("{k:?}").to_ascii_lowercase();
+            assert_eq!(quest_word_kind(&marker).map(|(found, _)| found), Some(k));
         }
         assert!(quest_word_kind("npc").is_none());
         let (_, arg) = quest_word_kind("fakeitem").unwrap();

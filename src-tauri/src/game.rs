@@ -708,6 +708,8 @@ pub struct BarterProduct {
 #[cfg_attr(test, derive(ts_rs::TS, serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct ArbeitInfo {
+    #[cfg_attr(test, serde(default))]
+    pub high_value: bool,
     /// As the game shows it (it may hold the game's own `$...$` markers).
     pub title: String,
     /// Who gives it.
@@ -1226,6 +1228,7 @@ impl From<&wire::ArbeitInfo> for ArbeitInfo {
             kind,
             difficulty,
             reward: a.reward.clone(),
+            high_value: a.high_value,
         }
     }
 }

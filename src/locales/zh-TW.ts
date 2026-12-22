@@ -612,6 +612,7 @@ const zhTW = {
   'quests.normal': '普通',
   'quests.notAccepted': '未接取',
   'quests.open': '可接',
+  'quests.highValue': '高額獎勵',
   'quests.partTimeJobs': '兼職',
   'quests.progress': '進行中',
   'quests.quests': '任務',
