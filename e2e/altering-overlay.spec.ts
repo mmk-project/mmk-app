@@ -1,23 +1,121 @@
-// The altering panel over the game (src/overlay/AlteringApp.vue; on the page of src/overlay/StageApp.vue): each facility
-// making something with its time left in all and the work being made; placed with a handle, pinned without.
-import { expect, test } from './lib'
-import { L, pattern } from './text'
+import type { Page } from '@playwright/test'
+import type { AlteringConfig } from '../src/types'
+import { L } from './text'
+import { expect, open, test } from './lib'
+import { processing } from './processing'
 
-test('the altering window lists the facilities making something, then pins', async ({ page }) => {
+async function load(page: Page) {
+  await page.route('**/__e2e_icon/**', (r) =>
+    r.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="30"/></svg>',
+    }),
+  )
   await page.goto('/?fixture=102&overlayOn=altering#/overlay/stage')
   await page.waitForFunction(() => (window as unknown as { __overlayReady?: boolean }).__overlayReady)
-  await expect(page.locator('[data-panel="altering"] [data-overlay-handle]')).toBeVisible()
-  // The made-up queues: metal, wood and leather are making something.
-  const facilities = page.locator('[data-altering-facility]')
-  await expect(facilities).toHaveCount(3)
-  await expect(facilities.first()).toContainText(L('altering.metalProcessing'))
-  await expect(facilities.first().locator('[data-total]')).toContainText(pattern('altering.allDoneIn', {}, '2:59:\\d\\d'))
-  await expect(facilities.first().locator('[data-making]')).toHaveCount(1)
+  await expect(page.locator('[data-altering-facility]')).toHaveCount(6)
+  await processing(page, [3, 6, 0, 2, 4, 0])
+}
 
-  // Pinning does not move the list (the handle is under it; the panel keeps its top).
-  const top = (await facilities.first().boundingBox())!.y
-  await page.locator('[data-panel="altering"] [data-overlay-pin]').click()
-  await expect(page.locator('[data-panel="altering"] [data-overlay-handle]')).toHaveCount(0)
-  expect((await facilities.first().boundingBox())!.y).toBe(top)
-  await expect(facilities).toHaveCount(3)
+async function layout(page: Page, patch: Partial<AlteringConfig>, scale = 100) {
+  await page.evaluate(
+    async ({ patch, scale }) => {
+      const path = '/src/lib/backend.ts'
+      const { api } = await import(/* @vite-ignore */ path)
+      const { overlay } = structuredClone(await api.getConfig())
+      Object.assign(overlay.altering, patch)
+      overlay.altering.frame.scale = scale
+      await api.setConfig({ overlay })
+      ;(window as unknown as { __fixtureEmit: (k: string, p: unknown) => void }).__fixtureEmit('overlay', null)
+    },
+    { patch, scale },
+  )
+}
+
+async function check(page: Page, rows: number[]) {
+  const badges = page.locator('[data-station-badge]')
+  await expect(badges).toHaveCount(rows.reduce((a, b) => a + b))
+  await expect
+    .poll(() =>
+      badges.evaluateAll((icons) => {
+        const lines = new Map<number, number>()
+        for (const icon of icons) {
+          const r = icon.getBoundingClientRect()
+          const p = icon.parentElement!.getBoundingClientRect()
+          if (r.width < 1 || Math.abs(r.x + r.width / 2 - p.x) >= 1 || Math.abs(r.y + r.height / 2 - p.y) >= 1)
+            return ['misaligned']
+          const y = Math.round(p.y)
+          lines.set(y, (lines.get(y) ?? 0) + 1)
+        }
+        return [...lines.values()]
+      }),
+    )
+    .toEqual(rows)
+  const panel = page.locator('[data-altering]')
+  await expect(panel.locator('[data-left],[data-total],[data-count],[data-name],[title]:not(button)')).toHaveCount(0)
+  await expect(panel.locator('[data-work] [data-percent]')).toHaveCount(15)
+}
+
+test('all four station grids fit their contents with an icon at each group corner', async ({ page }) => {
+  await load(page)
+  for (const columns of [1, 3, 2, 6]) {
+    await layout(page, { columns }, columns === 2 ? 125 : 100)
+    await check(page, Array(6 / columns).fill(columns))
+    await expect(page.locator('[data-empty-slot]')).toHaveCount(21)
+  }
+  await processing(page, [3, 6, 0, 2, 4, 0], [3, 6, 2, 2, 4, 6])
+  const groups = page.locator('[data-altering-facility]')
+  await expect(page.locator('[data-ring]')).toHaveCount(23)
+  expect((await groups.first().boundingBox())!.width).toBeLessThan((await groups.nth(1).boundingBox())!.width)
+  await processing(page, Array(6).fill(0))
+  await expect(page.locator('[data-empty-slot]')).toHaveCount(36)
+})
+
+test('compact fills across facilities and remains movable while idle', async ({ page }) => {
+  await load(page)
+  for (const perRow of [1, 30, 6]) {
+    await layout(page, { compact: true, perRow }, perRow === 6 ? 125 : 100)
+    await check(page, perRow === 6 ? [6, 6, 3] : perRow === 1 ? Array(15).fill(1) : [15])
+    await expect(page.locator('[data-empty-slot], [data-altering-facility]')).toHaveCount(0)
+  }
+  const icons = page.locator('[data-station-badge]')
+  await expect(icons.nth(2)).toHaveAttribute('src', /metal\.png/)
+  await expect(icons.nth(3)).toHaveAttribute('src', /wood\.png/)
+  await processing(page, [2, 6, 0, 2, 4, 0])
+  await expect(icons.nth(2)).toHaveAttribute('src', /wood\.png/)
+  await processing(page, Array(6).fill(0))
+  await expect(icons).toHaveCount(0)
+  await expect(page.locator('[data-altering] [data-overlay-handle]')).toBeVisible()
+  await page.locator('[data-altering] [data-overlay-pin]').click()
+  await expect(page.locator('[data-altering]')).not.toBeVisible()
+  await processing(page, [2, 6, 0, 2, 4, 0])
+  await expect(icons).toHaveCount(14)
+})
+
+test('processing overlay keeps the two layout settings separately', async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) < 900, 'The overlay settings are desktop only')
+  await open(page)
+  const settings = async () => {
+    await page.evaluate(() => (location.hash = '#/settings'))
+    await page.getByRole('tab', { name: L('settings.overlay.title') }).click()
+  }
+  await settings()
+  await page.getByRole('switch', { name: L('settings.overlay.altering'), exact: true }).click()
+  const three = page.getByRole('button', { name: '3×2' })
+  await three.click()
+  const compact = page.getByRole('switch', { name: L('settings.overlay.alteringCompact') })
+  await compact.click()
+  await expect(three).toHaveCount(0)
+  const n = page.getByRole('spinbutton', { name: L('settings.overlay.alteringPerRow') })
+  await expect(n).toHaveValue('6')
+  await n.fill('9')
+  await page.getByRole('button', { name: L('settings.general.save') }).click()
+  await expect(page.getByRole('status').filter({ hasText: L('settings.general.saved') })).toBeVisible()
+  await page.getByRole('button', { name: L('common.close') }).click()
+  await expect.poll(() => page.evaluate(() => location.hash)).not.toBe('#/settings')
+  await settings()
+  await expect(n).toHaveValue('9')
+  await compact.click()
+  await expect(n).toHaveCount(0)
+  await expect(three).toHaveAttribute('aria-pressed', 'true')
 })

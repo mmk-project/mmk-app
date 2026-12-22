@@ -176,6 +176,10 @@ impl OverlayConfig {
         self.meter.rows = self.meter.rows.clamp(1, 10);
         self.meter.opacity = self.meter.opacity.clamp(30, 100);
         self.altering.frame = self.altering.frame.clamped();
+        if !matches!(self.altering.columns, 1 | 2 | 3 | 6) {
+            self.altering.columns = 1;
+        }
+        self.altering.per_row = self.altering.per_row.max(1);
         self
     }
 
@@ -220,12 +224,27 @@ impl OverlayConfig {
 }
 
 /// What the altering (加工) facilities are making.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct AlteringConfig {
     pub on: bool,
     pub frame: OverlayFrame,
+    pub compact: bool,
+    pub columns: u32,
+    pub per_row: u32,
+}
+
+impl Default for AlteringConfig {
+    fn default() -> Self {
+        Self {
+            on: false,
+            frame: OverlayFrame::default(),
+            compact: false,
+            columns: 1,
+            per_row: 6,
+        }
+    }
 }
 
 /// The damage ranking of the fight going on.
@@ -1147,6 +1166,20 @@ pub fn overlay_idle(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn processing_layout_settings_keep_frame_and_both_choices() {
+        let old = serde_json::json!({ "on": true, "frame": OverlayFrame::default() });
+        let mut cfg: AlteringConfig = serde_json::from_value(old).unwrap();
+        assert!(cfg.on && !cfg.compact);
+        assert_eq!((cfg.columns, cfg.per_row), (1, 6));
+        cfg.compact = true;
+        cfg.columns = 3;
+        cfg.per_row = 9;
+        let read: AlteringConfig =
+            serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
+        assert_eq!(read, cfg);
+    }
 
     #[test]
     fn anchors14_saved() {

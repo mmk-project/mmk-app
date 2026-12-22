@@ -751,6 +751,21 @@ onMounted(async () => {
         <SettingRow :title="t('settings.overlay.altering')" :hint="t('settings.overlay.alteringHint')" toggle>
           <Toggle v-model="form.overlay.altering.on" :label="t('settings.overlay.altering')" />
         </SettingRow>
+        <SettingRow :title="t('settings.overlay.alteringCompact')" :hint="t('settings.overlay.alteringCompactHint')" :off="!form.overlay.altering.on" toggle>
+          <Toggle v-model="form.overlay.altering.compact" :label="t('settings.overlay.alteringCompact')" :disabled="!form.overlay.altering.on" />
+        </SettingRow>
+        <SettingRow v-if="form.overlay.altering.compact" :title="t('settings.overlay.alteringPerRow')" :off="!form.overlay.altering.on">
+          <NumberField v-model="form.overlay.altering.perRow" unit="" :min="1"
+            :label="t('settings.overlay.alteringPerRow')" :disabled="!form.overlay.altering.on" />
+        </SettingRow>
+        <SettingRow v-else :title="t('settings.overlay.alteringColumns')" :off="!form.overlay.altering.on" wrap>
+          <div flex flex-wrap gap-1>
+            <button v-for="n in [1,3,2,6]" :key="n" type="button" class="btn"
+              :class="form.overlay.altering.columns === n ? 'border-accent text-accent' : ''"
+              :aria-pressed="form.overlay.altering.columns === n" :disabled="!form.overlay.altering.on"
+              @click="form.overlay.altering.columns = n">{{ n }}×{{ 6/n }}</button>
+          </div>
+        </SettingRow>
         <SettingRow :title="t('settings.overlay.alteringPosition')" :off="!form.overlay.altering.on">
           <button type="button" class="btn" :disabled="!form.overlay.altering.on" @click="api.overlayEdit('altering')">
             {{ t('settings.notify.overlayAdjust') }}

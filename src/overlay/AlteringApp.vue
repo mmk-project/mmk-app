@@ -1,17 +1,14 @@
 <script setup lang="ts">
-// The altering (加工) panel over the game (on StageApp.vue's page): each facility
-// that is making something, with how long it has left in all and how far the work being made is. As the progress page
-// shows it (lib/altering.ts); the progress comes as `progress` events, counted each second on this device's clock. Not
-// pinned: a handle and a pin button; pinned: only the facilities, and the mouse goes through them.
 import { useIntervalFn } from '@vueuse/core'
 import { computed, onMounted, ref } from 'vue'
 import IconOrSlot from '@/components/IconOrSlot.vue'
-import { clock, facilities, facilityIconName, facilityName, percent } from '@/lib/altering'
-import { iconUrl } from '@/lib/backend'
+import AlteringSlot from '@/components/altering/AlteringSlot.vue'
+import { facilities, facilityIconName, latestAltering } from '@/lib/altering'
 import { t } from '@/lib/i18n'
+import { iconUrl } from '@/lib/backend'
 import { useNamesStore } from '@/stores/names'
 import { useProgressStore } from '@/stores/progress'
-import type { Progress } from '@/types'
+import type { Progress, AlterStation } from '@/types'
 import OverlayHandle from './OverlayHandle.vue'
 import { useOverlay } from './useOverlay'
 
@@ -20,7 +17,7 @@ const names = useNamesStore()
 const now = ref(Date.now() / 1000)
 useIntervalFn(() => (now.value = Date.now() / 1000), 1000)
 
-const { pinned, pin } = useOverlay({
+const { cfg, pinned, pin } = useOverlay({
   pick: (o) => o.altering,
   event: 'progress',
   on: (p: Progress) => (store.progress = p),
@@ -28,63 +25,74 @@ const { pinned, pin } = useOverlay({
 })
 onMounted(() => void store.load())
 
-/** The first character that has been told its facilities (the progress page's first choice too). */
-const altering = computed(() => store.progress.characters.find((c) => c.records?.altering)?.records?.altering ?? null)
-const busy = computed(() => (altering.value ? facilities(altering.value, names.names, now.value).busy : []))
-const icon = (f: (typeof busy.value)[number]['facility']) => {
+const board = computed(() => {
+  const chars = store.progress.characters
+  const latest = latestAltering(
+    chars,
+    chars.find((c) => c.records?.altering),
+  )
+  return facilities(latest?.altering ?? { queues: [] }, names.names, now.value).all
+})
+const jobs = computed(() => board.value.flatMap((f) => f.works.map((work) => ({ facility: f.facility, work }))))
+const icon = (f: AlterStation) => {
   const n = facilityIconName(names.names, f)
   return names.iconsReady && n ? iconUrl('facility', n) : ''
 }
 </script>
 
 <template>
-  <div data-altering w-70 flex flex-col gap-1 px-1>
-    <p
-      v-if="!pinned && !busy.length"
-      data-altering-empty
-      px-3
-      py-2
-      rounded-lg
-      bg-raised
-      border
-      border-line
-      text-xs
-      text-muted
-    >
-      {{ t('altering.empty') }}
-    </p>
+  <div v-if="cfg && (!cfg.compact || jobs.length || !pinned)" data-altering flex flex-col gap-1 w-max min-w-36>
     <div
-      v-for="f in busy"
-      :key="f.facility"
-      data-altering-facility
-      rounded-lg
-      border
-      border-line
-      bg-bg
-      px-2
-      py-1.5
+      v-if="!cfg.compact"
       grid
-      gap-1
-      shadow-xl
+      gap-4
+      pl-3
+      pt-3
+      :style="{ gridTemplateColumns: `repeat(${cfg.columns}, max-content)` }"
     >
-      <div flex items-center gap-1.5 text-xs>
-        <IconOrSlot :src="icon(f.facility)" size-5 shrink-0 object-contain />
-        <b min-w-0 flex-1 font-medium text-text wrap-anywhere>{{ facilityName(names.names, f.facility) }}</b>
-        <span shrink-0 tabular-nums :class="f.left ? 'text-accent' : 'text-good'" data-total>{{
-          f.left ? t('altering.allDoneIn', { time: clock(f.left) }) : t('altering.allDone')
-        }}</span>
-        <span shrink-0 tabular-nums text-muted>{{ f.done }}/{{ f.works.length }}</span>
+      <div v-for="f in board" :key="f.facility" relative w-fit rounded-lg bg-panel p-1 data-altering-facility>
+        <ul flex>
+          <AlteringSlot
+            v-for="i in Math.max(f.capacity ?? 0, f.works.length)"
+            :key="i"
+            :work="f.works[i - 1]"
+            overlay
+          />
+        </ul>
+        <IconOrSlot class="badge" :src="icon(f.facility)" object-contain data-station-badge />
       </div>
-      <template v-for="w in f.works.filter((x) => x.making).slice(0, 1)" :key="w.start">
-        <div flex items-baseline justify-between gap-2 text-xs data-making>
-          <span min-w-0 text-muted wrap-anywhere>{{ w.name }}</span>
-          <span shrink-0 tabular-nums text-muted>{{ percent(w) }}%</span>
-        </div>
-        <div h-1 rounded bg-raised overflow-hidden>
-          <div h-full bg-accent :style="{ width: `${w.progress * 100}%` }" />
-        </div>
-      </template>
     </div>
+    <ul
+      v-else-if="jobs.length"
+      data-compact
+      grid
+      w-fit
+      rounded-lg
+      bg-panel
+      p-3
+      gap-3
+      :style="{ gridTemplateColumns: `repeat(${Math.min(cfg.perRow, jobs.length)}, max-content)` }"
+    >
+      <AlteringSlot v-for="({ facility, work }, i) in jobs" :key="i" :work="work" overlay>
+        <IconOrSlot class="badge" :src="icon(facility)" object-contain data-station-badge />
+      </AlteringSlot>
+    </ul>
+    <p v-else data-altering-empty rounded-lg bg-panel text-muted p-2 text-xs>{{ t('altering.empty') }}</p>
     <OverlayHandle @pin="pin()" />
   </div>
 </template>
+
+<style scoped>
+[data-altering-facility],
+[data-compact] {
+  @apply outline-1 outline-line;
+}
+[data-altering-facility] {
+  min-width: 2rem;
+  min-height: 2rem;
+}
+.badge {
+  @apply absolute left-0 top-0 size-5 rounded-full bg-raised p-0.5;
+  transform: translate(-50%, -50%);
+}
+</style>
