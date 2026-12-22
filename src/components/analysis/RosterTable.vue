@@ -9,7 +9,7 @@ import Icon from '@/components/Icon.vue'
 import ActorBar, { RANK_TD, RANK_TH } from '@/components/meter/ActorBar.vue'
 import { useColumnWidths } from '@/lib/columns'
 import Select from '@/components/ui/Select.vue'
-import { TEAM_LINES, total, type Fight, type Span, type Who } from '@/lib/analysis'
+import { TEAM_LINES, analysisRows, total, type Fight, type Span, type Who } from '@/lib/analysis'
 import { compact, fmt, pct } from '@/lib/format'
 import { useNamesStore } from '@/stores/names'
 import { usePrefsStore } from '@/stores/prefs'
@@ -57,7 +57,7 @@ const isPlayer = (w: Who) => w.kind === 'self' || w.kind === 'player'
 interface Row {
   w: Who
   dmg: number
-  share: number
+  share: number | null
   dps: number
   crit: number
   hits: number
@@ -66,7 +66,7 @@ const teamDmg = computed(() => total(props.fight.team, props.span))
 function row(w: Who): Row {
   const dmg = total(w.dmg, props.span)
   const hits = total(w.hits, props.span)
-  return { w, dmg, share: teamDmg.value ? dmg / teamDmg.value : 0, dps: dmg / props.secs, crit: hits ? total(w.crits, props.span) / hits : 0, hits }
+  return { w, dmg, share: teamDmg.value ? dmg / teamDmg.value : null, dps: dmg / props.secs, crit: hits ? total(w.crits, props.span) / hits : 0, hits }
 }
 
 const ownerName = (w: Who) => (w.owner !== null ? (props.fight.actors.find((o) => o.id === w.owner)?.name ?? '') : '')
@@ -77,7 +77,7 @@ const ofJob = (w: Who) => !job.value || w.job === job.value
 
 /** Players as listed (with their pets when folded); the others always one by one, pets folded or not. */
 const players = computed(() => props.list.filter(isPlayer))
-const others = computed(() => props.fight.actors.filter((w) => !isPlayer(w)))
+const others = computed(() => analysisRows(props.fight.actors.filter((w) => !isPlayer(w))))
 const pool = (k: Kind) => (k === 'players' ? players.value : k === 'others' ? others.value : props.list)
 /** Ticked to compare: listed whatever the filters, so every line on the chart has its row. */
 const ticked = (w: Who) => compare.value.includes(w.id)
@@ -99,7 +99,7 @@ const passed = computed(() =>
     .sort((a, b) => b.dmg - a.dmg),
 )
 // The pets and companions are all small: hidden only among the players.
-const small = computed(() => (hideSmall.value && !q.value && kind.value !== 'others' ? passed.value.filter((r) => r.share < SMALL && !kept(r.w)) : []))
+const small = computed(() => (hideSmall.value && !q.value && kind.value !== 'others' ? passed.value.filter((r) => r.share !== null && r.share < SMALL && !kept(r.w)) : []))
 const rows = computed(() => passed.value.filter((r) => !small.value.includes(r)))
 
 const line = (r: Row) => ({ '--fraction': (r.dmg / (rows.value[0]?.dmg || 1)) * 100 + '%', '--bar': r.w.color })

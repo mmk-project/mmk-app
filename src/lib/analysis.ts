@@ -1,8 +1,9 @@
 // The fight analysis's numbers: each actor's damage per point, the time it did no damage, its best
 // stretch, and its skills over any span of the fight; and the skill uses for the rotation lanes.
 // Plain functions of their inputs.
-import { rateLines, skillUses, smoothPoints } from '@/lib/series'
+import { rateLines, skillUses, smooth, smoothPoints } from '@/lib/series'
 import { t } from '@/lib/i18n'
+import { groupsOf } from '@/lib/party'
 import type { ActorKind, ActorView, ActorSeries, HitPoint, MeterView, TimelineDetail } from '@/types'
 
 /** Shortest stretch without damage counted as a gap, seconds. */
@@ -54,6 +55,7 @@ export interface Fight {
   S: number
   n: number
   duration: number
+  selection?: TimelineDetail['selection']
   /** Biggest damage first. */
   actors: Who[]
   /** Our whole side's damage, hits and critical hits per point: everyone, also those the view leaves out
@@ -77,11 +79,14 @@ export interface Naming {
 }
 
 /** Each actor in `shown` (those the meter lists) with detail in `d`. */
-export function buildFight(d: TimelineDetail, v: MeterView, shown: ActorView[], k: Naming): Fight | null {
+export function buildFight(d: TimelineDetail, v: MeterView, shown: ActorView[], k: Naming, selected = false): Fight | null {
   const S = d.step || 1
-  let n = Math.ceil(v.duration / S - 1e-9)
-  for (const a of d.actors) for (const s of a.skills) for (const p of s.points) n = Math.max(n, p[0] + 1)
-  const byId = new Map(d.actors.map((a) => [a.id, a]))
+  const duration = d.selection?.duration ?? v.duration
+  const selection = selected || !d.selection?.actors ? d.selection : undefined
+  const series = selection?.actors ?? d.actors
+  let n = Math.ceil(duration / S - 1e-9)
+  for (const a of series) for (const s of a.skills) for (const p of s.points) n = Math.max(n, p[0] + 1)
+  const byId = new Map(series.map((a) => [a.id, a]))
   const team = new Float64Array(n)
   const actors: Who[] = []
   for (const a of shown) {
@@ -142,7 +147,8 @@ export function buildFight(d: TimelineDetail, v: MeterView, shown: ActorView[], 
   // Our whole side from the view's own timeline when it has the same points (it counts everyone); else the sum of those here.
   const teamHits = new Float64Array(n),
     teamCrits = new Float64Array(n)
-  const own = Math.abs((v.step || 1) - S) < 1e-9 && v.timeline.length > 0
+  // The live view can already be ahead of this detail. Never mix two snapshots.
+  const own = !d.selection && Math.abs((v.step || 1) - S) < 1e-9 && v.timeline.length > 0
   if (own) {
     team.fill(0)
     v.timeline.forEach((x, i) => i < n && (team[i] = x))
@@ -160,28 +166,16 @@ export function buildFight(d: TimelineDetail, v: MeterView, shown: ActorView[], 
   return {
     S,
     n,
-    duration: Math.max(v.duration, S),
+    duration,
+    selection,
     actors,
     team,
     teamHits,
     teamCrits,
     hitTimeline: own && v.hitTimeline[0]?.length === 6 ? v.hitTimeline : undefined,
-    count: Math.max(v.actorCount, actors.length),
+    count: d.selection ? actors.length : Math.max(v.actorCount, actors.length),
     breaks: v.breaks ?? [],
   }
-}
-
-/** Pets of each actor in the fight, biggest first (an owner not in it has none). */
-export function petsOf(f: Fight): Map<number, Who[]> {
-  const ids = new Set(f.actors.map((w) => w.id))
-  const out = new Map<number, Who[]>()
-  for (const w of f.actors)
-    if (w.owner !== null && ids.has(w.owner)) {
-      const l = out.get(w.owner)
-      if (l) l.push(w)
-      else out.set(w.owner, [w])
-    }
-  return out
 }
 
 /** `w` with its `pets`' damage added: the numbers of both, the skills listed by whose they are (`parts`). */
@@ -194,7 +188,7 @@ export function withPets(w: Who, pets: Who[]): Who {
     crits = new Uint32Array(n)
   for (const p of parts) {
     // A pet's hits that never crit tell nothing of critical hits (they come with none): left out of the rate.
-    const rated = p === w || p.crits.some((c) => c > 0)
+    const rated = p === w || p.actor.crits > 0 || p.crits.some((c) => c > 0)
     for (let i = 0; i < n; i++) {
       dmg[i] = dmg[i]! + p.dmg[i]!
       if (!rated) continue
@@ -209,9 +203,16 @@ export function withPets(w: Who, pets: Who[]): Who {
 /** The fight's actors, with pets in their owners (`withPets`) when `fold`. */
 export function folded(f: Fight, fold: boolean): Who[] {
   if (!fold) return f.actors
-  const pets = petsOf(f)
-  const ids = new Set(f.actors.map((w) => w.id))
-  return f.actors.filter((w) => w.owner === null || !ids.has(w.owner)).map((w) => withPets(w, pets.get(w.id) ?? []))
+  const groups = groupsOf(f.actors, w => w.owner).map(parts => withPets(parts[0]!, parts.slice(1)))
+  const sums = new Map(groups.map(w => [w.id, total(w.dmg, [0, f.n])]))
+  return groups.sort((a, b) => sums.get(b.id)! - sums.get(a.id)! || a.id - b.id)
+}
+
+export const analysisRows = (groups: Who[]) => groups.slice(0, 200)
+
+export function groupAverage(f: Fight, groups: Who[], k: number) {
+  const count = groups.length + Math.max(0, f.count - f.actors.length)
+  return perSecond(f.team, f.n, f.S, k).map(x => count ? x / count : 0)
 }
 
 /** Who our whole side is, e.g. "19 人＋11 召喚物": players (also those the view left out), pets, others. */
@@ -225,15 +226,21 @@ export function sideText(f: Fight): string {
 /** A span of the fight as points [a, z). */
 export type Span = readonly [number, number]
 
-/** The points within seconds `from`..`to`. */
-export const spanOf = (f: Pick<Fight, 'S' | 'n'>, from: number, to: number): Span => [
-  Math.max(0, Math.floor(from / f.S + 1e-9)),
-  Math.min(f.n, Math.max(Math.floor(from / f.S + 1e-9) + 1, Math.ceil(to / f.S - 1e-9))),
+/** Only a range reaching the current end includes its right endpoint. */
+export const inRange = (t: number, [from, to]: Span, duration: number) =>
+  from < to && t >= from && (t < to || (to === duration && t === to))
+
+/** Chart bins touched by the interval. Hit membership is already decided by Rust. */
+export const spanOf = (f: Pick<Fight, 'S' | 'n' | 'duration'>, from: number, to: number): Span => [
+  Math.max(0, Math.min(f.n, Math.floor(from / f.S + 1e-9))),
+  to >= f.duration ? f.n : Math.min(f.n, Math.max(Math.floor(from / f.S + 1e-9) + 1, Math.ceil(to / f.S - 1e-9))),
 ]
 
-/** Seconds a span covers; the fight's last point only as far as the fight went. */
 export const spanSecs = (f: Pick<Fight, 'S' | 'n' | 'duration'>, [a, z]: Span) =>
-  Math.max(f.S, Math.min(z * f.S, f.duration) - a * f.S)
+  Math.max(0, Math.min(z * f.S, f.duration) - a * f.S)
+
+export const selectedSeconds = (f: Fight, span: Span) =>
+  f.selection ? f.selection.to - f.selection.from : spanSecs(f, span)
 
 /** The sum of `x` over a span. */
 export const total = (x: ArrayLike<number>, [a, z]: Span) => {
@@ -257,33 +264,24 @@ export function gaps(dmg: ArrayLike<number>, span: Span, min: number): Span[] {
   return out
 }
 
-/** The `k` consecutive points within `span` with the most damage: their first point and damage. */
-export function best(dmg: ArrayLike<number>, span: Span, k: number): { at: number; dmg: number } | null {
-  const [a, z] = span
-  if (z - a < 1) return null
-  k = Math.min(k, z - a)
-  let sum = 0
-  for (let i = a; i < a + k; i++) sum += dmg[i]!
-  let top = sum,
-    at = a
-  for (let i = a + k; i < z; i++) {
-    sum += dmg[i]! - dmg[i - k]!
-    if (sum > top) {
-      top = sum
-      at = i - k + 1
-    }
-  }
-  return top > 0 ? { at, dmg: top } : null
+/** The best interval is chosen before chart sampling. */
+export function best(f: Fight, who: Who | null, secs: number, dmg: number): Stats['best'] {
+  if (!dmg || !secs) return null
+  const s = f.selection
+  if (secs <= BEST_SECS) return { from: s?.from ?? 0, secs, dps: dmg / secs }
+  const actor = who && s?.byActor.find(([id]) => id === who.id)
+  const b = who ? actor?.[who.parts ? 2 : 1] : s?.best
+  return b ? { from: b[0], secs: BEST_SECS, dps: b[1] / BEST_SECS } : null
 }
 
 export interface Stats {
   dmg: number
   dps: number
   /** Of our whole side's damage in the span, and place among it (1 = most). */
-  share: number
+  share: number | null
   rank: number
   of: number
-  crit: number
+  crit: number | null
   hits: number
   /** Shares of eligible hits. Unknown if the recording lacks per-point counts. */
   powerful: number | null
@@ -352,7 +350,7 @@ export function hitKindRates(actors: ActorView[]): { powerful: number; rapid: nu
 /** Numbers of one actor, or of our whole side (null), over `span`; its place among `peers` (as listed: with
  * pets in their owners or not) and those the view left out. */
 export function stats(f: Fight, who: Who | null, span: Span, whole: boolean, peers: Who[] = f.actors): Stats {
-  const secs = spanSecs(f, span)
+  const secs = selectedSeconds(f, span)
   const teamDmg = total(f.team, span)
   const dmgOf = (w: Who) => total(w.dmg, span)
   const dmg = who ? dmgOf(who) : teamDmg
@@ -360,8 +358,6 @@ export function stats(f: Fight, who: Who | null, span: Span, whole: boolean, pee
   const hits = total(who ? who.hits : f.teamHits, span)
   const crits = total(who ? who.crits : f.teamCrits, span)
   const rank = who ? 1 + peers.filter((w) => w.id !== who.id && !who.parts?.includes(w) && dmgOf(w) > dmg).length : 0
-  const k = Math.max(1, Math.round(BEST_SECS / f.S))
-  const b = best(series, span, k)
   const g = gaps(series, span, Math.max(1, Math.round(GAP_SECS / f.S)))
   const gapSecs = g.reduce((s, [a, z]) => s + spanSecs(f, [a, z]), 0)
   let maxHit: number | null = null,
@@ -375,31 +371,27 @@ export function stats(f: Fight, who: Who | null, span: Span, whole: boolean, pee
         // Whose: for our whole side, and a pet's of a player with them.
         maxWho = who?.id === w.id ? '' : w.name
       }
-  const kinds = whole && (who || !f.hitTimeline)
+  const kinds = !f.selection && whole && (who || !f.hitTimeline)
     ? hitKindRates(who ? [who.actor] : f.actors.map(w => w.actor))
     : spanRates(hitPoints(f, who, span))
   return {
     dmg,
-    dps: dmg / secs,
-    share: teamDmg ? dmg / teamDmg : 0,
+    dps: secs ? dmg / secs : 0,
+    share: teamDmg ? dmg / teamDmg : null,
     rank,
     of: peers.length + Math.max(0, f.count - f.actors.length),
-    crit: hits ? crits / hits : 0,
-    hits,
+    crit: hits ? crits / hits : null,
+    hits: who?.parts?.reduce((n, p) => n + total(p.hits, span), 0) ?? hits,
     powerful: kinds && kinds.powerful,
     rapid: kinds && kinds.rapid,
     double: kinds && kinds.double,
     maxHit,
     maxSkill,
     maxWho,
-    best: b && {
-      from: b.at * f.S,
-      secs: spanSecs(f, [b.at, Math.min(span[1], b.at + k)]),
-      dps: b.dmg / spanSecs(f, [b.at, Math.min(span[1], b.at + k)]),
-    },
+    best: best(f, who, secs, dmg),
     gaps: g,
     gapSecs,
-    gapShare: gapSecs / secs,
+    gapShare: secs ? gapSecs / secs : 0,
   }
 }
 
@@ -413,7 +405,7 @@ export interface SkillRow {
   ownerId: number
   dmg: number
   /** Of the damage listed. */
-  share: number
+  share: number | null
   hits: number
   crit: number
   avg: number
@@ -423,15 +415,14 @@ export interface SkillRow {
   uses: number | null
 }
 
-/** Skills of `who` (or of everyone, each row one actor's skill) over `span`, biggest first; skills without damage there left out. */
+/** Skills of `who` (or of everyone, each row one actor's skill) over `span`, biggest first; include zero-damage hits. */
 export function skillRows(f: Fight, who: Who | null, span: Span, whole: boolean): SkillRow[] {
   const [a, z] = span
-  const t0 = a * f.S,
-    t1 = z * f.S
+  const times: Span = f.selection ? [f.selection.from, f.selection.to] : [a * f.S, Math.min(z * f.S, f.duration)]
   const rows: SkillRow[] = []
   for (const w of who ? (who.parts ?? [who]) : f.actors) {
     const counts = new Map<string, number>()
-    for (const u of w.uses) if (u.t >= t0 && u.t < t1) counts.set(u.name, (counts.get(u.name) ?? 0) + 1)
+    for (const u of w.uses) if (inRange(u.t, times, f.duration)) counts.set(u.name, (counts.get(u.name) ?? 0) + 1)
     for (const g of w.skills) {
       let dmg = 0,
         hits = 0,
@@ -442,7 +433,7 @@ export function skillRows(f: Fight, who: Who | null, span: Span, whole: boolean)
         hits += p[2]
         crits += p[3]
       }
-      if (!(dmg > 0)) continue
+      if (!hits) continue
       rows.push({
         key: `${w.id}:${g.name}`,
         name: g.name,
@@ -451,7 +442,7 @@ export function skillRows(f: Fight, who: Who | null, span: Span, whole: boolean)
         owner: w.name,
         ownerId: w.id,
         dmg,
-        share: 0,
+        share: null,
         hits,
         crit: hits ? crits / hits : 0,
         avg: hits ? dmg / hits : 0,
@@ -461,7 +452,7 @@ export function skillRows(f: Fight, who: Who | null, span: Span, whole: boolean)
     }
   }
   const all = rows.reduce((s, r) => s + r.dmg, 0)
-  for (const r of rows) r.share = all ? r.dmg / all : 0
+  if (all) for (const r of rows) r.share = r.dmg / all
   return rows.sort((x, y) => y.dmg - x.dmg)
 }
 
@@ -486,21 +477,7 @@ export function rotation(who: Who): RotationLane[] {
     .map(([name, times]) => ({ name, ids: idsOf.get(name) ?? [], times }))
 }
 
-/** `x` averaged over the `k` points around each (half before, half after), as damage per second. */
-export function perSecond(x: ArrayLike<number>, n: number, S: number, k: number): Float64Array {
-  const out = new Float64Array(n)
-  const h = Math.floor(k / 2)
-  let sum = 0
-  // Window [i - h, i + k - h).
-  for (let i = 0; i < Math.min(n, k - h); i++) sum += x[i]!
-  for (let i = 0; i < n; i++) {
-    const lo = i - h,
-      hi = i + k - h
-    const from = Math.max(0, lo),
-      to = Math.min(n, hi)
-    out[i] = sum / ((to - from) * S)
-    if (hi < n) sum += x[hi]!
-    if (lo >= 0) sum -= x[lo]!
-  }
-  return out
+/** The same trailing rate as the live cards, up to this replay cursor. */
+export function perSecond(x: ArrayLike<number>, n: number, S: number, k: number) {
+  return smooth(x, k, 1 / S, n)
 }

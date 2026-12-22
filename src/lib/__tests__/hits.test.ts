@@ -104,3 +104,17 @@ describe('stacks used up', () => {
     expect(conversionsOf({ ...gone, hits: [a, b, c, boom] }, boom, mine)).toEqual([])
   })
 })
+
+it('does not reveal a delayed hit or its corrected skill before delivery', () => {
+  const delayed = { ...hit(9, 100, 6), visibleAt: 10, correctedAt: 11 }
+  const done = { ...log, hits: [delayed] }
+  expect(hitsAt(done, 9.5).hits).toHaveLength(0)
+  expect(hitsAt(done, 10).hits[0]).toMatchObject({ t: 9, skill: 0 })
+  expect(hitsAt(done, 11).hits[0]).toMatchObject({ t: 9, skill: 6 })
+  expect(hitsAt(done, 3).hits).toHaveLength(0)
+})
+
+it('never includes a later timestamp in the five seconds before a delayed hit', () => {
+  const ordered = [hit(0,100), hit(10,100), hit(9,100)]
+  expect(chainBefore({ ...log, hits: ordered }, ordered[2]!, [])).toEqual([])
+})

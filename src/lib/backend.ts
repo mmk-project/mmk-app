@@ -108,8 +108,8 @@ export const api = {
   fight: (id: number) => call<Tail | null>('fight', { id }),
   /** With `from`, the live fight's detail from that point on only, for the actors in `have` (others
    * whole); see src/lib/detail.ts. */
-  fightDetail: (id: number, from?: number, have?: number[]) =>
-    call<TimelineDetail | null>('fight_detail', { id, from, have }),
+  fightDetail: (id: number, from?: number, have?: number[], range?: [number, number] | null) =>
+    call<TimelineDetail | null>('fight_detail', { id, from, have, range }),
   listDevices: () => call<DeviceInfo[]>('list_devices'),
   detectDevices: () => call<DeviceInfo[]>('detect_devices'),
   openCapturesDir: () => call<void>('open_captures_dir'),
@@ -186,7 +186,7 @@ export const api = {
    * clock; the live fight and other viewers are not affected). */
   replayView: (id: number, at: number) => call<ReplayFrame>('replay_view', { id, at }),
   /** A saved fight's per-skill timeline as it stood `at` seconds in. */
-  replayDetail: (id: number, at: number) => call<TimelineDetail>('replay_detail', { id, at }),
+  replayDetail: (id: number, at: number, range?: [number, number] | null) => call<TimelineDetail>('replay_detail', { id, at, range }),
   /** A saved fight's hits by `who` (a player and their pets), and the status effects on them and whom they hit. */
   fightHits: (id: number, who: number[]) => call<HitLog>('fight_hits', { id, who }),
   /** The recordings that can be replayed, newest first, and the settings an environment variable holds. */

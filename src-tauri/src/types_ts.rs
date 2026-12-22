@@ -83,6 +83,7 @@ fn generate() -> String {
         Update,
         SkillSeries,
         ActorSeries,
+        mmk_meter::selection::Selection,
         TimelineDetail,
         FightSummary,
         HitView,

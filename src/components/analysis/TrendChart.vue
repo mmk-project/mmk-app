@@ -13,7 +13,7 @@ import { useCanvas } from '@/lib/chart/canvas'
 import type { Tip } from '@/lib/chart/tip'
 import { useTimeGestures } from '@/lib/chart/timeGestures'
 import { panValues, panView, timeAxis, useLocalView, valueAxis, zoomValues, zoomView, type TimeView, type ValueView } from '@/lib/chart/view'
-import { BEST_SECS, GAP_SECS, TEAM_LINES, gaps, perSecond, type Fight, type Who } from '@/lib/analysis'
+import { GAP_SECS, TEAM_LINES, gaps, groupAverage, perSecond, type Fight, type Who } from '@/lib/analysis'
 import { compact, units } from '@/lib/format'
 import { at, smoothPoints } from '@/lib/series'
 import { alpha, theme } from '@/lib/theme'
@@ -22,6 +22,7 @@ import { lang, t, t as text } from '@/lib/i18n'
 
 const props = defineProps<{
   fight: Fight
+  groups: Who[]
   /** One player, or everyone (null). */
   who: Who | null
   /** Those to compare (ticked in the list): their lines instead. */
@@ -47,7 +48,7 @@ const canvas = useTemplateRef('canvas')
 interface Line {
   name: string
   color: string
-  pts: Float64Array
+  pts: number[]
   dashed?: boolean
 }
 const lines = computed<Line[]>(() => {
@@ -57,11 +58,11 @@ const lines = computed<Line[]>(() => {
   // The player in view first, then those ticked beside them.
   const own = [...(props.who ? [props.who] : []), ...props.compare.filter((w) => w.id !== props.who?.id)]
   if (own.length) {
-    const avg = perSecond(f.team, f.n, f.S, k).map((x) => x / f.count)
-    return f.count > 1 ? [...own.map(line), { name: t('analysis.teamAverage'), color: theme().muted, pts: avg, dashed: true }] : own.map(line)
+    const avg = groupAverage(f, props.groups, k)
+    return props.groups.length > 1 ? [...own.map(line), { name: t('analysis.teamAverage'), color: theme().muted, pts: avg, dashed: true }] : own.map(line)
   }
   // Everyone: the top few only; thirty lines tell nothing apart.
-  return f.actors.slice(0, TEAM_LINES).map(line)
+  return props.groups.slice(0, TEAM_LINES).map(line)
 })
 /** The top of the scale: the highest point shown (zoomed in, of those in view); with `all`, of the whole fight
  * (as far as the values zoom out). */
@@ -138,7 +139,7 @@ const { schedule } = useCanvas(canvas, ({ w, h, begin }) => {
     ctx.fillStyle = t.accent
     ctx.textBaseline = 'bottom'
     ctx.textAlign = x0 > w - 90 ? 'right' : 'left'
-    ctx.fillText(text('analysis.bestWindowChart', { n: BEST_SECS }), x0 > w - 90 ? x1 : x0, PAD.t - 2)
+    ctx.fillText(text('analysis.bestWindowChart', { n: Number(b.secs.toFixed(3)) }), x0 > w - 90 ? x1 : x0, PAD.t - 2)
   }
   ctx.restore()
 
@@ -151,7 +152,7 @@ const { schedule } = useCanvas(canvas, ({ w, h, begin }) => {
   if (ly.get()) ctx.rect(PAD.l, PAD.t, w - PAD.l - PAD.r, ph)
   else ctx.rect(PAD.l, 0, w - PAD.l - PAD.r, h)
   ctx.clip()
-  const path = (pts: Float64Array) => {
+  const path = (pts: Line['pts']) => {
     ctx.beginPath()
     for (let i = 0; i < f.n; i++) {
       if (i === 0) ctx.moveTo(xs(i), Y(pts[i]!))

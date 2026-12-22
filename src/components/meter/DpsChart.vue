@@ -15,12 +15,15 @@ import { compact, fmt, units } from '@/lib/format'
 import { at, scaleTop, smooth, smoothPoints } from '@/lib/series'
 import { theme } from '@/lib/theme'
 import { SCALE, useChartViewStore } from '@/stores/chartView'
+import { chartActors } from '@/lib/party'
+import { DEFAULT_CONFIG } from '@/types'
+import { useAppStore } from '@/stores/app'
 import { useMeterStore } from '@/stores/meter'
 import { useNamesStore } from '@/stores/names'
 import { usePrefsStore } from '@/stores/prefs'
 import { lang, t, t as text } from '@/lib/i18n'
 
-const MAX_LINES = 6
+const app = useAppStore()
 const PAD = { l: 50, r: 12, t: 10, b: 22 }
 
 const meter = useMeterStore()
@@ -34,15 +37,13 @@ const lines = computed(() => {
   if (!v || !v.timeline.length) return []
   const s = v.step || 1
   const k = smoothPoints(prefs.smoothSecs, s)
-  return meter.actors
-    .filter((a) => a.timeline.length)
-    .slice(0, MAX_LINES)
+  return chartActors(meter.actors, meter.me, app.config?.chartActors ?? DEFAULT_CONFIG.chartActors)
     .map((a) => ({
       a,
       color: meter.colorOf(a),
       name: names.actorName(a),
-      pts: smooth(a.timeline, k, 1 / s),
-      k,
+      // Let the same trailing window fade out after an actor's last hit.
+      pts: smooth(a.timeline, k, 1 / s, a.timeline.length + k - 1),
     }))
 })
 
@@ -55,14 +56,7 @@ const health = computed(() => {
 })
 const breaksLeftOut = computed(() => meter.view?.breaksLeftOut ?? 0)
 
-/** Point i of a line; past its data (a live fight's quiet seconds) the points are 0 damage, still averaged. */
-function valueAt(l: (typeof lines.value)[number], i: number, s: number) {
-  if (i < l.pts.length) return l.pts[i]!
-  const tl = l.a.timeline
-  let sum = 0
-  for (let j = Math.max(0, i - l.k + 1); j < tl.length; j++) sum += tl[j]!
-  return sum / Math.min(i + 1, l.k) / s
-}
+const valueAt = (line: (typeof lines.value)[number], i: number) => line.pts[i] ?? 0
 
 /** Pointer position over the canvas, CSS px. */
 let mouse: { x: number; y: number } | null = null
@@ -84,11 +78,11 @@ const { schedule } = useCanvas(
     const ph = h - top - PAD.b
     const first = win?.from ?? 0
     const last = first + pw / step
-    const full = win?.full ?? null
+    const full = win?.full ?? v?.timeline.length ?? 0
     const X = (t: number) => PAD.l + (t - first) * step
     const hi =
       mouse && mouse.x >= PAD.l && mouse.x <= w - PAD.r ? Math.floor((first + (mouse.x - PAD.l) / step) / S) : -1
-    const key = `${w}x${h}@${dpr}:${first}:${full}:${step}:${hi}:${units.value}:${v ? v.id + ':' + v.hits + ':' + v.timeline.length + ':' + S : ''}:${lines.value.map((l) => l.color).join()}:${prefs.smoothSecs}`
+    const key = `${w}x${h}@${dpr}:${first}:${full}:${step}:${hi}:${units.value}:${v ? v.id + ':' + v.hits + ':' + v.timeline.length + ':' + S : ''}:${lines.value.map(l => [l.a.id, l.a.total, l.color]).join()}:${prefs.smoothSecs}`
     if (key === drawnKey) return
     drawnKey = key
     const ctx = begin()
@@ -101,10 +95,10 @@ const { schedule } = useCanvas(
     const series = lines.value
     // Points drawn: from just left of the plot to just right of it.
     const a = Math.max(0, Math.floor(first / S) - 1)
-    const stop = (l: (typeof series)[number]) => Math.min(full === null ? l.pts.length : full, Math.ceil(last / S) + 1)
+    const stop = Math.min(full, Math.ceil(last / S) + 1)
     // The vertical scale fits the points drawn, so a part of the fight zoomed or scrolled to is not flattened by a
     // higher point elsewhere. The point just past each edge counts too: the line to it is partly in view.
-    const ym = scaleTop(series, a, stop, (l, i) => valueAt(l, i, S))
+    const ym = scaleTop(series, a, () => stop, valueAt)
     const Y = (y: number) => top + ph - (y / ym) * ph
     /** Center of point i. */
     const xs = (i: number) => X((i + 0.5) * S)
@@ -130,16 +124,15 @@ const { schedule } = useCanvas(
     ctx.lineJoin = 'round'
     for (const l of series) {
       const { color } = l
-      const b = stop(l)
       ctx.strokeStyle = color
       ctx.beginPath()
       let col = NaN,
         lo = 0,
         up = 0,
         end = 0
-      for (let i = a; i < b; i++) {
+      for (let i = a; i < stop; i++) {
         const x = xs(i),
-          y = Y(valueAt(l, i, S))
+          y = Y(valueAt(l, i))
         const c = Math.round(x)
         if (c === col) {
           lo = Math.max(lo, y)
@@ -170,10 +163,10 @@ const { schedule } = useCanvas(
     // values at the hovered point
     if (hi >= 0) {
       for (const l of series) {
-        if (hi >= (full === null ? l.pts.length : full)) continue
+        if (hi >= full) continue
         ctx.fillStyle = l.color
         ctx.beginPath()
-        ctx.arc(xs(hi), Y(valueAt(l, hi, S)), 3, 0, Math.PI * 2)
+        ctx.arc(xs(hi), Y(valueAt(l, hi)), 3, 0, Math.PI * 2)
         ctx.fill()
       }
     }
@@ -182,13 +175,11 @@ const { schedule } = useCanvas(
     if (hi < 0 || !mouse) tip.value = null
     else
       tip.value =
-        hi < (full === null ? v.timeline.length : full)
+        hi < full
           ? {
               left: xs(hi),
               time: at(hi * S, S),
-              rows: series
-                .filter((l) => hi < (full === null ? l.pts.length : full))
-                .map((l) => ({ color: l.color, name: l.name, value: compact(valueAt(l, hi, S)) })),
+              rows: series.map((l) => ({ color: l.color, name: l.name, value: compact(valueAt(l, hi)) })),
               breaks: (v.breaks ?? [])
                 .filter(([t]) => t >= hi * S && t < (hi + 1) * S)
                 .map(([, k]) => names.monsterName(k) || text('common.target')),

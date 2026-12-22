@@ -73,6 +73,8 @@ impl Play {
                     f.roster.names.get(&a.id),
                     f.roster.jobs.get(&a.id),
                     f.roster.npc_kinds.get(&a.id),
+                    f.roster.pets.get(&a.id),
+                    f.roster.companions.get(&a.id),
                     f.roster.self_ids.contains(&a.id)
                 )
             )),
@@ -122,9 +124,11 @@ impl Play {
         {
             end = end.max(c - t0);
         }
+        let mut fights = start()?;
+        fights.keep_hits();
         Ok(Play {
             id,
-            fights: start()?,
+            fights,
             events,
             times,
             pos: 0,
@@ -222,9 +226,10 @@ impl Replays {
         path: &Path,
         at: f64,
         step: f64,
+        range: Option<[f64; 2]>,
     ) -> Result<TimelineDetail, String> {
         self.with(id, path, at, |p| {
-            view::timeline_detail(&p.fights, &p.fights.current, step)
+            view::analysis_detail(&p.fights, &p.fights.current, step, range)
         })
     }
 
@@ -237,6 +242,122 @@ impl Replays {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Isolated local records. No actor names or game identifiers leave the test.
+    #[test]
+    fn saved_selection_matches_live() {
+        use std::collections::{BTreeMap, HashMap};
+        let Some(dir) = std::env::var_os("MMK_TEST_RECORDS") else {
+            return;
+        };
+        for p in std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "mmkr"))
+        {
+            let mut play = Play::open(0, &p).unwrap();
+            let recorded = playable(&p).unwrap();
+            let live =
+                record::replay(&recorded.snapshot, &recorded.events, 0, recorded.idle).unwrap();
+            let e = &live.current;
+            let v = view::meter_view(&live, e, 1., 6);
+            let hits = e.hits.as_ref().unwrap();
+            let plain = view::timeline_detail(&live, e, 1.);
+            let roles: HashMap<_, _> = plain
+                .actors
+                .iter()
+                .map(|a| (a.id, a.actor.as_ref().unwrap().kind))
+                .collect();
+            let mut others = [0u64; 4];
+            for h in hits
+                .iter()
+                .filter(|h| roles.get(&h.src) == Some(&view::Role::Player))
+            {
+                others[0] += 1;
+                others[1] += h.amount;
+                if h.estimated {
+                    others[2] += 1;
+                    others[3] += h.amount;
+                }
+            }
+            let totals = |d: &TimelineDetail| {
+                let rows = d
+                    .selection
+                    .as_ref()
+                    .and_then(|s| s.actors.as_ref())
+                    .unwrap_or(&d.actors);
+                rows.iter()
+                    .flat_map(|a| {
+                        a.skills.iter().map(move |s| {
+                            let n: u64 = s.points.iter().map(|p| u64::from(p.2)).sum();
+                            ((a.id, s.id), (s.total, n))
+                        })
+                    })
+                    .collect::<BTreeMap<_, _>>()
+            };
+            let full = totals(&plain);
+            assert_eq!(full.values().map(|x| x.0).sum::<u64>(), v.total);
+            assert_eq!(full.values().map(|x| x.1).sum::<u64>(), u64::from(v.hits));
+            // Feed the live meter only what has arrived by the midpoint. A
+            // selection extending beyond the cursor cannot pull in later hits.
+            let at = play.end / 2.;
+            let mut prefix = Fights::new(recorded.idle);
+            for event in record::decode(&recorded.snapshot).unwrap().iter().chain(
+                play.events
+                    .iter()
+                    .take_while(|e| record::time(e).is_none_or(|t| t <= play.t0 + at)),
+            ) {
+                prefix.event(event);
+            }
+            play.advance(at);
+            let before = view::timeline_detail(&prefix, &prefix.current, 1.);
+            let at_cursor = view::analysis_detail(
+                &play.fights,
+                &play.fights.current,
+                1.,
+                Some([0., v.duration]),
+            );
+            assert_eq!(totals(&at_cursor), totals(&before));
+            play.advance(play.end);
+            let q = |range| view::analysis_detail(&play.fights, &play.fights.current, 1., range);
+            assert_eq!(totals(&q(None)), full);
+            assert_eq!(totals(&q(Some([0., v.duration]))), full);
+            let mid = v.duration / 2.;
+            let mut both = totals(&q(Some([0., mid])));
+            for (key, (dmg, n)) in totals(&q(Some([mid, v.duration]))) {
+                let counts = both.entry(key).or_default();
+                counts.0 += dmg;
+                counts.1 += n;
+            }
+            assert_eq!(both, full);
+            let elapsed = |make: &mut dyn FnMut() -> TimelineDetail| {
+                let start = std::time::Instant::now();
+                for _ in 0..5 {
+                    std::hint::black_box(make());
+                }
+                start.elapsed().as_micros() / 5
+            };
+            let base =
+                elapsed(&mut || view::timeline_detail(&play.fights, &play.fights.current, 1.));
+            let now = elapsed(&mut || q(None));
+            let part = elapsed(&mut || q(Some([0.2, mid])));
+            eprintln!(
+                "MMK08 {} {} {} {} {} {} {} {} {} {} {}",
+                others[0],
+                others[1],
+                others[2],
+                others[3],
+                v.hits,
+                v.total,
+                hits.capacity() * std::mem::size_of::<mmk_meter::Hit>(),
+                base,
+                now,
+                part,
+                v.personal_only as u8
+            );
+        }
+    }
 
     /// Record files in the folder named by `MMK_TEST_RECORDS` (local files, not in the repository): each
     /// fight played to its end shows what it shows once all of it is played, but for skill uses after its
@@ -265,7 +386,7 @@ mod tests {
             let at = |at: f64| {
                 (
                     r.view(id, path, at, 1.0, 6).unwrap(),
-                    r.detail(id, path, at, 1.0).unwrap(),
+                    r.detail(id, path, at, 1.0, None).unwrap(),
                 )
             };
             let (mut a, c) = at(p.end);
@@ -274,7 +395,7 @@ mod tests {
             q.advance(all + 1.0);
             let (mut b, d) = (
                 view::meter_view(&q.fights, &q.fights.current, 1.0, 6),
-                view::timeline_detail(&q.fights, &q.fights.current, 1.0),
+                view::analysis_detail(&q.fights, &q.fights.current, 1.0, None),
             );
             for v in [&mut a.view, &mut b] {
                 let last = v.duration;

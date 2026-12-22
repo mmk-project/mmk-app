@@ -128,7 +128,7 @@ fn write_e2e_fixtures() {
             f.view.id = as_id;
         }
         summary.id = as_id;
-        let detail = h.load_detail(id, step).unwrap();
+        let detail = h.load_detail(id, step, None).unwrap();
         let last = &frames.last().unwrap().view;
         // Each player with their pets, as the analysis page asks for them.
         let mut players: Vec<_> = last

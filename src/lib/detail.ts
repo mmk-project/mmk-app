@@ -9,9 +9,10 @@ export function bossHealth(points: readonly HealthPoint[] | undefined, bosses: R
 }
 
 /** Include the count even if a heal leaves the last reading unchanged. A target may also be renamed. */
-export function detailStamp(v: MeterView, at?: number): string {
+export function detailStamp(v: MeterView, at?: number, range?: [number, number] | null): string {
   const targets = v.health?.map((p) => `${p.target}:${p.kind}`).join(',')
-  return `${v.hits}/${v.healthCount ?? 0}/${targets ?? ''}/${at ?? ''}`
+  const roster = v.actors.map(a => [a.id, a.kind, a.name, a.job, a.pet, a.companion, a.npc, a.skills.find(s => s.id === 0)?.hits, a.casts.length].join(':'))
+  return [v.hits, v.healthCount ?? 0, targets, at, range, roster].join('/')
 }
 
 /** The last observation at or before this time, in wire order for equal timestamps. */

@@ -627,6 +627,7 @@ fn replay_detail(
     state: State<'_, App>,
     id: u32,
     at: f64,
+    range: Option<[f64; 2]>,
 ) -> Result<mmk_meter::view::TimelineDetail, Msg> {
     let path = state
         .engine
@@ -634,7 +635,10 @@ fn replay_detail(
         .path(id)
         .ok_or(Msg::key("err.fight.notFound"))?;
     let (step, _) = state.engine.chart();
-    state.replays.detail(id, &path, at, step).map_err(Msg::from)
+    state
+        .replays
+        .detail(id, &path, at, step, range)
+        .map_err(Msg::from)
 }
 /// A saved fight's hits by `who` (a player and their pets), and the status effects on them and on whom they hit.
 #[tauri::command]
@@ -673,12 +677,13 @@ fn fight_detail(
     id: u32,
     from: Option<u32>,
     have: Option<Vec<u64>>,
+    range: Option<[f64; 2]>,
 ) -> Option<view::TimelineDetail> {
     let (step, _) = state.engine.chart();
     {
         let tracker = state.engine.tracker.lock();
-        if let Some(e) = tracker.fights.get(id) {
-            let mut d = view::timeline_detail(&tracker.fights, e, step);
+        if let Some(e) = tracker.fights.get(id).filter(|e| e.hits.is_some()) {
+            let mut d = view::analysis_detail(&tracker.fights, e, step, range);
             drop(tracker);
             // The live fight changes only near its end: a receiver that has it sends where to start,
             // and whose detail it has.
@@ -688,7 +693,7 @@ fn fight_detail(
             return Some(d);
         }
     }
-    state.engine.history().load_detail(id, step)
+    state.engine.history().load_detail(id, step, range)
 }
 
 /// Our characters' daily and weekly missions as last told, the one told of last first.
@@ -1013,13 +1018,13 @@ commands::commands! {
     region_info => |app, args| commands::ok(region_info(app.state())),
     fights => |app, args| commands::ok(fights(app.state())),
     fight => |app, args| commands::ok(fight_view(&app, args.get("id")?, web::Stream::Web)),
-    fight_detail => |app, args| commands::ok(fight_detail(app.state(), args.get("id")?, args.get("from")?, args.get("have")?)),
+    fight_detail => |app, args| commands::ok(fight_detail(app.state(), args.get("id")?, args.get("from")?, args.get("have")?, args.get("range")?)),
     delete_fights,
     export_fight,
     open_records_dir,
     // A saved fight played again by this viewer alone (its own clock); nothing else changes.
     replay_view => |app, args| commands::found(replay_view(app.state(), args.get("id")?, args.get("at")?)),
-    replay_detail => |app, args| commands::found(replay_detail(app.state(), args.get("id")?, args.get("at")?)),
+    replay_detail => |app, args| commands::found(replay_detail(app.state(), args.get("id")?, args.get("at")?, args.get("range")?)),
     fight_hits => |app, args| commands::found(fight_hits(app.state(), args.get("id")?, args.get("who")?).await),
     game_names => |app, args| commands::ok(game_names(app.state())),
     place_spots => |app, args| commands::ok(place_spots(app.state())),

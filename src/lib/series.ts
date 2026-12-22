@@ -3,12 +3,12 @@ import { dur } from '@/lib/format'
 import type { HitPoint } from '@/types'
 
 /** Per-second rates (`scale` = points per second), each averaged with the k - 1 before it; the first second counts as a whole one. */
-export function smooth(tl: number[], k: number, scale: number) {
-  const out = new Array<number>(tl.length)
+export function smooth(tl: ArrayLike<number>, k: number, scale: number, n = tl.length) {
+  const out = new Array<number>(n)
   let sum = 0
-  for (let i = 0; i < tl.length; i++) {
-    sum += tl[i]!
-    if (i >= k) sum -= tl[i - k]!
+  for (let i = 0; i < n; i++) {
+    sum += tl[i] ?? 0
+    if (i >= k) sum -= tl[i - k] ?? 0
     out[i] = (sum / Math.min(k, Math.max(i + 1, Math.round(scale)))) * scale
   }
   return out

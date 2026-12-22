@@ -11,7 +11,7 @@ import { drawBreaks, drawXLabels, drawYGrid } from '@/lib/chart/axes'
 import { useCanvas } from '@/lib/chart/canvas'
 import { useTimeGestures, type Point } from '@/lib/chart/timeGestures'
 import { panValues, panView, timeAxis, useLocalView, valueAxis, zoomValues, zoomView, type TimeView, type ValueView } from '@/lib/chart/view'
-import type { Fight, SkillRow, Who } from '@/lib/analysis'
+import { inRange, type Fight, type SkillRow, type Who } from '@/lib/analysis'
 import { compact, fmt, units } from '@/lib/format'
 import IconOrSlot from '@/components/IconOrSlot.vue'
 import HitReceipt from '@/components/analysis/HitReceipt.vue'
@@ -56,7 +56,7 @@ const hits = computed(() => (props.skill ? props.log.hits.filter(matches) : prop
 function initialHit(list: HitView[]) {
   const { view, range } = props
   const visible = view ? list.filter(h => h.t >= view[0] && h.t <= view[1]) : list
-  const selected = range && biggest(visible.filter(h => h.t >= range[0] && h.t <= range[1]))
+  const selected = range && biggest(list.filter(h => inRange(h.t, range, props.fight.duration)))
   return selected ?? biggest(visible) ?? biggest(list)
 }
 watch(hits, (l) => {
@@ -139,7 +139,7 @@ const { schedule } = useCanvas(canvas, ({ w, h, begin }) => {
     for (const hit of props.log.hits) {
       const lead = src.has(hit.seq) || destinations.value.has(hit.seq)
       if ((lead ? 2 : hit.crit ? 1 : 0) !== layer || hit.t < ax.from - 1 || hit.t > ax.to + 1) continue
-      const out = (r && (hit.t < r[0] || hit.t > r[1])) || !matches(hit)
+      const out = (r && !inRange(hit.t, r, props.fight.duration)) || !matches(hit)
       const color = src.has(hit.seq) ? t.hitSource : destinations.value.has(hit.seq) ? t.hitTarget : hit.crit ? t.accent : (colorOf.value.get(hit.src) ?? t.other)
       ctx.fillStyle = alpha(color, lead ? 1 : out ? 0.15 : hit.crit ? 0.9 : 0.55)
       dot(ctx, X(hit.t), Y(hit.amount), lead ? 3 : hit.crit ? 2.5 : 2, of.has(hit.seq))
