@@ -85,6 +85,6 @@ const icon = (f: (typeof busy.value)[number]['facility']) => {
         </div>
       </template>
     </div>
-    <OverlayHandle v-if="!pinned" @pin="pin()" />
+    <OverlayHandle @pin="pin()" />
   </div>
 </template>

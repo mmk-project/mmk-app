@@ -146,9 +146,9 @@ export const api = {
   overlayTake: (widget: OverlayWidget) => call<string[]>('overlay_take', { widget }),
   /** Show a panel to be placed: not pinned, with its handle. */
   overlayEdit: (widget: OverlayWidget) => call<void>('overlay_edit', { widget }),
-  /** A panel was put here: its top left corner as fractions of the game's drawing area, which was `refH` pixels high. */
-  overlayPlace: (widget: OverlayWidget, pinned: boolean, relX: number, relY: number, refH: number) =>
-    call<void>('overlay_place', { widget, pinned, relX, relY, refH }),
+  /** A panel was put here: signed edge distances as fractions of the game's drawing area, which was `refH` pixels high. */
+  overlayPlace: (widget: OverlayWidget, pinned: boolean, relX: number, relY: number, refH: number, right: boolean, bottom: boolean) =>
+    call<void>('overlay_place', { widget, pinned, relX, relY, refH, right, bottom }),
   /** Whether the game is in front, as the panels' page starts (later: `stage` events). */
   overlayStage: () => call<StageView>('overlay_stage'),
   /** What of the panels' page takes the mouse ([x, y, width, height], css pixels), and whether a panel is being dragged. */

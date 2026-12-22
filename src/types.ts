@@ -869,9 +869,11 @@ export type OverlayFrame = {
    */
   scale: number
   /**
-   * Its top left corner in the game's drawing area, as fractions of its width and height; none: not placed yet
-   * (the page puts it in its corner).
+   * Signed fractions of the drawing area, from the nearest horizontal and vertical edges.
+   * Missing edge flags on a placed panel identify an old top-left position.
    */
+  right: boolean | null
+  bottom: boolean | null
   relX: number | null
   relY: number | null
   /**
@@ -2844,6 +2846,8 @@ export const DEFAULT_CONFIG: Config = {
     notice: {
       pinned: false,
       scale: 100,
+      right: null,
+      bottom: null,
       relX: null,
       relY: null,
       refH: null,
@@ -2854,6 +2858,8 @@ export const DEFAULT_CONFIG: Config = {
       frame: {
         pinned: false,
         scale: 100,
+        right: null,
+        bottom: null,
         relX: null,
         relY: null,
         refH: null,
@@ -2868,6 +2874,8 @@ export const DEFAULT_CONFIG: Config = {
       frame: {
         pinned: false,
         scale: 100,
+        right: null,
+        bottom: null,
         relX: null,
         relY: null,
         refH: null,
@@ -2881,6 +2889,8 @@ export const DEFAULT_CONFIG: Config = {
       frame: {
         pinned: false,
         scale: 100,
+        right: null,
+        bottom: null,
         relX: null,
         relY: null,
         refH: null,

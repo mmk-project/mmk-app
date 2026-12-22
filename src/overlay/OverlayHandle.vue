@@ -11,8 +11,10 @@ const panel = inject(PANEL)!
 
 <template>
   <div
-    data-overlay-handle
-    :class="{ 'order-first': panel.above.value }"
+    data-overlay-grip
+    :data-overlay-handle="panel.pinned.value ? undefined : ''"
+    :class="{ 'order-first': panel.above.value, 'invisible absolute w-full pointer-events-none': panel.pinned.value }"
+    :inert="panel.pinned.value"
     flex
     items-center
     gap-2

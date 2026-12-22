@@ -103,6 +103,6 @@ onUnmounted(() => clearTimeout(idle))
     >
       {{ t('common.noticesShowHere') }}
     </p>
-    <OverlayHandle v-if="!pinned" @pin="pin()" />
+    <OverlayHandle @pin="pin()" />
   </div>
 </template>

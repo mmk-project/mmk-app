@@ -2,6 +2,7 @@
 // Ranking above the game. Keep room for the icon while the stage loads its own names.
 import Icon from '@/components/Icon.vue'
 import IconOrSlot from '@/components/IconOrSlot.vue'
+import { t } from '@/lib/i18n'
 import { vFit } from '@/lib/fit'
 import { useNamesStore } from '@/stores/names'
 import { computed, ref } from 'vue'
@@ -44,6 +45,9 @@ const top = computed(() => Math.max(1, ...(view.value?.rows ?? []).map((r) => r.
         <span shrink-0 font-mono text-strong>{{ compact(r.total) }}</span>
       </div>
     </div>
-    <OverlayHandle v-if="!pinned" @pin="pin()" />
+    <p v-else-if="!pinned" data-overlay-sample rounded-lg bg-raised px-3 py-2 text-xs text-muted>
+      {{ t('meter.damageRanking') }}
+    </p>
+    <OverlayHandle @pin="pin()" />
   </div>
 </template>

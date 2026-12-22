@@ -107,8 +107,9 @@ test('a panel is dragged by its handle, clipped to the window, and the drag hold
   expect(moved.y).toBeCloseTo(size.y + 190, 0)
   const placed = (await page.evaluate(() => (window as unknown as W).__overlayPlaced))!.at(-1) as Record<string, number>
   expect(placed).toMatchObject({ widget: 'notice', pinned: false })
-  expect(placed.relX! * vp.width).toBeCloseTo(moved.x, 0)
-  expect(placed.relY! * vp.height).toBeCloseTo(moved.y, 0)
+  expect(placed.relX! * vp.width).toBeCloseTo(placed.right ? vp.width - moved.x - moved.width : moved.x, 0)
+  const content = (await panel.locator('[data-overlay-sample]').boundingBox())!
+  expect(placed.relY! * vp.height).toBeCloseTo(placed.bottom ? vp.height - content.y - content.height : content.y, 0)
 
   // Dragged far beyond the window: it stops at its edge.
   const h2 = (await handle.boundingBox())!
@@ -188,7 +189,7 @@ for (const widget of ['notice', 'meter', 'minimap', 'altering'] as const) {
     if (widget === 'meter') await sendRanking(page)
     const panel = page.locator('[data-panel="' + widget + '"]')
     const handle = panel.locator('[data-overlay-handle]')
-    const content = panel.locator(':scope > div > :not([data-overlay-handle])')
+    const content = panel.locator(':scope > div > :not([data-overlay-grip])')
     await expect(content.first()).toBeVisible()
     const y = async () => (await content.first().boundingBox())!.y
     const bottom = async () => {
@@ -218,12 +219,7 @@ for (const widget of ['notice', 'meter', 'minimap', 'altering'] as const) {
     await page.evaluate(async w => {
       const path = '/src/lib/backend.ts'
       const { api } = (await import(/* @vite-ignore */ path)) as typeof import('../src/lib/backend')
-      const c = structuredClone(await api.getConfig())
-      const saved = (window as unknown as W).__overlayPlaced!.at(-1)!
-      const frame = w === 'notice' ? c.overlay.notice : c.overlay[w].frame
-      Object.assign(frame, { relX:saved.relX, relY:saved.relY, refH:saved.refH, pinned:false })
-      await api.setConfig({overlay:c.overlay})
-      ;(window as unknown as W).__fixtureEmit('overlay',null)
+      await api.overlayEdit(w)
     }, widget)
     await expect(handle).toBeVisible()
     await expect.poll(y).toBeCloseTo(before,0)
@@ -289,13 +285,138 @@ test('bounds13 retrieves the panel from every edge and corner without covering t
   await page.evaluate(async () => {
     const path = '/src/lib/backend.ts'
     const { api } = await import(/* @vite-ignore */ path) as typeof import('../src/lib/backend')
-    const c = structuredClone(await api.getConfig())
-    Object.assign(c.overlay.notice, (window as unknown as W).__overlayPlaced!.at(-1), { pinned: false })
-    await api.setConfig({ overlay: c.overlay })
-    ;(window as unknown as W).__fixtureEmit('overlay', null)
+    await api.overlayEdit('notice')
   })
   await expect(handle).toBeVisible()
   await move(500, 300, 0)
   await panel.locator('[data-overlay-hit]').click()
   await expect(panel.locator('[data-overlay-toast]')).toHaveCount(0)
+})
+
+test('anchors14 converts once and restores the signed distances after resizing, content growth and restart', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 800 })
+  await page.goto('/?fixture=102#/overlay/stage')
+  const panel = page.locator('[data-panel="notice"]')
+  const handle = panel.locator('[data-overlay-handle]')
+  const box = async () => (await panel.boundingBox())!
+  const set = async (frame: Record<string, unknown>) => page.evaluate(async (frame) => {
+    const path = '/src/lib/backend.ts'
+    const { api } = await import(/* @vite-ignore */ path) as typeof import('../src/lib/backend')
+    const c = structuredClone(await api.getConfig())
+    c.overlay.noticeSecs = 0
+    Object.assign(c.overlay.notice, frame)
+    await api.setConfig({ overlay: c.overlay })
+    ;(window as unknown as W).__fixtureEmit('overlay', null)
+  }, frame)
+  const saved = () => page.evaluate(() => (window as unknown as W).__overlayPlaced ?? [])
+  await ready(page)
+  await expect(handle).toBeVisible()
+  await set({ relX: 0.75, relY: 0.8, refH: 800, scale: 100 })
+  await expect.poll(saved).toHaveLength(1)
+  const anchor = (await saved())[0]!
+  expect(anchor).toMatchObject({ right: true, bottom: true, pinned: false, refH: 800 })
+  expect(anchor.relX).toBeLessThan(0)
+  const start = await box()
+  expect(start.x).toBeCloseTo(750, 0)
+  expect(start.y).toBeCloseTo(640, 0)
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await expect.poll(async () => (await box()).x).toBeCloseTo(1200 - start.width - Number(anchor.relX) * 1200, 0)
+  await page.setViewportSize({ width: 1000, height: 800 })
+  await expect.poll(async () => (await box()).x).toBeCloseTo(start.x, 0)
+  await send(page, 'first')
+  const bottom = async () => {
+    const toast = (await panel.locator('[data-overlay-toast]').last().boundingBox())!
+    return toast.y + toast.height
+  }
+  await expect.poll(bottom).toBeCloseTo(800 - Number(anchor.relY) * 800, 0)
+  await send(page, 'second')
+  await expect.poll(bottom).toBeCloseTo(800 - Number(anchor.relY) * 800, 0)
+  await panel.locator('[data-overlay-pin]').click()
+  await expect.poll(saved).toHaveLength(2)
+  expect((await saved())[1]).toEqual({ ...anchor, pinned: true })
+  await page.reload()
+  await ready(page)
+  await set(anchor)
+  await expect.poll(async () => (await box()).x).toBeCloseTo(start.x, 0)
+  await expect.poll(async () => (await box()).y).toBeCloseTo(start.y, 0)
+  expect(await saved()).toEqual([])
+})
+
+test('bounds13 oversized content can switch sides on a slow drag', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 600 })
+  await page.goto('/?fixture=102&overlayOn=minimap#/overlay/stage')
+  await ready(page)
+  await page.evaluate(async () => {
+    const path = '/src/lib/backend.ts'
+    const { api } = await import(/* @vite-ignore */ path) as typeof import('../src/lib/backend')
+    const c = structuredClone(await api.getConfig())
+    c.overlay.minimap.frame.scale = 300
+    await api.setConfig({overlay: c.overlay})
+    ;(window as unknown as W).__fixtureEmit('overlay', null)
+  })
+  const handle = page.locator('[data-panel="minimap"] [data-overlay-handle]')
+  const map = page.locator('[data-minimap] > svg')
+  await expect.poll(async () => (await map.boundingBox())!.height).toBeCloseTo(600, 0)
+  const h = (await handle.boundingBox())!
+  await page.mouse.move(h.x + 30, h.y + h.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(h.x + 30, -200, {steps: 45})
+  expect((await map.boundingBox())!.y).toBeLessThan(0)
+  await page.mouse.move(h.x + 30, 500, {steps: 80})
+  await page.mouse.up()
+  expect((await map.boundingBox())!.y).toBeGreaterThan(0)
+})
+
+test('bounds13 the ranking can be placed and pinned before the first fight', async ({ page }) => {
+  await page.goto('/?fixture=102&overlayOn=meter#/overlay/stage')
+  await ready(page)
+  const panel = page.locator('[data-panel="meter"]')
+  const handle = panel.locator('[data-overlay-handle]')
+  await expect(handle).toBeVisible()
+  const h = (await handle.boundingBox())!
+  await page.mouse.move(h.x + 20, h.y + 12)
+  await page.mouse.down()
+  await page.mouse.move(h.x + 120, h.y + 12)
+  await page.mouse.up()
+  expect((await handle.boundingBox())!.x).toBeCloseTo(h.x + 100, 0)
+  await panel.locator('[data-overlay-pin]').click()
+  await expect(handle).toHaveCount(0)
+})
+
+test('anchors14 pinning a temporarily clamped panel keeps the visible position and the original anchor', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 600 })
+  await page.goto('/?fixture=102#/overlay/stage')
+  await ready(page)
+  await send(page, 'notice')
+  const panel = page.locator('[data-panel="notice"]')
+  const handle = panel.locator('[data-overlay-handle]')
+  const left = async () => (await panel.boundingBox())!.x
+  const h = (await handle.boundingBox())!
+  await page.mouse.move(h.x + 10, h.y + 10)
+  await page.mouse.down()
+  await page.mouse.move(854, h.y + 10)
+  await page.mouse.up()
+  const original = await left()
+  await page.setViewportSize({ width: 2000, height: 600 })
+  await expect.poll(left).toBeGreaterThan(1800)
+  const beforePin = await left()
+  await panel.locator('[data-overlay-pin]').click()
+  await expect(handle).toHaveCount(0)
+  await expect.poll(left, { timeout: 1500 }).toBeCloseTo(beforePin, 0)
+  const frame = await page.evaluate(() => (window as unknown as W).__overlayPlaced!.at(-1)!)
+  await page.reload()
+  await ready(page)
+  await page.evaluate(async frame => {
+    const path = '/src/lib/backend.ts'
+    const { api } = await import(/* @vite-ignore */ path) as typeof import('../src/lib/backend')
+    const c = structuredClone(await api.getConfig())
+    Object.assign(c.overlay.notice, frame)
+    await api.setConfig({ overlay: c.overlay })
+    ;(window as unknown as W).__fixtureEmit('overlay', null)
+  }, frame)
+  await send(page, 'after restart')
+  await expect(handle).toHaveCount(0)
+  await expect.poll(left, { timeout: 1500 }).toBeCloseTo(beforePin, 0)
+  await page.setViewportSize({ width: 1000, height: 600 })
+  await expect.poll(left).toBeCloseTo(original, 0)
 })
