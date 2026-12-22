@@ -334,8 +334,11 @@ mod tests {
         let core = unsafe { Core::load(&path) }.unwrap();
         let (tx, rx) = mpsc::channel();
         core.set_sink(Some(tx));
-        assert_eq!((core.info.major, core.info.minor), (3, 0));
-        assert_eq!(core.info.core_version, "3.0.0");
+        assert_eq!(
+            (core.info.major, core.info.minor),
+            (CONTRACT_MAJOR, CONTRACT_MINOR)
+        );
+        assert_eq!(core.info.core_version, "3.1.0");
         assert!(
             core.call(request::Kind::Hello(wire::Hello { major: 2, minor: 0 }))
                 .is_err()
