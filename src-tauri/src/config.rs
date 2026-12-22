@@ -38,6 +38,8 @@ pub struct Config {
     pub history_days: u32,
     /// Also record fights in open-world fields.
     pub record_fields: bool,
+    #[serde(default)]
+    pub estimate_teammate_dps: bool,
 
     /// Keep a .pcap of every live capture (for checking results afterwards). Off until turned on: a raw capture holds
     /// other players' data. `MMK_SAVE_CAPTURES` holds it ([`Config::saves_captures`]).
@@ -231,6 +233,7 @@ impl Default for Config {
             gpu_acceleration: false,
             history_days: 30,
             record_fields: false,
+            estimate_teammate_dps: false,
             save_captures: false,
             capture_limit_by: LimitBy::Days,
             capture_days: 7,
@@ -515,6 +518,7 @@ pub const SETTINGS: &[Setting] = &[
     s("gpuAcceleration", true, false),
     s("historyDays", true, false),
     s("recordFields", true, false),
+    s("estimateTeammateDps", false, false),
     s("saveCaptures", false, false),
     s("captureLimitBy", false, false),
     s("captureDays", false, false),
@@ -611,6 +615,24 @@ impl<T: Serialize + DeserializeOwned + Default> KeptFile<T> {
 #[cfg(test)]
 mod remote_tests {
     use super::*;
+
+    #[test]
+    fn scope10_only_the_host_can_opt_in() {
+        let mut old = serde_json::to_value(Config::default()).unwrap();
+        old.as_object_mut().unwrap().remove("estimateTeammateDps");
+        let c: Config = serde_json::from_value(old).unwrap();
+        assert_eq!(
+            serde_json::to_value(&c).unwrap()["estimateTeammateDps"],
+            false
+        );
+        let flag = changes(serde_json::json!({"estimateTeammateDps":true}));
+        assert!(c.with_changes(&flag, true).is_err());
+        let host = c.with_changes(&flag, false).unwrap();
+        assert_eq!(
+            serde_json::to_value(host.for_viewer()).unwrap()["estimateTeammateDps"],
+            true
+        );
+    }
 
     fn changes(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
         let serde_json::Value::Object(m) = v else {

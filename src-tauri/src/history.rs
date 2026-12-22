@@ -95,6 +95,8 @@ pub struct Meta {
 /// A saved fight's content.
 #[derive(Serialize, Deserialize)]
 struct Fight {
+    #[serde(skip)]
+    scope: view::DisplayScope,
     // The one cached recording is also used for range queries, never exported as a hit log.
     #[serde(skip)]
     hits: Vec<mmk_meter::Hit>,
@@ -368,10 +370,9 @@ fn summary_of(fights: &Fights, e: &mmk_meter::Fight) -> FightSummary {
 }
 
 /// A fight in which no player (nor their pets, companions or allies) hit anything, only others hit them: it would
-/// list as a row of nothing, so it is not saved. One that shows only our own numbers (hidden hit points) is kept,
-/// even with none of ours.
+/// list as a row of nothing, so it is not saved.
 fn empty(s: &FightSummary) -> bool {
-    s.hits == 0 && !s.personal_only
+    s.hits == 0
 }
 
 fn file_name(start: f64, id: u32) -> String {
@@ -1098,6 +1099,13 @@ impl History {
 
     /// Saved fights not among `live` (this run's), then `live`, oldest first.
     pub fn summaries(&self, live: Vec<FightSummary>) -> Vec<FightSummary> {
+        self.summaries_for(live, &view::DisplayScope::All)
+    }
+    pub fn summaries_for(
+        &self,
+        live: Vec<FightSummary>,
+        scope: &view::DisplayScope,
+    ) -> Vec<FightSummary> {
         let ids: HashSet<u32> = live.iter().map(|s| s.id).collect();
         let saved = self.saved.lock();
         let mut out: Vec<FightSummary> = saved
@@ -1105,6 +1113,16 @@ impl History {
             .filter(|s| !ids.contains(&s.summary.id))
             .map(|s| s.summary.clone())
             .collect();
+        if matches!(scope, view::DisplayScope::Personal(_)) {
+            for s in &mut out {
+                s.total = 0;
+                s.hits = 0;
+                s.actors = 0;
+                s.top_actor = None;
+                s.top_name = None;
+                s.player = None;
+            }
+        }
         out.extend(live);
         out.sort_by(|a, b| a.start.total_cmp(&b.start));
         out
@@ -1136,8 +1154,13 @@ impl History {
         Some(p)
     }
 
-    fn read(&self, id: u32) -> Option<Arc<Fight>> {
-        if let Some((_, f)) = self.last.lock().as_ref().filter(|(i, _)| *i == id) {
+    fn read(&self, id: u32, scope: &view::DisplayScope) -> Option<Arc<Fight>> {
+        if let Some((_, f)) = self
+            .last
+            .lock()
+            .as_ref()
+            .filter(|(i, f)| *i == id && f.scope == *scope)
+        {
             return Some(f.clone());
         }
         let p = self.parsed(id)?;
@@ -1145,8 +1168,9 @@ impl History {
             .map_err(|err| crate::log::warn(format_args!("history: fight {id}: {err}")))
             .ok()?;
         let fight = Arc::new(Fight {
-            view: view::meter_view(&e, &e.current, TICK, view::MAX_ACTORS),
-            detail: view::timeline_detail(&e, &e.current, TICK),
+            scope: scope.clone(),
+            view: view::meter_view_for(&e, &e.current, TICK, view::MAX_ACTORS, scope),
+            detail: view::timeline_detail_for(&e, &e.current, TICK, scope),
             hits: e.current.hits.take().unwrap_or_default(),
         });
         *self.last.lock() = Some((id, fight.clone()));
@@ -1154,20 +1178,40 @@ impl History {
     }
 
     /// A saved fight's view at `step` seconds per point.
+    #[cfg(test)]
     pub fn load(&self, id: u32, step: f64, chart: usize) -> Option<MeterView> {
-        let mut v = view::restep(self.read(id)?.view.clone(), step);
+        self.load_for(id, step, chart, &view::DisplayScope::All)
+    }
+    pub fn load_for(
+        &self,
+        id: u32,
+        step: f64,
+        chart: usize,
+        scope: &view::DisplayScope,
+    ) -> Option<MeterView> {
+        let mut v = view::restep(self.read(id, scope)?.view.clone(), step);
         view::cap_timelines(&mut v, chart);
         Some(v)
     }
 
     /// A saved fight's per-skill timeline at `step` seconds per point.
+    #[cfg(test)]
     pub fn load_detail(
         &self,
         id: u32,
         step: f64,
         range: Option<[f64; 2]>,
     ) -> Option<TimelineDetail> {
-        let cached = self.read(id)?;
+        self.load_detail_for(id, step, range, &view::DisplayScope::All)
+    }
+    pub fn load_detail_for(
+        &self,
+        id: u32,
+        step: f64,
+        range: Option<[f64; 2]>,
+        scope: &view::DisplayScope,
+    ) -> Option<TimelineDetail> {
+        let cached = self.read(id, scope)?;
         let mut d = view::restep_detail(cached.detail.clone(), step);
         d.select(&cached.hits, cached.view.start, cached.view.duration, range);
         Some(d)
@@ -1183,8 +1227,8 @@ impl History {
     }
 
     /// A saved fight's numbers as plain JSON.
-    pub fn export(&self, id: u32) -> Option<Vec<u8>> {
-        serde_json::to_vec(&*self.read(id)?).ok()
+    pub fn export(&self, id: u32, scope: &view::DisplayScope) -> Option<Vec<u8>> {
+        serde_json::to_vec(&*self.read(id, scope)?).ok()
     }
 
     /// The folder the record files are in.
@@ -1372,6 +1416,42 @@ mod tests {
     }
 
     #[test]
+    fn scope10_saved_views_do_not_reuse_other_scope_or_change_file() {
+        let tmp = temp_dir();
+        let h = History::open(
+            tmp.path().to_path_buf(),
+            30,
+            "tw",
+            &crate::fs::Found::default(),
+        );
+        let mut tr = tracker(&h);
+        feed(
+            &h,
+            &mut tr,
+            &[
+                (t(0), dmg(1, 10)),
+                (t(500_000), dmg(2, 20)),
+                (t(60_000_000), dmg(1, 5)),
+            ],
+        );
+        h.wait();
+        let raw = || std::fs::read(h.path(1).unwrap()).unwrap();
+        let original = raw();
+        let personal = view::DisplayScope::Personal(vec![]);
+        assert_eq!(h.load(1, 1., 6).unwrap().total, 30);
+        assert_eq!(h.summaries_for(vec![], &personal)[0].total, 0);
+        assert_eq!(h.load_for(1, 1., 6, &personal).unwrap().total, 0);
+        assert!(
+            h.load_detail_for(1, 1., None, &personal)
+                .unwrap()
+                .actors
+                .is_empty()
+        );
+        assert_eq!(h.load(1, 1., 6).unwrap().total, 30);
+        assert_eq!(raw(), original);
+    }
+
+    #[test]
     fn saved_fights_come_back() {
         let tmp = temp_dir();
         let dir = tmp.path().to_path_buf();
@@ -1419,7 +1499,13 @@ mod tests {
             d.actors[0].skills[0].points,
             vec![(0, 30, 2, 0), (1, 30, 1, 0)]
         );
-        assert!(serde_json::from_slice::<serde_json::Value>(&again.export(1).unwrap()).unwrap()["detail"].is_object());
+        assert!(
+            serde_json::from_slice::<serde_json::Value>(
+                &again.export(1, &view::DisplayScope::All).unwrap()
+            )
+            .unwrap()["detail"]
+                .is_object()
+        );
         // Saved again under another name (its start moved): the file of before goes.
         let old = dir.join(format!("{start}_1.mmkr"));
         let p = parse(&std::fs::read(&old).unwrap()).unwrap();
@@ -1593,10 +1679,14 @@ mod tests {
         h.wait();
         let path = h.path(1).unwrap();
         let replay = crate::replay::Replays::default();
-        let frame = replay.view(1, &path, 20., 1., 6).unwrap();
+        let frame = replay
+            .view(1, &path, 20., 1., 6, &view::DisplayScope::All)
+            .unwrap();
         assert_eq!((frame.view.hits, frame.view.duration), (2, 10.));
         assert_eq!(frame.view.health[0].current.as_deref(), Some("0"));
-        let before = replay.view(1, &path, 10., 1., 6).unwrap();
+        let before = replay
+            .view(1, &path, 10., 1., 6, &view::DisplayScope::All)
+            .unwrap();
         assert_eq!(before.view.health[0].current.as_deref(), Some("80"));
     }
 
@@ -1633,14 +1723,18 @@ mod tests {
         h.wait();
         let path = h.path(1).unwrap();
         let replay = crate::replay::Replays::default();
-        let frame = replay.view(1, &path, 100., 1., 6).unwrap();
+        let frame = replay
+            .view(1, &path, 100., 1., 6, &view::DisplayScope::All)
+            .unwrap();
         assert_eq!(
             (frame.end, frame.view.duration, frame.view.total),
             (5., 1., 30)
         );
         let pet = |view: &MeterView| view.actors.iter().find(|a| a.id == 6).and_then(|a| a.pet);
         assert_eq!(pet(&frame.view), Some((30, 5)));
-        let earlier = replay.view(1, &path, 2., 1., 6).unwrap();
+        let earlier = replay
+            .view(1, &path, 2., 1., 6, &view::DisplayScope::All)
+            .unwrap();
         assert_eq!(pet(&earlier.view), None);
         assert_eq!(earlier.view.total, 30);
     }
@@ -1683,11 +1777,17 @@ mod tests {
         h.wait();
         let path = h.path(1).unwrap();
         let replay = crate::replay::Replays::default();
-        let frame = replay.view(1, &path, 100., 1., 6).unwrap();
+        let frame = replay
+            .view(1, &path, 100., 1., 6, &view::DisplayScope::All)
+            .unwrap();
         assert_eq!(frame.end, 5.);
         assert_eq!(frame.view.health[0].kind, Some(51));
         assert_eq!(
-            replay.detail(1, &path, 3., 1., None).unwrap().health[0].kind,
+            replay
+                .detail(1, &path, 3., 1., None, &view::DisplayScope::All)
+                .unwrap()
+                .health[0]
+                .kind,
             None
         );
     }
@@ -1761,8 +1861,12 @@ mod tests {
         let path = h.path(id).unwrap();
         let replay = crate::replay::Replays::default();
         for (at, value, count) in [(31., "90", 3), (32., "0", 4), (31., "90", 3)] {
-            let frame = replay.view(id, &path, at, 1., 6).unwrap();
-            let d = replay.detail(id, &path, at, 1., None).unwrap();
+            let frame = replay
+                .view(id, &path, at, 1., 6, &view::DisplayScope::All)
+                .unwrap();
+            let d = replay
+                .detail(id, &path, at, 1., None, &view::DisplayScope::All)
+                .unwrap();
             assert_eq!((frame.end, frame.view.duration), (32., 30.));
             assert_eq!(
                 (frame.view.hits, frame.view.total, frame.view.dps),
@@ -1863,7 +1967,7 @@ mod tests {
         let replay = crate::replay::Replays::default();
         let cursor = |t| {
             replay
-                .detail(1, &path, t, 1., range)
+                .detail(1, &path, t, 1., range, &view::DisplayScope::All)
                 .unwrap()
                 .selection
                 .unwrap()
@@ -1880,7 +1984,17 @@ mod tests {
             5
         );
         let r = crate::replay::Replays::default();
-        let total = |at: f64| r.view(1, &path, at, 1.0, view::TIMELINE_ACTORS).unwrap();
+        let total = |at: f64| {
+            r.view(
+                1,
+                &path,
+                at,
+                1.0,
+                view::TIMELINE_ACTORS,
+                &view::DisplayScope::All,
+            )
+            .unwrap()
+        };
         let f = total(0.0);
         assert_eq!((f.view.id, f.view.total, f.at), (1, 10, 0.0));
         assert!((f.end - 1.2).abs() < 1e-3, "{}", f.end);
@@ -1907,19 +2021,35 @@ mod tests {
             serde_json::to_value(&end.view).unwrap(),
             serde_json::to_value(saved).unwrap()
         );
-        let d = r.detail(1, &path, 5.0, 1.0, None).unwrap();
+        let d = r
+            .detail(1, &path, 5.0, 1.0, None, &view::DisplayScope::All)
+            .unwrap();
         assert_eq!(
             serde_json::to_value(&d).unwrap(),
             serde_json::to_value(h.load_detail(1, 1.0, None).unwrap()).unwrap()
         );
         assert_eq!(
-            r.detail(1, &path, 0.0, 1.0, None).unwrap().actors[0].skills[0].points,
+            r.detail(1, &path, 0.0, 1.0, None, &view::DisplayScope::All)
+                .unwrap()
+                .actors[0]
+                .skills[0]
+                .points,
             vec![(0, 10, 1, 0)]
         );
         // What is tracked live is left as it was.
         assert_eq!(tracker.fights.current.id, live_id);
         r.forget(&[1]);
-        assert!(r.view(9, &dir.join("none.mmkr"), 0.0, 1.0, 6).is_err());
+        assert!(
+            r.view(
+                9,
+                &dir.join("none.mmkr"),
+                0.0,
+                1.0,
+                6,
+                &view::DisplayScope::All
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1973,7 +2103,6 @@ mod tests {
             top_name: None,
             player: None,
             current: false,
-            personal_only: false,
         };
         let mut b = header(&meta, CODEC_VERSION, b"ss");
         b.extend(block(b"ee", 1, false));
@@ -2006,12 +2135,11 @@ mod tests {
         "d906b92c",                   // header CRC
         "020000000001000000ee066273", // block: length, flag (raw), count, CRC
         "6565",                       // events
-        "ffffffff9c000000",           // trailer: marker, summary length
+        "ffffffff87000000",           // trailer: marker, summary length
         "7b226964223a332c227374617274223a342e302c226475726174696f6e223a372e302c22746f74616c223a382c226869", // summary JSON
         "7473223a392c226163746f7273223a312c227a6f6e65223a352c22746f704163746f72223a6e756c6c2c22746f704e61",
-        "6d65223a6e756c6c2c22706c61796572223a6e756c6c2c2263757272656e74223a66616c73652c22706572736f6e616c",
-        "4f6e6c79223a66616c73657d",
-        "010000004d4d4b45dbf07f89", // count, MMKE, trailer CRC
+        "6d65223a6e756c6c2c22706c61796572223a6e756c6c2c2263757272656e74223a66616c73657d",
+        "010000004d4d4b45e3d90107", // count, MMKE, trailer CRC
     );
 
     #[test]

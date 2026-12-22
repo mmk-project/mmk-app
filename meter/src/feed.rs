@@ -48,6 +48,11 @@ pub struct Packed {
 }
 
 impl Feed {
+    /// Send a full update without rewinding the stream sequence.
+    pub fn invalidate(&mut self) {
+        self.of = None;
+    }
+
     /// `v` as the next update of the stream.
     pub fn pack(&mut self, mut v: MeterView) -> Packed {
         // From the last `TAIL_SECS`, and never past the last point of the update before: hits land on
@@ -171,7 +176,7 @@ mod tests {
         serde_json::from_value(serde_json::json!({
             "id": id, "start": 0.0, "duration": points as f64 * step, "total": 0, "hits": 0, "crits": 0,
             "dps": 0.0, "actorCount": 1, "step": step, "timeline": tl, "hitTimeline": hits, "zone": null,
-            "breaks": [], "breaksLeftOut": 0, "personalOnly": false,
+            "breaks": [], "breaksLeftOut": 0,
             "actors": [actor],
         }))
         .unwrap()

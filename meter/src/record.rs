@@ -138,7 +138,6 @@ impl Fights {
             .chain(r.jobs.keys())
             .chain(r.attack.keys())
             .chain(r.defence.keys())
-            .chain(r.hp_hidden.iter())
             .copied()
             .collect();
         ids.sort_unstable();

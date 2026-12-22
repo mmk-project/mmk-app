@@ -8,7 +8,7 @@ const actor = (id: number, timeline: number[], casts: [number, number][] = []): 
 })
 const view = (o: Partial<Tail>): Tail => ({
   id: 1, start: 0, duration: 0, total: 0, hits: 0, crits: 0, dps: 0, actorCount: 0, step: 1,
-  timeline: [], hitTimeline: [], actors: [], zone: null, breaks: [], breaksLeftOut: 0, personalOnly: false, stream: 1, ...o,
+  timeline: [], hitTimeline: [], actors: [], zone: null, breaks: [], breaksLeftOut: 0, stream: 1, ...o,
 })
 const hits = (n: number) => Array.from({ length: n }, () => [1, 0] as [number, number])
 
@@ -162,4 +162,13 @@ it('pads a returning player with all six hit counters', () => {
   a.hitTimeline = [[1, 0, 1, 1, 0, 1]]
   const joined = joinTail({ ...whole, actors: [a] }, tail({ actors: [a] }))!
   expect(joined.actors[0]!.hitTimeline).toEqual([[1,0,1,1,0,1],[0,0,0,0,0,0],[1,0,1,1,0,1]])
+})
+
+it('scope10 discards the previous complete view and pending deltas', () => {
+  const r = new Receiver()
+  r.take(whole)
+  r.reset()
+  expect(r.take(tail({}))).toBeNull()
+  r.reset()
+  expect(r.take(view({ seq: 5, actors: [actor(1, [])] }))?.actors.map(a => a.id)).toEqual([1])
 })

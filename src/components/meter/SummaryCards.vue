@@ -9,21 +9,22 @@ import StatCards from './StatCards.vue'
 
 const meter = useMeterStore()
 const prefs = usePrefsStore()
+const personal = computed(() => !meter.teamEnabled || prefs.personal)
 const cv = useChartViewStore()
 let release = () => {}
 onMounted(() => (release = cv.use()))
 onBeforeUnmount(() => release())
 
 // Selecting a row filters the skill table only. The summary follows the team / personal switch.
-const src = computed(() => prefs.personal ? meter.me : meter.view)
+const src = computed(() => personal.value ? meter.me : meter.view)
 const step = computed(() => meter.view?.step || 1)
 const numbers = computed(() => {
   const s = src.value
   if (!s?.hits || !meter.view?.hits) return null
   const kinds = s.hitTimeline?.[0]?.length === 6
     ? spanRates(s.hitTimeline)
-    : hitKindRates(prefs.personal && meter.me ? [meter.me.parts?.[0] ?? meter.me] : meter.view.actors)
-  const rated = prefs.personal ? meter.me?.ratedHits ?? s.hits : s.hits
+    : hitKindRates(personal.value && meter.me ? [meter.me.parts?.[0] ?? meter.me] : meter.view.actors)
+  const rated = personal.value ? meter.me?.ratedHits ?? s.hits : s.hits
   return {
     dmg: s.total, dps: s.dps, hits: s.hits, crit: rated ? s.crits / rated : null,
     rapid: kinds?.rapid ?? null, powerful: kinds?.powerful ?? null, double: kinds?.double ?? null,

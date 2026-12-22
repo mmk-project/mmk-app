@@ -208,8 +208,8 @@ async function useFont(page: Page, font: Font) {
 /** In the page: the app's stores and router, as `window.__e2e` (see `app()`). */
 type E2e = {
   meter: { show(id: number): Promise<void>; view?: { id: number } | null; replay?: { end?: number | null } | null }
-  app: { status?: { state: string } }
-  prefs: { setPrefs(p: Record<string, unknown>): void }
+  app: { status?: { state: string }; config: { estimateTeammateDps: boolean } | null }
+  prefs: { personal: boolean; setPrefs(p: Record<string, unknown>): void }
   router: { currentRoute: { value: { fullPath: string } }; isReady(): Promise<void> }
 }
 export type WithE2e = { __e2e: E2e }

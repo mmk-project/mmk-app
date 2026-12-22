@@ -11,7 +11,6 @@ import HitCauses from '@/components/analysis/HitCauses.vue'
 import Rotation from '@/components/analysis/Rotation.vue'
 import SkillBars from '@/components/analysis/SkillBars.vue'
 import StatTiles from '@/components/analysis/StatTiles.vue'
-import PersonalOnlyNote from '@/components/PersonalOnlyNote.vue'
 import TrendChart from '@/components/analysis/TrendChart.vue'
 import { analysisRows, buildFight, folded, sideText, rotation, skillRows, spanOf, selectedSeconds, statLines, stats, type SkillRow, type Span } from '@/lib/analysis'
 import { api } from '@/lib/backend'
@@ -133,6 +132,13 @@ let picked = meter.selected !== null
 const who = computed(() => find(whoId.value))
 /** Players ticked to compare on the DPS chart. */
 const compareIds = ref<number[]>([])
+watch(() => meter.scopeVersion, () => {
+  whoId.value = null
+  picked = false
+  compareIds.value = []
+  range.value = null
+  resetDetail()
+}, { flush: 'sync' })
 watch(() => meter.view?.id, () => (compareIds.value = []))
 const chartList = computed(() => {
   if (!chart.value || chart.value === fight.value) return list.value
@@ -205,11 +211,11 @@ const hitLog = computed(() => {
 const hitNote = ref<Msg | ''>('')
 let hitsFor = ''
 watch(
-  () => [meter.view?.id, who.value?.id, (who.value?.parts ?? []).length] as const,
+  () => [meter.scopeVersion, meter.view?.id, who.value?.id, (who.value?.parts ?? []).length] as const,
   async () => {
     const v = meter.view,
       w = who.value
-    const key = v && w ? `${v.id}:${(w.parts ?? [w]).map((p) => p.id).sort((a, b) => a - b).join(',')}` : ''
+    const key = v && w ? `${meter.scopeVersion}:${v.id}:${(w.parts ?? [w]).map((p) => p.id).sort((a, b) => a - b).join(',')}` : ''
     if (key === hitsFor) return
     hitsFor = key
     savedHits.value = null
@@ -300,7 +306,6 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
             <span v-if="range && tab !== 'trend'" class="hint" whitespace-nowrap>{{ rangeText }}</span>
           </div>
         </header>
-        <PersonalOnlyNote v-if="meter.view?.personalOnly" />
         <div ref="pane" flex flex-col min-w-0 min-h-0 flex-1>
           <TabsContent value="trend" flex flex-col min-h-0 flex-1>
             <StatTiles v-if="numbers" :stats="numbers" :lines="lines" :one="!!who" :team="side" />

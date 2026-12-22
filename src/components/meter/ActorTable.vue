@@ -3,7 +3,6 @@
 // marks a character as our own; a tap on the damage or DPS shows the numbers in full (touch screens have no hover for a title).
 import { computed, ref, useTemplateRef } from 'vue'
 import ActorBar, { RANK_TD, RANK_TH } from '@/components/meter/ActorBar.vue'
-import PersonalOnlyNote from '@/components/PersonalOnlyNote.vue'
 import { useColumnWidths } from '@/lib/columns'
 import { compact, fmt, pct, rankCount } from '@/lib/format'
 import { useMeterStore } from '@/stores/meter'
@@ -71,7 +70,6 @@ const COL = {
 
 <template>
   <div class="card @container" flex flex-col overflow-hidden>
-    <PersonalOnlyNote v-if="meter.view?.personalOnly" mx-2 mb-1 shrink-0 />
     <!-- The header stays on top while the rows scroll; its own table, so the columns are fixed widths. -->
     <table ref="table" :aria-label="[t('meter.damageRanking'), count].join(' ')" block overflow-auto w-full text-xs max-sm:max-h-96 short:max-h-60 class="border-separate border-spacing-0">
       <thead sticky top-0 z-1 table w-full table-fixed bg-panel>

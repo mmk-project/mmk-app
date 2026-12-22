@@ -71,7 +71,7 @@ const shown = computed(() => {
     <span flex-1></span>
     <!-- A page's status or meta line, right-aligned (<PageMeta>). -->
     <div id="topbar-meta" flex items-center min-w-0 empty:hidden></div>
-    <LabelSwitch v-if="route.name === 'meter'" v-model="prefs.personal" :off-text="t('topBar.team')" :on-text="t('topBar.solo')" :label="t('common.summaryCardsCountOnly')" :title="t('topBar.summaryToggle')" />
+    <LabelSwitch v-if="route.name === 'meter' && meter.teamEnabled" v-model="prefs.personal" :off-text="t('topBar.team')" :on-text="t('topBar.solo')" :label="t('common.summaryCardsCountOnly')" :title="t('topBar.summaryToggle')" />
     <!-- Notices: how many are new, and the list. -->
     <NotifyBell />
   </header>
