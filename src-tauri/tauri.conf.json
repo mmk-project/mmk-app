@@ -21,7 +21,7 @@
         "minWidth": 320,
         "minHeight": 420,
         "resizable": true,
-        "backgroundColor": "#14161b",
+        "backgroundColor": "#0c0a09",
         "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-gpu --disable-gpu-compositing"
       }
     ],
