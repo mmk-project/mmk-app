@@ -1,21 +1,12 @@
 <script setup lang="ts">
-// Page zoom (lib/zoom.ts) in the side menu: "− 100% +" across (pressing the percentage returns to 100%), or, in the
-// icons-only column, a magnifier that opens a slider over the steps the window takes.
+// The compact launcher opens the same button row as the full sidebar.
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
-import { computed } from 'vue'
 import Icon from '@/components/Icon.vue'
 import { t } from '@/lib/i18n'
-import { useZoom, ZOOM_STEPS } from '@/lib/zoom'
+import { useZoom } from '@/lib/zoom'
 
 defineProps<{ compact?: boolean; tall?: boolean }>()
 const zoom = useZoom()
-
-/** The slider works on the steps' positions; it ends at what the window takes. */
-const at = computed({
-  get: () => ZOOM_STEPS.indexOf(zoom.percent.value),
-  set: (i: number) => (zoom.percent.value = ZOOM_STEPS[i] ?? zoom.percent.value),
-})
-const last = computed(() => ZOOM_STEPS.indexOf(zoom.max.value))
 </script>
 
 <template>
@@ -36,35 +27,12 @@ const last = computed(() => ZOOM_STEPS.indexOf(zoom.max.value))
         :collision-padding="8"
         class="pop"
         z-50
-        p-3
-        w-56
+        p-1
+        w-44
         shadow-xl
         shadow-black
       >
-        <div flex items-center justify-between gap-2 mb-1>
-          <span text-muted>{{ t('zoom.label') }}</span>
-          <button
-            type="button"
-            class="btn-ghost tabular-nums"
-            px-2
-            :title="t('zoom.reset')"
-            :aria-label="t('zoom.reset')"
-            @click="zoom.reset()"
-          >
-            {{ zoom.percent.value }}%
-          </button>
-        </div>
-        <input
-          v-model.number="at"
-          type="range"
-          class="seek"
-          w-full
-          min="0"
-          :max="last"
-          step="1"
-          :aria-label="t('zoom.label')"
-          :aria-valuetext="`${zoom.percent.value}%`"
-        />
+        <ZoomControl />
       </PopoverContent>
     </PopoverPortal>
   </PopoverRoot>

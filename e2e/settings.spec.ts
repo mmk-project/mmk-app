@@ -7,6 +7,7 @@ test('saving keeps the settings open', async ({ page }) => {
   test.skip(await page.evaluate(() => new URLSearchParams(location.search).has('viewer')), 'viewers have no settings')
   await page.evaluate(() => (location.hash = '#/settings'))
   await page.getByRole('tab', { name: L('common.display') }).click()
+  await expect(page.getByRole('tab', { selected: true })).toHaveCSS('box-shadow', /-2px 0px 0px 0px/)
   const toggle = page.getByRole('switch', { name: L('settings.general.startInTray') })
   const was = await toggle.getAttribute('aria-checked')
   await toggle.click()

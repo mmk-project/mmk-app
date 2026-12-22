@@ -885,7 +885,6 @@ const zhTW = {
   'zoom.in': '放大頁面',
   'zoom.label': '頁面縮放',
   'zoom.out': '縮小頁面',
-  'zoom.reset': '回到 100%',
   'zoom.title': '頁面縮放 {n}%',
   'zoom.titleReset': '頁面縮放 {n}%（點一下回到 100%）',
 } as const

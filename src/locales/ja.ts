@@ -906,7 +906,6 @@ export default {
   'zoom.in': '拡大',
   'zoom.label': 'ページの拡大率',
   'zoom.out': '縮小',
-  'zoom.reset': '100%に戻す',
   'zoom.title': 'ページ拡大率 {n}%',
   'zoom.titleReset': 'ページ拡大率 {n}%（クリックで100%に戻す）',
 } satisfies Record<Key, string>

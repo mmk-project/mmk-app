@@ -63,7 +63,7 @@ useTabSwipe(root, () => props.tabs.map((x) => x.key), tab, narrow, pane)
         v-for="tb in tabs"
         :key="tb.key"
         :value="tb.key"
-        class="tab-item sm:(justify-start shrink-0)"
+        class="tab-item sm:(justify-start shrink-0) aria-[selected=true]:!shadow-[inset_-2px_0_currentColor]"
       >
         {{ t(tb.text) }}
       </TabsTrigger>

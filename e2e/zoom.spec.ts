@@ -1,4 +1,4 @@
-// Page zoom in the side menu: "− 100% +" (a magnifier with a slider in the icons-only column), steps from 50% to 250%, kept on the
+// Page zoom in the side menu: "− 100% +" (behind a magnifier in the icons-only column), steps from 50% to 250%, kept on the
 // device, and the page still fits at both ends.
 import { BOSS, expect, measureCards, measurePage, open, settle, show, test, toAnalysis } from './lib'
 import { L, pattern } from './text'
@@ -12,31 +12,24 @@ test('page zoom steps, resets, is kept, and the page still fits @smoke', async (
   const size = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize))
   const stored = () => page.evaluate(() => localStorage.getItem('mmk.zoom'))
 
-  // The control in reach: the row (the full menu, and the drawer of a phone or of a window the zoom has made as
-  // narrow: open it when it is shut), or the magnifier of the icons-only column, which opens the slider.
+  // The compact magnifier, expanded menu and phone drawer all offer the same buttons.
   const reach = async () => {
-    if (await group.isVisible()) return 'row'
-    if (await magnifier.isVisible()) {
-      if (!(await slider.isVisible())) await magnifier.click()
-      await expect(slider).toBeVisible()
-      return 'slider'
+    if (!(await group.isVisible())) {
+      if (await magnifier.isVisible()) await magnifier.click()
+      else await page.getByRole('button', { name: L('nav.menu') }).click()
     }
-    await page.getByRole('button', { name: L('nav.menu') }).click()
     await expect(group).toBeVisible()
-    return 'row'
+    await expect(slider).toHaveCount(0)
   }
   const step = async (more: boolean) => {
     const was = await zoomNow()
-    if ((await reach()) === 'row') await group.getByRole('button', { name: more ? L('zoom.in') : L('zoom.out') }).click()
-    else {
-      await slider.focus()
-      await page.keyboard.press(more ? 'ArrowRight' : 'ArrowLeft')
-    }
+    await reach()
+    await group.getByRole('button', { name: more ? L('zoom.in') : L('zoom.out') }).click()
     await expect.poll(zoomNow).not.toBe(was)
   }
   const reset = async () => {
-    if ((await reach()) === 'row') await group.getByRole('button', { name: pattern('zoom.title') }).click()
-    else await page.getByRole('button', { name: L('zoom.reset') }).click()
+    await reach()
+    await group.getByRole('button', { name: pattern('zoom.title') }).click()
     await expect.poll(zoomNow).toBe(100)
   }
 
@@ -77,12 +70,8 @@ test('page zoom steps, resets, is kept, and the page still fits @smoke', async (
   const top = STEPS.filter((z) => z <= (w / 320) * 100).at(-1)!
   for (let i = 0; i < 11 && (await zoomNow()) < top; i++) await step(true)
   expect(await zoomNow()).toBe(top)
-  if ((await reach()) === 'row') await expect(group.getByRole('button', { name: L('zoom.in') })).toBeDisabled()
-  else {
-    // The slider ends at the window's top, and rests there.
-    await expect(slider).toHaveAttribute('max', String(STEPS.indexOf(top)))
-    await expect(slider).toHaveValue(String(STEPS.indexOf(top)))
-  }
+  await reach()
+  await expect(group.getByRole('button', { name: L('zoom.in') })).toBeDisabled()
   expect(await size()).toBeCloseTo(top * 0.16)
   expect((await page.evaluate(measurePage)).over).toBeLessThanOrEqual(0)
 

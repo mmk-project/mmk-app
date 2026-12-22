@@ -11,7 +11,7 @@ test('a viewer has display settings of its own', async ({ page }) => {
   await expect(page.getByRole('heading', { name: L('common.display') })).toBeVisible()
   // The app's own settings are not here: the tabs are this device's.
   await expect(page.getByRole('tab', { name: L('common.display') })).toBeVisible()
-  await expect(page.getByRole('tab', { selected: true })).toHaveCSS('box-shadow', /inset.*-2px|-2px.*inset/)
+  await expect(page.getByRole('tab', { selected: true })).toHaveCSS('box-shadow', /-2px 0px 0px 0px/)
   await expect(page.getByRole('tab', { name: L('settings.tab.capture') })).toHaveCount(0)
   await expect(page.getByRole('switch', { name: L('common.hostSettings') })).toHaveCount(0)
   await expect(page.getByRole('button', { name: L('settings.general.save') })).toHaveCount(0)

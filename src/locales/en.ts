@@ -906,7 +906,6 @@ export default {
   'zoom.in': 'Zoom in',
   'zoom.label': 'Page zoom',
   'zoom.out': 'Zoom out',
-  'zoom.reset': 'Reset to 100%',
   'zoom.title': 'Page zoom {n}%',
   'zoom.titleReset': 'Page zoom {n}% (click to reset to 100%)',
 } satisfies Record<Key, string>
