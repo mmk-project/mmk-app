@@ -3,8 +3,6 @@ import type { Key } from './zh-TW'
 // English. The keys are those of zh-TW.ts; the terms for the game’s own concepts follow the English game client where they are known.
 export default {
   // altering
-  'altering.allDone': 'All done',
-  'altering.allDoneIn': 'All done in {time}',
   'altering.asOf': 'As of {time}',
   'altering.clothProcessing': 'Cloth processing',
   'altering.empty': 'Nothing is being processed.',
@@ -16,7 +14,6 @@ export default {
   'altering.unknownSlots': 'Slots unknown',
   'altering.processingFacility': 'Processing facility',
   'altering.ready': 'Ready',
-  'altering.timeToAllDone': 'Time until all are done',
   'altering.woodProcessing': 'Wood processing',
 
   // analysis

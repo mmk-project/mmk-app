@@ -3,8 +3,6 @@ import type { Key } from './zh-TW'
 // 日本語. The keys are those of zh-TW.ts; the terms for the game’s own concepts follow the Japanese game client where known.
 export default {
   // altering
-  'altering.allDone': 'すべて完了',
-  'altering.allDoneIn': 'すべて完了まで {time}',
   'altering.asOf': '{time} 時点',
   'altering.clothProcessing': '生地加工',
   'altering.empty': '加工中のものはありません。',
@@ -16,7 +14,6 @@ export default {
   'altering.unknownSlots': '枠数不明',
   'altering.processingFacility': '加工施設',
   'altering.ready': '受取可',
-  'altering.timeToAllDone': 'すべて完了するまで',
   'altering.woodProcessing': '木材加工',
 
   // analysis

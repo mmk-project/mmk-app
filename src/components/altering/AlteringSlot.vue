@@ -30,16 +30,16 @@ const C = 2 * Math.PI * R
   >
     <div relative shrink-0 data-ring>
       <div class="aspect-square h-full relative mx-auto">
-        <GameIcon v-if="work" kind="item" :name="work.icon" round class="absolute inset-[17.6%] !size-auto" />
+        <GameIcon v-if="!unknown" kind="item" :name="work?.icon ?? ''" round class="absolute inset-[17.6%] !size-auto" />
         <svg viewBox="0 0 52 52" absolute inset-0 size-full class="-rotate-90" aria-hidden="true">
           <circle
             cx="26"
             cy="26"
             :r="R"
             fill="none"
-            :stroke-width="work ? 3.5 : 2"
-            :stroke-dasharray="work ? undefined : unknown ? '1 5' : '4 4'"
-            :class="work ? 'stroke-raised' : 'stroke-muted opacity-40'"
+            :stroke-width="unknown ? 2 : 3.5"
+            :stroke-dasharray="unknown ? '1 5' : undefined"
+            :class="unknown ? 'stroke-muted opacity-40' : 'stroke-raised'"
           />
           <path v-if="unknown" d="M26 20v12" class="stroke-muted opacity-60" stroke-width="2" />
           <circle
@@ -56,16 +56,16 @@ const C = 2 * Math.PI * R
         </svg>
       </div>
       <span
-        v-if="work"
+        v-if="!unknown"
         absolute
         inset-x-0
         mx-auto
         w-fit
         rounded-full
         font-semibold
-        :class="work.done ? 'bg-good text-on-accent' : 'bg-panel'"
+        :class="work?.done ? 'bg-good text-on-accent' : 'bg-panel'"
         data-percent
-        >{{ percent(work) }}%</span
+        >{{ work ? percent(work) : 0 }}%</span
       >
     </div>
     <span v-if="!overlay" whitespace-nowrap data-time>

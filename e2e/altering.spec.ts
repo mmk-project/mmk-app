@@ -1,6 +1,6 @@
 import { processing } from './processing'
 import { expect, open, test } from './lib'
-import { L, pattern } from './text'
+import { L } from './text'
 
 test('altering: each work with how far it is and the time it has left', async ({ page }) => {
   await open(page)
@@ -16,12 +16,12 @@ test('altering: each work with how far it is and the time it has left', async ({
   // One done (its result to take), one half made, one not started.
   await expect(metal.locator('[data-work][data-done]')).toHaveCount(1)
   await expect(metal.locator('[data-done] [data-left]')).toHaveText(L('altering.ready'))
-  await expect(metal.locator('[data-percent]')).toHaveText(['100%', '50%', '0%'])
-  await expect(metal.locator('[data-total]')).toContainText(pattern('altering.allDoneIn', {}, '2:59:\\d\\d'))
+  await expect(metal.locator('[data-work] [data-percent]')).toHaveText(['100%', '50%', '0%'])
+  await expect(metal.locator('[data-total]')).toHaveText(/^2:59:\d\d$/)
   // Leather as a recording told it: three done, the fourth at 45%, two waiting.
   const leather = facilities.nth(3)
   await expect(leather.locator('[data-percent]')).toHaveText(['100%', '100%', '100%', '45%', '0%', '0%'])
-  await expect(leather.locator('[data-total]')).toContainText(pattern('altering.allDoneIn', {}, '10:53:\\d\\d'))
+  await expect(leather.locator('[data-total]')).toHaveText(/^10:53:\d\d$/)
   const idle = page.locator('[data-facility][data-idle]')
   await expect(idle.locator('header b')).toHaveText([
     L('altering.clothProcessing'),
@@ -92,31 +92,23 @@ test('altering: each work with how far it is and the time it has left', async ({
 
   await expect(wood.locator('[data-ring]')).toHaveCount(7)
 
-  // Each facility's header: its name on the left; on the right the time left in all, then a gap, then the works done
-  // of all at the far right; all on one line, none of it cut off or wider than the card.
-  await expect(busy.locator('[data-count]')).toHaveText(['1/3', '0/7', '3/6'])
+  // Only the countdown follows the name. Keep it flush right and on one line.
+  await expect(facilities.locator('[data-count]')).toHaveCount(0)
   const heads = await busy.locator('header').evaluateAll((hs) =>
     hs.map((h) => {
-      const box = (s: string) => h.querySelector(s)!.getBoundingClientRect()
-      const [name, total, count] = [box('b'), box('[data-total]'), box('[data-count]')]
+      const name = h.querySelector('b')!.getBoundingClientRect()
+      const timer = h.querySelector('[data-total]')!
+      const total = timer.getBoundingClientRect()
       const inner = h.getBoundingClientRect().right - parseFloat(getComputedStyle(h).paddingRight)
-      const mid = (r: DOMRect) => r.top + r.height / 2
       return {
-        last: h.lastElementChild!.hasAttribute('data-count'),
-        atRight: Math.abs(count.right - inner) < 1,
-        gap: count.left - total.right,
+        atRight: Math.abs(total.right - inner) < 1,
         afterName: total.left >= name.right,
-        oneLine: Math.max(mid(name), mid(total), mid(count)) - Math.min(mid(name), mid(total), mid(count)) < 2,
-        wide: h.scrollWidth > h.clientWidth,
-        cut: [...h.querySelectorAll('[data-total], [data-count]')].some((e) => e.scrollWidth > e.clientWidth),
+        oneLine: Math.abs(name.top + name.height / 2 - total.top - total.height / 2) < 2,
+        fits: h.scrollWidth <= h.clientWidth && timer.scrollWidth <= timer.clientWidth,
       }
     }),
   )
-  for (const h of heads) {
-    expect(h, 'header laid out').toMatchObject({ last: true, atRight: true, afterName: true, oneLine: true })
-    expect(h, 'header whole').toMatchObject({ wide: false, cut: false })
-    expect(h.gap, 'gap before the count').toBeGreaterThanOrEqual(12)
-  }
+  for (const h of heads) expect(h).toEqual({ atRight: true, afterName: true, oneLine: true, fits: true })
 
   // Another character in the same account sees the same board.
   await page.getByRole('button', { name: '小號' }).click()
@@ -150,7 +142,7 @@ test('all stations and rings fit without clipping, including short windows and l
         for (const el of [
           main,
           ...main.querySelectorAll(
-            '[data-facility], header, [data-slot], [data-ring], [data-percent], [data-left], [data-total], [data-count], img, header b',
+            '[data-facility], header, [data-slot], [data-ring], [data-percent], [data-left], [data-total], img, header b',
           ),
         ]) {
           const b = el.getBoundingClientRect()
@@ -178,7 +170,11 @@ test('all stations and rings fit without clipping, including short windows and l
   }
   await processing(page, Array(6).fill(0))
   await expect(groups.locator('[data-empty-slot]')).toHaveCount(36)
-  await expect(groups.locator('[data-percent], [data-left]')).toHaveCount(0)
+  await expect(groups.locator('[data-empty-slot] [data-percent]')).toHaveText(Array(36).fill('0%'))
+  await expect(groups.locator('[data-left], [data-total], [data-ring] [stroke-dasharray]')).toHaveCount(0)
+  await processing(page, [0, 0, 0, 0, 1, 0])
+  await expect(groups.locator('[data-total], [data-count]')).toHaveCount(0)
+  await expect(groups.locator('[data-left]')).toHaveText(L('altering.ready'))
   await processing(page, [0, 0, 0, 0, 6, 0], null)
   await expect(groups.locator('[data-work]')).toHaveCount(6)
   await expect(groups.locator('[data-unknown-slot]')).toHaveCount(30)

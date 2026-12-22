@@ -68,7 +68,7 @@ test('all four station grids fit their contents with an icon at each group corne
   await expect(page.locator('[data-ring]')).toHaveCount(23)
   expect((await groups.first().boundingBox())!.width).toBeLessThan((await groups.nth(1).boundingBox())!.width)
   await processing(page, Array(6).fill(0))
-  await expect(page.locator('[data-empty-slot]')).toHaveCount(36)
+  await expect(page.locator('[data-empty-slot] [data-percent]')).toHaveText(Array(36).fill('0%'))
 })
 
 test('old progress with only medicine busy never collapses the five idle stations', async ({ page }) => {

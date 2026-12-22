@@ -77,18 +77,7 @@ const updated = computed(() => {
               <IconOrSlot :src="facilityIcon(f.facility)" shrink-0 object-contain data-facility-icon />
               <b flex-1 min-w-0 v-fit>{{ facilityName(f.facility) }}</b>
               <span v-if="latest && f.capacity == null" text-muted data-unknown>{{ t('altering.unknownSlots') }}</span>
-              <template v-if="f.works.length">
-                <span
-                  shrink-0
-                  font-semibold
-                  tabular-nums
-                  :class="f.left ? 'text-accent' : 'text-good'"
-                  :title="t('altering.timeToAllDone')"
-                  data-total
-                  >{{ f.left ? t('altering.allDoneIn', { time: clock(f.left) }) : t('altering.allDone') }}</span
-                >
-                <span shrink-0 text-muted tabular-nums data-count>{{ f.done }}/{{ f.works.length }}</span>
-              </template>
+              <span v-if="f.left > 0" shrink-0 font-semibold tabular-nums text-accent data-total>{{ clock(f.left) }}</span>
             </header>
             <ul flex-1 min-h-0 grid grid-flow-col auto-cols-fr>
               <AlteringSlot
@@ -147,9 +136,6 @@ header {
 [data-facility-icon] {
   width: 1.4em;
   height: 1.4em;
-}
-[data-count] {
-  margin-left: 0.6em;
 }
 [data-unknown] {
   font-size: 0.8em;

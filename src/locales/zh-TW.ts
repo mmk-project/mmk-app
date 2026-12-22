@@ -3,8 +3,6 @@
 // `{name}` stands for a value; `{n|one|other}` is `one` when n is 1, else `other` (English plurals).
 const zhTW = {
   // altering
-  'altering.allDone': '全部完成',
-  'altering.allDoneIn': '全部完成 {time}',
   'altering.asOf': '{time} 的資料',
   'altering.clothProcessing': '布料加工',
   'altering.empty': '目前沒有加工中的項目。',
@@ -16,7 +14,6 @@ const zhTW = {
   'altering.unknownSlots': '槽數未知',
   'altering.processingFacility': '加工設備',
   'altering.ready': '可領取',
-  'altering.timeToAllDone': '全部完成還要多久',
   'altering.woodProcessing': '木材加工',
 
   // analysis
