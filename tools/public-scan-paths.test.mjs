@@ -148,3 +148,14 @@ test('a committed file of the e2e generator raw output is refused by its path, a
   assert.equal(full.status, 1, full.stdout)
   assert.match(full.stdout, new RegExp(`\\(path\\) ${esc(raw)}`))
 })
+
+test('working tree: skip GIF pixels but check paths and text with a gif extension', () => {
+  const pixels = Buffer.from(`GIF89a\0\0\0\0\0\0\0\n${HOME}\n;`)
+  const name = ['do' + 'cs', 'image.gif'].join('/')
+  const { repo } = repoWith({ 'demo.gif': pixels, 'text.gif': HOME, [name]: pixels })
+  const r = run(repo, ['--strict'], '')
+  assert.equal(r.status, 1)
+  assert.match(r.stdout, /text\.gif/)
+  assert.ok(r.stdout.includes(`(path) ${name}`))
+  assert.doesNotMatch(r.stdout, /demo\.gif/)
+})
