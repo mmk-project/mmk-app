@@ -4,6 +4,24 @@
 import { N, t, type Key } from '@/lib/i18n'
 import type { AlterStation, AlterStationState, GameNames } from '@/types'
 
+type BoardSource = {
+  id: string
+  records: { updated: number; alteringUpdated?: number; altering: AlterStationState | null } | null
+}
+
+/** Account ids match profile::account_of. Other updates can be much newer than a character's board. */
+export function latestAltering(chars: BoardSource[], selected: { id: string } | undefined) {
+  if (!selected) return null
+  const account = BigInt(selected.id) >> 16n
+  let board: { updated: number; altering: AlterStationState } | null = null
+  for (const { id, records } of chars) {
+    if (!records?.altering || (BigInt(id) >> 16n) !== account) continue
+    const updated = records.alteringUpdated ?? records.updated
+    if (!board || updated > board.updated) board = { updated, altering: records.altering }
+  }
+  return board
+}
+
 /** The facilities in the order the game lists them. */
 export const FACILITIES: AlterStation[] = ['metal', 'wood', 'cloth', 'leather', 'medicine', 'food']
 
@@ -46,6 +64,7 @@ export type WorkRow = {
 
 export type FacilityRow = {
   facility: AlterStation
+  capacity?: number
   works: WorkRow[]
   /** Works done (their results not taken yet). */
   done: number
@@ -81,6 +100,7 @@ export function facilities(
       })
       return {
         facility: q.facility,
+        capacity: q.capacity,
         works,
         done: works.filter((w) => w.done).length,
         left: works.reduce((m, w) => Math.max(m, w.left), 0),

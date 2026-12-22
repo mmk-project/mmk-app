@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clock, facilities, percent } from '@/lib/altering'
+import { clock, facilities, latestAltering, percent } from '@/lib/altering'
 import type { AlterStationState } from '@/types'
 
 /** Works of `secs` each, one after another from `start`. */
@@ -74,4 +74,21 @@ describe('altering', () => {
   it('writes the time left as hours, minutes and seconds', () => {
     expect([clock(0), clock(59.2), clock(3600), clock(39_232.7)]).toEqual(['0:00:00', '0:01:00', '1:00:00', '10:53:53'])
   })
+})
+
+it('shares the latest explicit board only within the selected account, even when cleared', () => {
+  const a = { id: '81604378624', records: { updated: 100, alteringUpdated: 2, altering: state } }
+  const b = { id: '81604378625', records: { updated: 4, altering: { queues: [] } } }
+  const other = { id: '81604444160', records: { updated: 110, altering: state } }
+  expect(latestAltering([a, b, other], a)).toEqual({ updated: 4, altering: b.records.altering })
+  expect(latestAltering([a], b)).toEqual({ updated: 2, altering: state })
+  expect(latestAltering([a, b], other)).toBeNull()
+})
+
+it('keeps the six stations without pretending unknown capacity is free', () => {
+  const { all } = facilities({ queues: [{ facility: 'metal', capacity: 6, works: [] }] }, { alteringItems: {} }, 0)
+  expect(all).toHaveLength(6)
+  expect(all[0]?.capacity).toBe(6)
+  expect(all[0]?.works).toHaveLength(0)
+  expect(all[1]?.capacity).toBeUndefined()
 })

@@ -72,7 +72,7 @@ pub struct Records {
     pub altering: Option<AlterStationState>,
     /// Quest updates must not make a character's stale processing board look newer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(skip))]
+    #[cfg_attr(test, ts(optional))]
     pub altering_updated: Option<f64>,
     /// The quests the game's quest log lists (not the part-time jobs), once told.
     pub quests: Option<Vec<QuestState>>,

@@ -1,14 +1,11 @@
 <script setup lang="ts">
-// What the character's altering (加工) facilities are making, as it goes: each facility's works in order, each with how
-// far it is and how long it has left (counted each second on this device's clock), and how long the facility has left
-// in all. As last told: a result taken while MMK was not listening still shows here as ready.
 import { useIntervalFn } from '@vueuse/core'
 import { computed, onMounted, ref } from 'vue'
 import AlteringSlot from '@/components/altering/AlteringSlot.vue'
 import PageMeta from '@/components/PageMeta.vue'
-import Icon from '@/components/Icon.vue'
+import { vFit } from '@/lib/fit'
 import IconOrSlot from '@/components/IconOrSlot.vue'
-import { clock, facilities, facilityIconName, facilityName as nameOf } from '@/lib/altering'
+import { clock, facilities, latestAltering, facilityIconName, facilityName as nameOf } from '@/lib/altering'
 import { iconUrl } from '@/lib/backend'
 import { t } from '@/lib/i18n'
 import { useNamesStore } from '@/stores/names'
@@ -25,8 +22,8 @@ useIntervalFn(() => (now.value = Date.now() / 1000), 1000)
 
 const chars = computed(() => store.progress.characters)
 const { pick, char } = usePickedCharacter(chars)
-const altering = computed(() => char.value?.records?.altering ?? null)
-const board = computed(() => altering.value && facilities(altering.value, names.names, now.value))
+const latest = computed(() => latestAltering(chars.value, char.value))
+const board = computed(() => facilities(latest.value?.altering ?? { queues: [] }, names.names, now.value))
 
 const facilityName = (f: AlterStation) => nameOf(names.names, f)
 // The facility's own icon, where the game data names one and it loads (`IconOrSlot`); none else (no stand-in).
@@ -35,7 +32,7 @@ const facilityIcon = (f: AlterStation) => {
   return names.iconsReady && n ? iconUrl('facility', n) : ''
 }
 const updated = computed(() => {
-  const s = char.value?.records?.updated
+  const s = latest.value?.updated
   return s
     ? new Date(s * 1000).toLocaleString(undefined, {
         month: 'numeric',
@@ -48,29 +45,24 @@ const updated = computed(() => {
 </script>
 
 <template>
-  <main class="page" min-h-0 overflow-auto p-2 flex flex-col gap-2>
+  <main class="page" data-altering min-h-0 p-2 flex flex-col gap-2>
     <p v-if="!char" class="empty" h-full grid place-items-center text-center>
       {{ t('common.noCharacterData') }}
     </p>
     <template v-else>
-      <CharacterPicker :chars="chars" :picked="char.id" @pick="pick = $event">
-        <PageMeta v-if="board && updated" data-updated>{{ t('altering.asOf', { time: updated }) }}</PageMeta>
-      </CharacterPicker>
-
-      <div v-if="!board" flex-1 grid place-items-center data-empty>
-        <div flex flex-col items-center gap-3 max-w-sm text-center px-4>
-          <span size-16 grid place-items-center rounded-full bg-raised border border-line text-accent
-            ><Icon name="hammer" :size="32"
-          /></span>
-          <h2 text-base font-semibold>{{ t('common.processing') }}</h2>
-          <p class="hint" text-sm>
-            {{ t('altering.noData') }}
-          </p>
-        </div>
-      </div>
-
-      <template v-else>
-        <ul grid gap-2 class="grid-cols-1 lg:grid-cols-2" data-facilities>
+      <select
+        v-if="chars.length > 3"
+        class="btn"
+        :value="char.id"
+        @change="pick = ($event.target as HTMLSelectElement).value"
+      >
+        <option v-for="c in chars" :key="c.id" :value="c.id">{{ c.name }}</option>
+      </select>
+      <CharacterPicker v-else :chars="chars" :picked="char.id" @pick="pick = $event" />
+      <PageMeta v-if="updated" data-updated>{{ t('altering.asOf', { time: updated }) }}</PageMeta>
+      <p v-if="!latest" data-empty text-center class="hint">{{ t('altering.noData') }}</p>
+      <section flex-1 min-h-0>
+        <ul grid h-full data-facilities>
           <li
             v-for="f in board.all"
             :key="f.facility"
@@ -81,38 +73,64 @@ const updated = computed(() => {
             data-facility
             :data-idle="f.works.length ? undefined : true"
           >
-            <header flex items-center gap-2 px-3 pt-2 pb-1>
-              <IconOrSlot
-                :src="facilityIcon(f.facility)"
-                size-6
-                shrink-0
-                object-contain
-                class="-my-0.5"
-                data-facility-icon
-              />
-              <b flex-1 min-w-0 truncate text-sm>{{ facilityName(f.facility) }}</b>
-              <span
-                v-if="f.works.length"
-                shrink-0
-                text-sm
-                font-semibold
-                tabular-nums
-                :class="f.left ? 'text-accent' : 'text-good'"
-                :title="t('altering.timeToAllDone')"
-                data-total
-                >{{ f.left ? t('altering.allDoneIn', { time: clock(f.left) }) : t('altering.allDone') }}</span
-              >
-              <span v-if="f.works.length" class="hint" shrink-0 ml-2 tabular-nums data-count
-                >{{ f.done }}/{{ f.works.length }}</span
-              >
+            <header flex items-center whitespace-nowrap>
+              <IconOrSlot :src="facilityIcon(f.facility)" shrink-0 object-contain data-facility-icon />
+              <b flex-1 min-w-0 v-fit>{{ facilityName(f.facility) }}</b>
+              <span v-if="latest && f.capacity == null" text-muted data-unknown>{{ t('altering.unknownSlots') }}</span>
+              <template v-if="f.works.length">
+                <span
+                  shrink-0
+                  font-semibold
+                  tabular-nums
+                  :class="f.left ? 'text-accent' : 'text-good'"
+                  :title="t('altering.timeToAllDone')"
+                  data-total
+                  >{{ f.left ? t('altering.allDoneIn', { time: clock(f.left) }) : t('altering.allDone') }}</span
+                >
+                <span shrink-0 text-muted tabular-nums data-count>{{ f.done }}/{{ f.works.length }}</span>
+              </template>
             </header>
-            <p v-if="!f.works.length" class="hint" px-3 pt-1 pb-3 text-sm>{{ t('altering.empty') }}</p>
-            <ul v-else grid gap-x-0.5 gap-y-2.5 pt-1 pb-3 class="grid-cols-6 px-1 sm:grid-cols-7 sm:gap-x-1 sm:px-2">
-              <AlteringSlot v-for="(w, i) in f.works" :key="i" :work="w" />
+            <ul flex-1 min-h-0 grid grid-flow-col auto-cols-fr>
+              <AlteringSlot v-for="i in Math.max(f.capacity ?? 0, f.works.length)" :key="i" :work="f.works[i - 1]" />
             </ul>
           </li>
         </ul>
-      </template>
+      </section>
     </template>
   </main>
 </template>
+
+<style scoped>
+section,
+[data-facility] {
+  container-type: size;
+}
+[data-facilities] {
+  grid-template: repeat(6, minmax(0, 1fr)) / minmax(0, 1fr);
+  gap: min(1cqh, 0.5rem);
+}
+@container (aspect-ratio > 1) and (width >= 30rem) {
+  [data-facilities] {
+    grid-template: repeat(3, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr));
+  }
+}
+header {
+  font-size: min(4cqw, 20cqh, 0.875rem);
+  line-height: 1.2;
+  gap: 0.4em;
+  padding: min(3cqh, 0.5rem) 0.65em 0;
+}
+[data-facility-icon] {
+  width: 1.4em;
+  height: 1.4em;
+}
+[data-count] {
+  margin-left: 0.6em;
+}
+[data-unknown] {
+  font-size: 0.8em;
+}
+[data-facility] > ul {
+  padding: 0 min(1.25cqw, 0.5rem) min(3cqh, 0.5rem);
+}
+</style>

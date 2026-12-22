@@ -248,24 +248,27 @@ export function sampleProgress(now = Date.now() / 1000): Progress {
             queues: [
               {
                 facility: 'metal',
+                capacity: 6,
                 works: [
                   { item: 1, start: now - 7200, end: now - 3600 },
                   { item: 2, start: now - 3600, end: now + 3600 },
                   { item: 2, start: now + 3600, end: now + 10800 },
                 ],
               },
-              // Wood: the most a queue holds (7, at level 6), one waiting work of the longest time shown.
+              // Stress seven known works despite a six-slot table, one waiting work of the longest time shown.
               {
                 facility: 'wood',
+                capacity: 6,
                 works: queue(now - 1000, [3_600, 39_233, 1_800, 1_800, 1_800, 1_800, 1_800], 4),
               },
-              { facility: 'cloth', works: [] },
+              { facility: 'cloth', capacity: 6, works: [] },
               {
                 facility: 'leather',
+                capacity: 6,
                 works: queue(now - 90_667, [28_800, 28_800, 22_800, 22_800, 22_800, 3_900], [3, 5, 6, 3, 7, 4]),
               },
-              { facility: 'medicine', works: [] },
-              { facility: 'food', works: [] },
+              { facility: 'medicine', capacity: 6, works: [] },
+              { facility: 'food', capacity: 6, works: [] },
             ],
           },
         },
@@ -341,23 +344,23 @@ export const SAMPLE_RECORD_NAMES = {
     3: { title: '兼職丙', npc: '', place: '村莊', kind: 'special', difficulty: 'normal', reward: '', highValue: true },
   },
   alteringItems: {
-    1: { name: '錠塊甲', icon: '' },
-    2: { name: '錠塊乙', icon: '' },
-    3: { name: '皮革甲', icon: '' },
-    4: { name: '木板甲', icon: '' },
-    // Longer ones, to see names share two lines on a phone: six and seven characters, and one past two lines.
-    5: { name: '特級皮革甲+', icon: '' },
-    6: { name: '稀有合成孢子乙', icon: '' },
-    7: { name: '特級精煉礦石合金甲乙丙', icon: '' },
+    1: { name: '錠塊甲', icon: 'altered_ore_bariron' },
+    2: { name: '錠塊乙', icon: 'altered_ore_baralloy' },
+    3: { name: '皮革甲', icon: 'altered_leather_leatherfinep' },
+    4: { name: '木板甲', icon: 'altered_wood_woodheavy' },
+    5: { name: '特級皮革甲+', icon: 'altered_leather_leatherfinest' },
+    6: { name: '稀有合成孢子乙', icon: 'altered_leather_leatherfinestp' },
+    7: { name: '特級精煉礦石合金甲乙丙', icon: 'altered_leather_leatherprocessedsupreme' },
   },
   // The altering facilities' icons as the game names them (the leather one's is …_cloth, the cloth one's
-  // …_fabric); food's left out, to show a facility with none.
+  // …_fabric).
   alteringFacilityIcons: {
     metal: 'facility_altering_metal',
     wood: 'facility_altering_wood',
     cloth: 'facility_altering_fabric',
     leather: 'facility_altering_cloth',
     medicine: 'facility_altering_herb',
+    food: 'facility_altering_food',
   },
   // The character page's items and wallet: one plain icon, one dyeable drawn in grey (its dye not told), one missing.
   items: {

@@ -1758,6 +1758,10 @@ export type Records = {
    */
   altering: AlterStationState | null
   /**
+   * Quest updates must not make a character's stale processing board look newer.
+   */
+  alteringUpdated?: number
+  /**
    * The quests the game's quest log lists (not the part-time jobs), once told.
    */
   quests: Array<QuestState> | null

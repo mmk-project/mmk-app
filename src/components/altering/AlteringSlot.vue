@@ -1,86 +1,109 @@
 <script setup lang="ts">
-// One work of an altering queue, as the game draws it: a ring for how far it is with the picture of what it makes inside
-// and the percent on it, then its name and the time it has left (or that it is ready to take). Only the one being made
-// counts down; one waiting its turn shows how long it takes on its own, not counting the works before it.
-import { vFit } from '@/lib/fit'
 import GameIcon from '@/components/barter/GameIcon.vue'
 import { clock, percent, type WorkRow } from '@/lib/altering'
 import { t } from '@/lib/i18n'
 
-const props = defineProps<{ work: WorkRow }>()
-
+defineProps<{ work?: WorkRow; overlay?: boolean }>()
 const R = 23
 const C = 2 * Math.PI * R
-const name = () => props.work.name || t('common.nameUnknown')
 </script>
 
 <template>
   <li
-    min-w-0
+    class="slot"
+    :class="{ overlay }"
+    relative
     flex
     flex-col
     items-center
-    gap-0.5
+    justify-center
+    min-w-0
+    min-h-0
     text-center
-    :title="name()"
-    :data-done="work.done || undefined"
-    data-work
+    tabular-nums
+    data-slot
+    :data-work="work ? true : undefined"
+    :data-empty-slot="!work || undefined"
+    :data-done="work?.done || undefined"
   >
-    <div relative shrink-0 w-full aspect-square class="max-w-13 sm:max-w-17">
-      <GameIcon kind="item" :name="work.icon" round class="absolute inset-[17.6%] !size-auto" />
-      <svg viewBox="0 0 52 52" absolute inset-0 size-full class="-rotate-90" aria-hidden="true">
-        <circle cx="26" cy="26" :r="R" fill="none" stroke-width="3.5" class="stroke-raised" />
-        <circle
-          v-if="work.progress > 0"
-          cx="26"
-          cy="26"
-          :r="R"
-          fill="none"
-          stroke-width="3.5"
-          stroke-linecap="round"
-          :stroke-dasharray="`${C * work.progress} ${C}`"
-          :class="work.done ? 'stroke-good' : 'stroke-accent'"
-        />
-      </svg>
+    <div relative shrink-0 data-ring>
+      <div class="aspect-square h-full relative mx-auto">
+        <GameIcon v-if="work" kind="item" :name="work.icon" round class="absolute inset-[17.6%] !size-auto" />
+        <svg viewBox="0 0 52 52" absolute inset-0 size-full class="-rotate-90" aria-hidden="true">
+          <circle
+            cx="26"
+            cy="26"
+            :r="R"
+            fill="none"
+            :stroke-width="work ? 3.5 : 2"
+            :stroke-dasharray="work ? undefined : '4 4'"
+            :class="work ? 'stroke-raised' : 'stroke-muted opacity-40'"
+          />
+          <circle
+            v-if="work && work.progress > 0"
+            cx="26"
+            cy="26"
+            :r="R"
+            fill="none"
+            stroke-width="3.5"
+            stroke-linecap="round"
+            :stroke-dasharray="`${C * work.progress} ${C}`"
+            :class="work.done ? 'stroke-good' : 'stroke-accent'"
+          />
+        </svg>
+      </div>
       <span
+        v-if="work"
         absolute
         inset-x-0
-        class="-bottom-1.5"
         mx-auto
         w-fit
-        px-1.5
         rounded-full
-        text-xs
         font-semibold
-        leading-4
-        tabular-nums
-        border
-        :class="work.done ? 'bg-good text-on-accent border-good' : 'bg-panel border-line'"
+        :class="work.done ? 'bg-good text-on-accent' : 'bg-panel'"
         data-percent
         >{{ percent(work) }}%</span
       >
     </div>
-    <span class="work-name" block w-full mt-1 text-xs leading-4 data-name>{{ name() }}</span>
-    <span
-      block
-      w-full
-      tabular-nums
-      whitespace-nowrap
-      v-fit text-xs overflow-hidden
-      :class="work.done ? 'text-good font-semibold' : work.making ? 'text-muted' : 'text-muted opacity-70'"
-      :data-making="work.making || undefined"
-      data-left
-      >{{ work.done ? t('altering.ready') : clock(work.making ? work.left : work.duration) }}</span
-    >
+    <span v-if="!overlay" whitespace-nowrap data-time>
+      <span
+        v-if="work"
+        :class="work.done ? 'text-good font-semibold' : work.making ? 'text-muted' : 'text-muted opacity-70'"
+        :data-making="work.making || undefined"
+        data-left
+        >{{ work.done ? t('altering.ready') : clock(work.making ? work.left : work.duration) }}</span
+      >
+    </span>
+    <slot />
   </li>
 </template>
 
 <style scoped>
-/* The name is never cut: its lines are shared evenly (a short one stays on one), and it has at least two lines of height,
-   so the ring, percent and time of the works in a row sit alike; a longer one grows its card. */
-.work-name {
-  @apply min-h-8;
-  text-wrap: balance;
-  overflow-wrap: anywhere;
+.slot {
+  container-type: size;
+}
+[data-ring] {
+  --diameter: min(98cqw, calc(100cqh - max(9px, 25cqh)), 5rem);
+  width: 100%;
+  height: var(--diameter);
+  container-type: size;
+}
+[data-percent] {
+  font-size: clamp(8px, 24cqh, 0.75rem);
+  line-height: 1.2;
+  bottom: 3%;
+  padding-inline: 0.25em;
+}
+[data-time] {
+  height: clamp(9px, 23cqh, 1.125rem);
+  font-size: min(20cqw, max(8px, 20cqh), 0.8125rem);
+  line-height: 1.1;
+}
+.overlay {
+  width: 2.5rem;
+  height: 2.5rem;
+}
+.overlay [data-ring] {
+  --diameter: 100cqw;
 }
 </style>
