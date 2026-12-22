@@ -101,7 +101,7 @@ export function useBarterNeeds(char: Ref<CharacterProgress | undefined>) {
     // base material, in the order the products ask for them, then the ones met on the way down.
     // An item both made and taken as it is (a loop leads back to it) counts both.
     const row = (k: number): Need | undefined => {
-      const m = out.made.get(k)
+      const m = out.blocked.has(k) ? undefined : out.made.get(k)
       const total = out.total.get(k)
       if (!m && total === undefined) return undefined
       const n = itemNeed(k, (m?.need ?? 0) + (total ?? 0), heldIn(byKey.value, k))
@@ -117,15 +117,18 @@ export function useBarterNeeds(char: Ref<CharacterProgress | undefined>) {
     if (!t) return direct.value
     return [...direct.value.filter((n) => n.kind !== 'item'), ...t.rows]
   })
-  /** The items to make (when taken apart), by key: how many ways there are and which is used. */
-  const made = computed(
-    () =>
-      new Map(
-        [...(taken.value?.out.made.keys() ?? [])].map((key) => {
-          const ways = recipes.value[key]?.length ?? 1
-          return [key, { ways, pick: Math.min(pickOf(key), ways - 1) }] as const
-        }),
-      ),
+  const made = computed(() => {
+    const out = taken.value?.out
+    return new Set(out ? [...out.made.keys()].filter((key) => !out.blocked.has(key)) : [])
+  })
+  // Recipe selection must survive even when a shortage hides the row.
+  const choices = computed(() =>
+    (taken.value?.out.choices ?? []).map((key) => ({
+      key,
+      name: names.names.items[key]?.name || t('items.itemLabel', { key }),
+      ways: recipes.value[key]!.length,
+      pick: pickOf(key),
+    })),
   )
   /** Take the next recipe of an item made in more than one way (kept by what it is, not by its place). */
   function nextRecipe(key: number) {
@@ -153,5 +156,5 @@ export function useBarterNeeds(char: Ref<CharacterProgress | undefined>) {
   function reorder(ids: string[]) {
     needOrder.value = ids.concat(needOrder.value.filter((k) => !ids.includes(k)))
   }
-  return { stocks, inventory, lacking, unknown, reorder, expanding, made, nextRecipe, canExpand }
+  return { stocks, inventory, lacking, unknown, reorder, expanding, made, choices, nextRecipe, canExpand }
 }

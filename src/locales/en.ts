@@ -188,6 +188,7 @@ export default {
   'barter.noBagData': 'No bag data yet: it appears after you change area or teleport.',
   'barter.noLimit': 'No limit',
   'barter.noMatches': 'Nothing matches',
+  'barter.recipes': 'Recipes',
   'barter.otherRecipe': 'Other recipe',
   'barter.pickProducts': 'Tick the products whose stock to follow',
   'barter.reorder': 'Reorder',

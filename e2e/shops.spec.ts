@@ -96,20 +96,33 @@ test('shop stock: the materials still to buy, taken apart into base ones', async
   await info.attach('needs-before', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
   await expect(page.locator('[data-need-craft]')).toHaveCount(0)
 
-  // Taken apart: one flat list of what is short, the items to make among it tagged (short by what of them is not
-  // held), and the base materials short; held ones are not made again.
+  // A shortage blocks all its dependants, including an intermediate. Hidden items still offer their recipes.
   await page.getByRole('switch', { name: L('barter.breakDownIntoBase') }).click()
-  await expect(page.locator('[data-lack] [data-need-craft]').first()).toBeVisible()
   await expect(page.locator('[data-lack="item:13"]')).toContainText('鐵礦石')
+  for (const key of [1, 11, 4]) await expect(page.locator(`[data-lack="item:${key}"]`)).toHaveCount(0)
   await expect(page.locator('[data-lack="item:13"] [data-need-craft]')).toHaveCount(0)
-  // Item 1 (needs 4, holds 2) is now to make: still short 2, and tagged.
+  const choose = page.locator('[data-recipes]')
+  await choose.click()
+  const rice = page.locator('[data-recipe="4"]')
+  await expect(rice).toContainText('1/2')
+  await rice.click()
+  await expect(rice).toContainText('2/2')
+  await expect(page.locator('[data-lack="item:14"]')).toBeVisible()
+  await rice.click()
+  await expect(rice).toContainText('1/2')
+  await choose.click()
+
+  // Once the remaining base materials arrive, the missing finished items can be crafted.
+  await page.evaluate(async () => {
+    const path = '/src/stores/progress.ts'
+    const store = (await import(/* @vite-ignore */ path)).useProgressStore()
+    const p = structuredClone(store.progress)
+    for(const key of [12,13,14]) p.characters[0].records.inventory.items.push({key,bag:500,accountStorage:0,characterStorage:0})
+    store.progress = p
+  })
+  await expect(page.locator('[data-lack="item:13"]')).toHaveCount(0)
   await expect(page.locator('[data-lack="item:1"]')).toContainText(L('barter.short', { n: 2 }))
-  await expect(page.locator('[data-lack="item:1"] [data-need-craft]')).toHaveText(L('barter.craft'))
-  // Item 4 is made two ways: the one with fewer base materials first, the other a click on its tag away.
-  const made = page.locator('[data-lack="item:4"] [data-need-craft]')
-  await expect(made).toContainText('1/2')
-  await made.click()
-  await expect(made).toContainText('2/2')
+  for (const key of [1,11,4]) await expect(page.locator(`[data-lack="item:${key}"] [data-need-craft]`)).toHaveText(L('barter.craft'))
   // Every row is as tall as the others: the tag stays on the name's line.
   const heights = await lack.evaluateAll((rows) => rows.map((r) => Math.round(r.getBoundingClientRect().height)))
   expect(new Set(heights).size, `row heights ${heights}`).toBe(1)

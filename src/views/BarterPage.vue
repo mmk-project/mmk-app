@@ -38,7 +38,7 @@ const arranging = ref(false)
 const adding = ref(false)
 
 /** The shops followed, with their stock, and the materials still to buy (shared with the items page). */
-const { stocks, inventory, lacking, unknown, reorder, expanding, made, nextRecipe, canExpand } = useBarterNeeds(char)
+const { stocks, inventory, lacking, unknown, reorder, expanding, made, choices, nextRecipe, canExpand } = useBarterNeeds(char)
 
 const groups = computed(() =>
   byArea.value
@@ -336,6 +336,7 @@ function step(shown: number[], i: number, by: -1 | 1) {
             :unknown="unknown"
             v-model:expanding="expanding"
             :made="made"
+            :choices="choices"
             :can-expand="canExpand"
             @next-recipe="nextRecipe"
             :arranging="arranging"

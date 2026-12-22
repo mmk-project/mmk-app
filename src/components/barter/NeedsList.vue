@@ -8,9 +8,6 @@ import Toggle from '@/components/ui/Toggle.vue'
 import type { Need } from '@/lib/barter'
 import { t } from '@/lib/i18n'
 
-/** An item to make: how many ways there are and which one is used. */
-type Made = { ways: number; pick: number }
-
 const props = defineProps<{
   /** The lacking ones, in order. */
   lacking: Need[]
@@ -24,12 +21,12 @@ const props = defineProps<{
   /** The game data has recipes to take the materials apart with. */
   canExpand?: boolean
   /** The items to make when taken apart, by key (empty when not): their rows are tagged. */
-  made?: Map<number, Made>
+  made?: Set<number>
+  choices?: { key: number; name: string; ways: number; pick: number }[]
 }>()
 /** Taken apart: the switch (on: the materials are shown as base ones). */
 const expanding = defineModel<boolean>('expanding', { default: false })
-/** The item to make that `n` is (when taken apart), if it is one. */
-const craftOf = (n: Need): Made | undefined => (n.kind === 'item' ? props.made?.get(n.key) : undefined)
+const showRecipes = ref(false)
 const emit = defineEmits<{ reorder: [ids: string[]]; nextRecipe: [key: number] }>()
 
 const drag = ref<{ id: string; over: string } | null>(null)
@@ -59,17 +56,43 @@ function up() {
 <template>
   <!-- What the products still to buy cost, less what is held: the lacking ones, with how many. -->
   <section class="card px-3 py-2" flex flex-col gap-1 data-needs>
-    <div flex items-center gap-2 data-needs-head>
+    <div flex flex-wrap items-center gap-2 data-needs-head>
       <h2 v-if="!bare" class="card-title" flex items-center gap-2>
         {{ t('barter.missingMaterials') }}
         <span v-if="hasInventory" tabular-nums :class="lacking.length ? 'text-warn' : 'text-accent'">{{
           lacking.length
         }}</span>
       </h2>
-      <label v-if="canExpand && hasInventory" ml-auto flex items-center gap-2 text-sm data-needs-expand>
-        <Toggle v-model="expanding" :label="t('barter.breakDownIntoBase')" />
-        {{ t('barter.breakDownIntoBase') }}
-      </label>
+      <div v-if="canExpand && hasInventory" ml-auto flex items-center gap-2>
+        <button
+          v-if="choices?.length"
+          type="button"
+          class="btn"
+          data-recipes
+          :aria-expanded="showRecipes"
+          @click="showRecipes = !showRecipes"
+        >
+          {{ t('barter.recipes') }}
+        </button>
+        <label flex items-center gap-2 text-sm data-needs-expand>
+          <Toggle v-model="expanding" :label="t('barter.breakDownIntoBase')" />
+          {{ t('barter.breakDownIntoBase') }}
+        </label>
+      </div>
+    </div>
+    <div v-if="choices?.length && showRecipes" flex flex-wrap gap-1>
+      <button
+        v-for="r in choices"
+        :key="r.key"
+        type="button"
+        class="btn"
+        text-sm
+        :data-recipe="r.key"
+        :title="t('barter.otherRecipe')"
+        @click="emit('nextRecipe', r.key)"
+      >
+        {{ r.name }} {{ r.pick + 1 }}/{{ r.ways }}
+      </button>
     </div>
     <p v-if="!hasInventory" class="hint">{{ t('barter.noBagData') }}</p>
     <p v-else-if="!lacking.length" class="hint">{{ t('barter.enough') }}</p>
@@ -88,17 +111,9 @@ function up() {
         <span flex-1 min-w-0>
           <span block break-words text-sm
             >{{ t('common.countOf', { name: n.name, n: n.need }) }}
-            <button
-              v-if="(craftOf(n)?.ways ?? 0) > 1"
-              type="button"
-              class="hint tag"
-              :title="t('barter.otherRecipe')"
-              data-need-craft
-              @click="emit('nextRecipe', n.key)"
-            >
-              {{ t('barter.craft') }} {{ craftOf(n)!.pick + 1 }}/{{ craftOf(n)!.ways }}
-            </button>
-            <span v-else-if="craftOf(n)" class="hint tag" data-need-craft>{{ t('barter.craft') }}</span>
+            <span v-if="n.kind === 'item' && made?.has(n.key)" class="hint tag" data-need-craft>{{
+              t('barter.craft')
+            }}</span>
           </span>
           <span block break-words class="hint"
             >{{ t('barter.bag', { n: n.bag ?? 0 }) }}{{ t('common.sep')

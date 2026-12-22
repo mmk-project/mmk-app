@@ -186,6 +186,7 @@ const zhTW = {
   'barter.noBagData': '還沒有背包資料，換區域或傳送後出現。',
   'barter.noLimit': '不限購',
   'barter.noMatches': '沒有符合的項目',
+  'barter.recipes': '配方',
   'barter.otherRecipe': '換一條配方',
   'barter.pickProducts': '勾選要追蹤庫存的商品',
   'barter.reorder': '排序',

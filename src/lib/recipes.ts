@@ -40,6 +40,10 @@ export type Expansion = {
   total: Map<number, number>
   /** Items to make, by item key (see `Made`). */
   made: Map<number, Made>
+  /** Missing base items and the crafts that depend on them. */
+  blocked: Set<number>
+  /** Items requiring a choice, even when the selected recipe is not open. */
+  choices: number[]
 }
 
 /** An item made on the way: how many are wanted of it in all (`need`) and how many of those are not held (`short`). */
@@ -170,6 +174,7 @@ export function expand(
   const base = new Map<number, number>()
   const total = new Map<number, number>()
   const made = new Map<number, Made>()
+  const choices: number[] = []
   const add = (m: Map<number, number>, key: number, n: number) => m.set(key, (m.get(key) ?? 0) + n)
   const recipeOf = (key: number) => {
     const r = chosen(recipes, key, pick)
@@ -199,6 +204,8 @@ export function expand(
     const r = recipeOf(key)
     const own = Math.max(held(key), 0)
     const use = Math.min(own, need)
+    const list = recipes[key]
+    if (need > use && list && list.length > 1 && list.some(usable)) choices.push(key)
     if (!r) {
       add(total, key, need)
       if (need > use) add(base, key, need - use)
@@ -209,6 +216,7 @@ export function expand(
     const times = Math.ceil(lack / r.amount)
     made.set(key, { need, short: lack })
     for (const i of r.ingredients) {
+      if (i.amount <= 0) continue
       if (loops.has(`${key}:${i.key}`)) {
         // A loop: taken as it is.
         add(total, i.key, i.amount * times)
@@ -216,5 +224,12 @@ export function expand(
       } else add(demand, i.key, i.amount * times)
     }
   }
-  return { base, total, made }
+  // Once all demands have been pooled, walk back from missing materials to every parent.
+  const blocked = new Set(base.keys())
+  for (const key of order.reverse()) {
+    if (made.has(key) && recipeOf(key)?.ingredients.some((i) => i.amount > 0 && blocked.has(i.key))) {
+      blocked.add(key)
+    }
+  }
+  return { base, total, made, blocked, choices }
 }

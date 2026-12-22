@@ -187,6 +187,7 @@ export default {
   'barter.noBagData': 'バッグのデータはまだありません。エリア移動かテレポートの後に表示されます。',
   'barter.noLimit': '購入制限なし',
   'barter.noMatches': '該当するものがありません',
+  'barter.recipes': 'レシピ',
   'barter.otherRecipe': '別のレシピ',
   'barter.pickProducts': '在庫を追跡する商品を選択',
   'barter.reorder': '並べ替え',

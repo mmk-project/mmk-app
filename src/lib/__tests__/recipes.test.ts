@@ -11,6 +11,37 @@ const r = (amount: number, ...ing: [number, number][]): Recipe => ({
 const none = () => 0
 
 describe('expand', () => {
+  it('blocks every branch sharing a shortage in either order, without blocking a stocked kit', () => {
+    const recipes = { 1: [r(1, [11, 2])], 11: [r(1,[13,3])], 4: [r(1,[13,3]), r(1,[14,1])], 5:[r(1,[15,1])] }
+    for (const order of [[1,4,5],[5,4,1]]) {
+      const calc = (ore: number, intermediate = 0) => expand(
+        new Map(order.map(k=>[k,1])), k=>({11:intermediate,13:ore,15:1})[k] ?? 0, recipes, none)
+      const out = calc(6)
+      expect(out.base).toEqual(new Map([[13,3]]))
+      expect(out.blocked).toEqual(new Set([13,11,1,4]))
+      expect(out.choices).toEqual([4])
+      expect(calc(9).blocked.size).toBe(0)
+      expect(calc(0,2).blocked).toEqual(new Set([13,4]))
+    }
+  })
+
+  it('keeps only the 148 missing ore beneath iron and steel', () => {
+    // 45 iron plus 5 steel at one iron each. Each iron costs three ore.
+    const out = expand(new Map([[1,45],[2,5]]), k=>k===13?2:0,
+      {1:[r(1,[13,3])],2:[r(1,[1,1])]}, none)
+    expect(out.total.get(13)).toBe(150)
+    expect(out.base.get(13)).toBe(148)
+    expect(out.blocked).toEqual(new Set([13,1,2]))
+  })
+
+  it('keeps a closed selection available for switching and ignores zero-quantity links', () => {
+    const recipes = {4:[{...r(1,[13,1]),start:100},r(1,[14,1])],5:[r(1,[4,0],[9,1])]}
+    const out=expand(new Map([[4,1],[5,1]]),k=>k===9?1:0,recipes,none,r=>!r.start)
+    expect(out.choices).toEqual([4])
+    expect(out.base).toEqual(new Map([[4,1]]))
+    expect(out.blocked.has(5)).toBe(false)
+  })
+
   it('takes a made item apart into base materials, ceil by what one making gives', () => {
     // 10 = 2 of 20 + 1 of 21, gives 3 at a time; 20 = 5 of 30, gives 1
     const recipes = { 10: [r(3, [20, 2], [21, 1])], 20: [r(1, [30, 5])] }
