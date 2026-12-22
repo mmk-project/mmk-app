@@ -244,17 +244,28 @@ test('target card stays put and floats the active effect above a scrollable list
   await expect(card.getByRole('button')).toHaveCount(2)
   await expect(icon).toHaveAccessibleName('Poison')
   const checkSpread = async () => {
-    const gaps = await card.locator('[data-effects]').evaluate(list => {
+    const { centred, gaps } = await card.locator('[data-effects]').evaluate(list => {
       const rects = Array.from(list.querySelectorAll('button'), b => b.getBoundingClientRect())
-      const last = rects.filter(r => r.top === rects[rects.length - 1]!.top)
-      const x = list.getBoundingClientRect().left
-      const gap = parseFloat(getComputedStyle(list).columnGap)
-      return [last[0]!.left - x, ...last.slice(1).map((r, i) => r.left - last[i]!.right - gap),
-        x + list.clientWidth - last[last.length - 1]!.right]
+      const centre = list.getBoundingClientRect().left + list.clientWidth / 2
+      const rows = [...new Set(rects.map(r => r.top))].map(y => rects.filter(r => r.top === y))
+      return {
+        centred: rows.every(row => Math.abs((row[0]!.left + row[row.length - 1]!.right) / 2 - centre) < 1),
+        gaps: rows.flatMap(row => row.slice(1).map((r, i) => r.left - row[i]!.right)),
+      }
     })
-    expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(1)
+    expect(centred).toBe(true)
+    if (gaps.length > 1) expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(1)
   }
   await checkSpread()
+  const borders = await icon.evaluate(el => {
+    const probe = document.createElement('span')
+    probe.style.color = 'color-mix(in oklab, var(--colors-bad) 100%, transparent)'
+    el.append(probe)
+    const expected = getComputedStyle(probe).color
+    probe.remove()
+    return { expected, actual: getComputedStyle(el).borderTopColor }
+  })
+  expect.soft(borders.actual).toBe(borders.expected)
   expect(await detail.boundingBox()).toEqual(initial)
   expect(await card.boundingBox()).toEqual(frame)
 
@@ -291,7 +302,11 @@ test('target card stays put and floats the active effect above a scrollable list
   await expect(card).toContainText('Target 2')
   await expect(card).not.toContainText('%')
   await expect(tip).toHaveCount(0)
+  await send(2, '0', '100', 41)
+  await expect(card.getByRole('button')).toHaveCount(41)
+  await checkSpread()
   await send(2, '0', '100', 150)
+  await expect(card.getByRole('button')).toHaveCount(150)
   await expect(card).toContainText('0%')
   const list = card.locator('[data-effects]')
   const fixed = card.getByText('Target 2')

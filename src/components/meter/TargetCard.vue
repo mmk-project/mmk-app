@@ -35,7 +35,7 @@ watch(effects, next => {
 function focusEffect(event: FocusEvent, instance: string) {
   const el = event.currentTarget as HTMLElement
   requestAnimationFrame(() => {
-    if (el === document.activeElement && el.matches(':focus-visible')) tooltip.value = instance
+    if (el === document.activeElement) tooltip.value = instance
   })
 }
 
@@ -69,12 +69,13 @@ const percent = computed(() => {
           <div h-full bg-accent rounded-full :style="{ width: Math.min(100, percent) + '%' }"></div>
         </div>
       </div>
-      <div v-if="effects.length" :key="target.id" data-effects flex flex-wrap content-start justify-evenly gap-1 min-h-0 overflow-y-auto>
+      <div v-if="effects.length" :key="target.id" data-effects flex flex-wrap content-start justify-center gap-y-1 min-h-0 overflow-y-auto
+        :style="{ '--effect-count': effects.length }">
         <TooltipProvider :delay-duration="0" disable-hoverable-content disable-closing-trigger>
           <TooltipRoot v-for="{ instance, key, timer } in effects" :key="instance" :open="tooltip === instance"
             @update:open="toggleTooltip(instance, $event)">
             <TooltipTrigger relative size-7 rounded-md border overflow-hidden
-              :class="names.debuffs.has(key) ? 'border-red-400' : 'border-line'"
+              :class="names.debuffs.has(key) ? 'border-bad' : 'border-line'"
               :aria-label="names.buffName(key)" :data-effect="key" @focus="focusEffect($event, instance)" @click="tooltip = instance">
               <img v-if="names.effectIcon(key)" :src="names.effectIcon(key)" alt="" size-full object-contain />
               <span v-else text-sm>{{ Array.from(names.buffName(key))[0] }}</span>
