@@ -17,6 +17,8 @@ export type Panel = {
   widget: OverlayWidget
   pinned: ComputedRef<boolean>
   above: ComputedRef<boolean>
+  pinShift: ComputedRef<number>
+  hidePin: ComputedRef<boolean>
   /** Pin it where it is. */
   pin: () => void
   /** Start dragging it (from its handle). */
@@ -72,19 +74,37 @@ export function cornerAt(corner: Corner, stage: Size, size: Size): { x: number; 
   }
 }
 
-/** A panel's top left corner kept inside the drawing area (as much of it as fits). */
-export function inside(p: { x: number; y: number }, stage: Size, size: Size): { x: number; y: number } {
-  return {
-    x: Math.max(0, Math.min(p.x, stage.w - size.w)),
-    y: Math.max(0, Math.min(p.y, stage.h - size.h)),
-  }
+export type Point = { x: number; y: number }
+export type Grip = { left: number; right: number; h: number; drag: number; pin: number; gap: number }
+export type Placement = Point & { above: boolean; pinShift: number; hidePin: boolean }
+
+const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(n, max))
+
+/** Coordinates always refer to the content. A pinned panel has no handle and stays where it was placed. */
+export function fitPanel(p: Point, stage: Size, content: Size, grip: Grip | null, above: boolean): Placement {
+  if (!grip) return { ...p, above: false, pinShift: 0, hidePin: false }
+  const drag = Math.min(stage.w, grip.drag * 0.2)
+  const hidePin = stage.w < drag + grip.gap + grip.pin
+  const keep = drag + (hidePin ? 0 : grip.gap + grip.pin)
+  const x = clamp(p.x, grip.right + keep - content.w, stage.w - keep - grip.left)
+  const pinShift = Math.min(0, stage.w - (x + content.w - grip.right))
+
+  // Project onto the nearest legal handle position. For very tall content the two ranges can be disjoint.
+  const h = Math.min(stage.h, grip.h)
+  const top = clamp(p.y, h, stage.h)
+  const bottom = clamp(p.y, -content.h, stage.h - content.h - h)
+  const diff = Math.abs(p.y - top) - Math.abs(p.y - bottom)
+  const useTop = diff === 0 ? above : diff < 0
+  return { x, y: useTop ? top : bottom, above: useTop, pinShift, hidePin }
 }
 
-/** Keep the grip where it is while it fits. Only the content consumes vertical travel. */
-export function handleAbove(y: number, travel: number, grip: number, above: boolean): boolean {
-  if (grip === 0) return false
-  if (y < grip) return false
-  return above || travel - y < grip
+/** Send the native window only the intersection, in the same CSS units as placement. */
+export function clipRect(rect: Pick<DOMRectReadOnly, 'x' | 'y' | 'width' | 'height'>, stage: Size): [number, number, number, number] | null {
+  const x = Math.max(0, rect.x)
+  const y = Math.max(0, rect.y)
+  const w = Math.min(stage.w, rect.x + rect.width) - x
+  const h = Math.min(stage.h, rect.y + rect.height) - y
+  return w > 0 && h > 0 ? [x, y, w, h] : null
 }
 
 /** What the app last told of the game: it is in front, a fight is going on. */

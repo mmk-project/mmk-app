@@ -4,7 +4,7 @@
 // but where this page says a panel takes it: all of a panel being placed, and what a pinned one marks with
 // `data-overlay-hit`. The panels that show the game's view go while the game is not in front,
 // and the ranking set to show only in a fight goes when the fight is over.
-import { type Component, computed, onMounted, onUnmounted, provide, ref, shallowRef, useTemplateRef } from 'vue'
+import { type Component, computed, onMounted, onUnmounted, provide, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { api, listen } from '@/lib/backend'
 import { useNamesStore } from '@/stores/names'
 import type { OverlayConfig, StageView } from '@/types'
@@ -13,7 +13,7 @@ import MeterApp from './MeterApp.vue'
 import MinimapApp from './MinimapApp.vue'
 import OverlayApp from './OverlayApp.vue'
 import StagePanel from './StagePanel.vue'
-import { PANELS, STAGE, showsNow } from './stage'
+import { PANELS, STAGE, clipRect, showsNow } from './stage'
 
 const PAGES: Record<(typeof PANELS)[number]['widget'], Component> = {
   notice: OverlayApp,
@@ -64,8 +64,8 @@ function hits() {
   pending = 0
   const rects: Array<[number, number, number, number]> = []
   const add = (e: Element) => {
-    const r = e.getBoundingClientRect()
-    if (r.width > 0 && r.height > 0) rects.push([r.x, r.y, r.width, r.height])
+    const r = clipRect(e.getBoundingClientRect(), size.value)
+    if (r) rects.push(r)
   }
   for (const p of root.value?.querySelectorAll('[data-panel]') ?? []) {
     if (p.hasAttribute('data-pinned')) p.querySelectorAll('[data-overlay-hit]').forEach(add)
@@ -79,6 +79,7 @@ function hits() {
 }
 // Not an animation frame: a window the browser counts as hidden or covered may get none for a while.
 const later = () => (pending ||= window.setTimeout(hits))
+watch(size, later, { flush: 'post' })
 function hold(on: boolean) {
   holding = on
   hits()
@@ -114,7 +115,7 @@ onUnmounted(() => {
 
 <template>
   <div ref="root" data-stage fixed inset-0 overflow-hidden>
-    <StagePanel v-for="p in shown" :key="p.widget" :widget="p.widget" :corner="p.corner" :size @hold="hold">
+    <StagePanel v-for="p in shown" :key="p.widget" :widget="p.widget" :corner="p.corner" :size @hold="hold" @resize="later">
       <component :is="PAGES[p.widget]" />
     </StagePanel>
   </div>

@@ -1,6 +1,6 @@
 // The window over the game (src/overlay/StageApp.vue; its window: src-tauri/src/overlay.rs) and the notices' panel on
 // it: a panel not pinned has a handle to drag it by and a button to pin it, and takes the mouse all over; pinned, only
-// what it shows is left and the mouse goes through it but for each notice's close button. A panel stays inside the
+// what it shows is left and the mouse goes through it but for each notice's close button. A panel is clipped to the
 // window (the game's drawing area), and those that show the game's view go while the game is not in front.
 import type { Page } from '@playwright/test'
 import { expect, test } from './lib'
@@ -81,7 +81,7 @@ test('the notices panel: placed by its handle, pinned, then only the notices', a
   expect(placed?.at(-1)).toMatchObject({ widget: 'notice', pinned: true })
 })
 
-test('a panel is dragged by its handle, kept inside the window, and the drag holds the mouse', async ({ page }) => {
+test('a panel is dragged by its handle, clipped to the window, and the drag holds the mouse', async ({ page }) => {
   await page.goto('/?fixture=102#/overlay/stage')
   const panel = page.locator('[data-panel="notice"]')
   const handle = panel.locator('[data-overlay-handle]')
@@ -102,7 +102,8 @@ test('a panel is dragged by its handle, kept inside the window, and the drag hol
   await expect.poll(async () => (await hits(page))[1]).toBe(false)
   const moved = (await panel.boundingBox())!
   // As far as the window lets it (a phone-sized one is narrower than the move).
-  expect(moved.x).toBeCloseTo(Math.max(0, size.x - 310), 0)
+  expect(moved.x).toBeLessThan(size.x)
+  if (vp.width > 700) expect(moved.x).toBeCloseTo(size.x - 310, 0)
   expect(moved.y).toBeCloseTo(size.y + 190, 0)
   const placed = (await page.evaluate(() => (window as unknown as W).__overlayPlaced))!.at(-1) as Record<string, number>
   expect(placed).toMatchObject({ widget: 'notice', pinned: false })
@@ -111,13 +112,13 @@ test('a panel is dragged by its handle, kept inside the window, and the drag hol
 
   // Dragged far beyond the window: it stops at its edge.
   const h2 = (await handle.boundingBox())!
-  await page.mouse.move(h2.x + 10, h2.y + 10)
+  await page.mouse.move(Math.max(2, h2.x + 10), h2.y + 10)
   await page.mouse.down()
   await page.mouse.move(-500, vp.height + 500, { steps: 5 })
   await page.mouse.up()
   const edge = (await panel.boundingBox())!
-  expect(edge.x).toBeCloseTo(0, 0)
-  expect(edge.y + edge.height).toBeCloseTo(vp.height, 0)
+  expect(edge.x).toBeLessThan(0)
+  expect(edge.y + edge.height).toBeGreaterThan(vp.height)
 })
 
 test('the panels of the game view go while the game is not in front; a notice stays', async ({ page }) => {
@@ -179,7 +180,7 @@ test('the ranking set to show only in a fight goes while none is going on', asyn
 })
 
 for (const widget of ['notice', 'meter', 'minimap', 'altering'] as const) {
-  test(widget + ' reaches both edges without releasing, keeps its position when pinned and reopened', async ({page}) => {
+  test(widget + ' bounds13 crosses both edges without releasing, keeps its position when pinned and reopened', async ({page}) => {
     test.skip(page.viewportSize()!.width < 1000)
     await page.goto('/?fixture=102&overlayOn=' + widget + '#/overlay/stage')
     await ready(page)
@@ -198,13 +199,13 @@ for (const widget of ['notice', 'meter', 'minimap', 'altering'] as const) {
     const grip = (await handle.boundingBox())!
     await page.mouse.move(grip.x+10, grip.y+12)
     await page.mouse.down()
-    for (const target of [h-1, 0, h-1]) {
+    for (const target of [h+500, -500, h+500]) {
       await page.mouse.move(320, target, {steps:7})
-      if (target) {
-        await expect.poll(bottom, {timeout:2000}).toBeCloseTo(h,0)
+      if (target > 0) {
+        await expect.poll(y, {timeout:2000}).toBeCloseTo(h,0)
         expect((await handle.boundingBox())!.y).toBeLessThan(await y())
       } else {
-        await expect.poll(y).toBeCloseTo(0,0)
+        await expect.poll(bottom).toBeCloseTo(0,0)
         expect((await handle.boundingBox())!.y).toBeGreaterThanOrEqual(await bottom())
       }
       expect((await hits(page))[1]).toBe(true)
@@ -227,7 +228,74 @@ for (const widget of ['notice', 'meter', 'minimap', 'altering'] as const) {
     await expect(handle).toBeVisible()
     await expect.poll(y).toBeCloseTo(before,0)
     await page.setViewportSize({width:1024,height:600})
-    await expect.poll(bottom).toBeCloseTo(600,0)
+    await expect.poll(y).toBeCloseTo(600,0)
     await expect.poll(async () => (await hits(page))[0].some(([x,y,w,h]) => y!+h! > 599 && y! >= 0)).toBe(true)
   })
 }
+
+test('bounds13 retrieves the panel from every edge and corner without covering the grip', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 600 })
+  await page.goto('/?fixture=102#/overlay/stage')
+  await ready(page)
+  const panel = page.locator('[data-panel="notice"]')
+  const handle = panel.locator('[data-overlay-handle]')
+  const pin = panel.locator('[data-overlay-pin]')
+  await expect(handle).toBeVisible()
+  const initial = (await handle.boundingBox())!
+  const drag = (await pin.boundingBox())!.x - initial.x - 8
+  const move = async (x: number, y: number, fraction: number) => {
+    const h = (await handle.boundingBox())!
+    const from = Math.max(0, h.x)
+    const to = (await pin.boundingBox())!.x - 8
+    expect(to - from).toBeGreaterThanOrEqual(drag * 0.2 - 0.5)
+    await page.mouse.move(from + 2 + (to - from - 4) * fraction, h.y + h.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(x, y, { steps: 3 })
+    await page.mouse.up()
+    await expect(handle).toBeVisible()
+    await expect.poll(async () => (await hits(page))[1]).toBe(false)
+  }
+  for (const x of [-500, 500, 1500]) for (const y of [-500, 300, 1100]) {
+    if (x === 500 && y === 300) continue
+    for (const start of [0, 0.5, 1]) {
+      await move(x, y, 0.5)
+      const p = (await pin.boundingBox())!
+      expect(p.x).toBeGreaterThanOrEqual(-0.1)
+      expect(p.x + p.width).toBeLessThanOrEqual(1000.1)
+      expect(p.y).toBeGreaterThanOrEqual(-0.1)
+      expect(p.y + p.height).toBeLessThanOrEqual(600.1)
+      await expect.poll(async () => (await hits(page))[0].every(([l,t,w,h]) =>
+        l! >= 0 && t! >= 0 && l! + w! <= 1000.01 && t! + h! <= 600.01)).toBe(true)
+      await move(500, 300, start)
+      const restored = (await handle.boundingBox())!
+      expect(restored.x).toBeGreaterThan(0)
+      expect(restored.x + restored.width).toBeLessThan(1000)
+    }
+  }
+  await page.evaluate(async () => {
+    const path = '/src/lib/backend.ts'
+    const { api } = await import(/* @vite-ignore */ path) as typeof import('../src/lib/backend')
+    const c = structuredClone(await api.getConfig())
+    c.overlay.noticeSecs = 0
+    await api.setConfig({ overlay: c.overlay })
+    ;(window as unknown as W).__fixtureEmit('overlay', null)
+  })
+  await send(page, 'Permanent')
+  await expect(panel.locator('[data-overlay-toast]')).toBeVisible()
+  await move(1500, 300, 0.5)
+  await pin.click()
+  await expect(handle).toHaveCount(0)
+  await expect.poll(async () => (await hits(page))[0]).toEqual([])
+  await page.evaluate(async () => {
+    const path = '/src/lib/backend.ts'
+    const { api } = await import(/* @vite-ignore */ path) as typeof import('../src/lib/backend')
+    const c = structuredClone(await api.getConfig())
+    Object.assign(c.overlay.notice, (window as unknown as W).__overlayPlaced!.at(-1), { pinned: false })
+    await api.setConfig({ overlay: c.overlay })
+    ;(window as unknown as W).__fixtureEmit('overlay', null)
+  })
+  await expect(handle).toBeVisible()
+  await move(500, 300, 0)
+  await panel.locator('[data-overlay-hit]').click()
+  await expect(panel.locator('[data-overlay-toast]')).toHaveCount(0)
+})

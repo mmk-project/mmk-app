@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CONFIG } from '@/types'
 import type { OverlayFrame } from '@/types'
-import { PANELS, handleAbove, cornerAt, frameOf, inside, isOn, showsNow, zoomOf } from '../stage'
+import { PANELS, clipRect, fitPanel, cornerAt, frameOf, isOn, showsNow, zoomOf } from '../stage'
 
 const frame = (f: Partial<OverlayFrame>): OverlayFrame => ({ ...DEFAULT_CONFIG.overlay.notice, ...f })
 
@@ -16,28 +16,34 @@ describe('a panel over the game', () => {
     expect(zoomOf(frame({ scale: 100, refH: 900 }), 9000)).toBe(4)
   })
 
-  it('starts in its corner, and is kept inside the drawing area', () => {
+  it('starts in its corner', () => {
     const stage = { w: 1600, h: 900 }
     const size = { w: 200, h: 100 }
     expect(cornerAt('topRight', stage, size)).toEqual({ x: 1384, y: 16 })
     expect(cornerAt('right', stage, size)).toEqual({ x: 1384, y: 150 })
     expect(cornerAt('left', stage, size)).toEqual({ x: 16, y: 400 })
     expect(cornerAt('bottomLeft', stage, size)).toEqual({ x: 16, y: 784 })
-    expect(inside({ x: -50, y: 2000 }, stage, size)).toEqual({ x: 0, y: 800 })
-    expect(inside({ x: 1500, y: -1 }, stage, size)).toEqual({ x: 1400, y: 0 })
-    expect(inside({ x: 10, y: 20 }, stage, size)).toEqual({ x: 10, y: 20 })
   })
 
-  it('keeps all 420 pixels of travel when a 36px handle changes sides', () => {
-    const stage = { w: 800, h: 600 }
-    const content = { w: 260, h: 180 }
-    expect(inside({x:0,y:600}, stage, content).y).toBe(420)
-    expect(handleAbove(420, 420, 36, false)).toBe(true)
-    expect(handleAbove(200, 420, 36, true)).toBe(true)
-    expect(handleAbove(200, 420, 36, false)).toBe(false)
-    expect(handleAbove(0, 420, 36, true)).toBe(false)
-    expect(handleAbove(350, 420, 72, false)).toBe(true)
-    expect(handleAbove(320, 330, 36, false)).toBe(true)
+  it('bounds13 leaves 20% contiguous drag space plus a full pin on either side and every corner', () => {
+    const stage = { w: 1000, h: 600 }
+    const content = { w: 254, h: 180 }
+    const grip = { left: 0, right: 0, h: 36, drag: 200, pin: 48, gap: 6 }
+    for (const x of [-2000, 2000]) for (const y of [-2000, 2000]) {
+      const p = fitPanel({ x, y }, stage, content, grip, false)
+      expect(p.x).toBe(x < 0 ? -160 : 906)
+      expect(p.y).toBe(y < 0 ? -180 : 600)
+      expect(p.above).toBe(y > 0)
+      const pinLeft = p.x + 206 + p.pinShift
+      expect(pinLeft - 6 - Math.max(0, p.x)).toBeGreaterThanOrEqual(40)
+      expect(pinLeft + 48).toBeLessThanOrEqual(1000)
+      expect(fitPanel(p, stage, content, grip, p.above)).toEqual(p)
+    }
+    for (const above of [true, false]) {
+      expect(fitPanel({ x: 0, y: 200 }, stage, content, grip, above)).toMatchObject({ y: 200, above })
+    }
+    expect(fitPanel({ x: 0, y: 585 }, stage, content, grip, false)).toMatchObject({ y: 585, above: true })
+    expect(fitPanel({ x: 200, y: 0 }, { w: 35, h: 300 }, content, grip, true)).toMatchObject({ x: 0, above: false, hidePin: true })
   })
 
   it('has its settings: every panel, each its own', () => {
@@ -91,4 +97,11 @@ describe('which panels are shown now', () => {
   it('shows no panel the settings do not ask for', () => {
     expect(showsNow(config({ on: false }), panel('meter'), all[0]!)).toBe(false)
   })
+})
+
+it('bounds13 only takes the mouse in the visible intersection', () => {
+  const stage = { w: 1000, h: 600 }
+  expect(clipRect({ x: 906, y: -6, width: 254, height: 42 }, stage)).toEqual([906, 0, 94, 36])
+  expect(clipRect({ x: -20, y: 566, width: 254, height: 70 }, stage)).toEqual([0, 566, 234, 34])
+  expect(clipRect({ x: 1000, y: 0, width: 100, height: 20 }, stage)).toBeNull()
 })

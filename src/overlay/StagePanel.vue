@@ -4,7 +4,7 @@
 // A panel that is not placed yet starts in its corner (`PANELS`).
 import { computed, inject, onMounted, onUnmounted, provide, ref, useTemplateRef, watch } from 'vue'
 import { type OverlayWidget, api } from '@/lib/backend'
-import { type Corner, PANEL, STAGE, cornerAt, frameOf, handleAbove, inside, zoomOf } from './stage'
+import { type Corner, type Grip, type Placement, PANEL, STAGE, cornerAt, fitPanel, frameOf, zoomOf } from './stage'
 
 const props = defineProps<{
   widget: OverlayWidget
@@ -12,7 +12,7 @@ const props = defineProps<{
   /** The drawing area (css pixels) and its height in pixels. */
   size: { w: number; h: number; px: number }
 }>()
-const emit = defineEmits<{ hold: [boolean] }>()
+const emit = defineEmits<{ hold: [boolean]; resize: [] }>()
 
 const stage = inject(STAGE)!
 const el = useTemplateRef<HTMLElement>('el')
@@ -21,16 +21,30 @@ const pinned = computed(() => frame.value?.pinned ?? false)
 const zoom = computed(() => (frame.value ? zoomOf(frame.value, props.size.px) : 1))
 
 /** The saved point is the content's top left, independent of the grip's side or visibility. */
-const drawn = ref({ w: 0, h: 0, grip: 0 })
+const drawn = ref({ w: 0, h: 0, grip: null as Grip | null })
 function measure() {
   const e = el.value
   if (!e) return
+  const bounds = e.getBoundingClientRect()
   const handle = e.querySelector<HTMLElement>('[data-overlay-handle]')
-  const parent = handle?.parentElement
-  const gap = parent && parent.childElementCount > 1 ? parseFloat(getComputedStyle(parent).rowGap) || 0 : 0
-  const grip = (handle?.offsetHeight ?? 0) + gap
-  const z = zoom.value
-  drawn.value = { w: e.offsetWidth * z, h: (e.offsetHeight - grip) * z, grip: grip * z }
+  const button = handle?.querySelector<HTMLElement>('[data-overlay-pin]')
+  let grip: Grip | null = null
+  if (handle && button) {
+    const parent = handle.parentElement!
+    const gap = parent.childElementCount > 1 ? parseFloat(getComputedStyle(parent).rowGap) || 0 : 0
+    const style = getComputedStyle(handle)
+    const rect = handle.getBoundingClientRect()
+    const z = zoom.value
+    const padding = (parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth)) * z
+    const pin = button.getBoundingClientRect().width
+    const between = (parseFloat(style.columnGap) || 0) * z
+    grip = {
+      left: rect.left - bounds.left, right: bounds.right - rect.right + padding,
+      h: rect.height + gap * z, drag: rect.width - padding - pin - between, pin, gap: between,
+    }
+  }
+  drawn.value = { w: bounds.width, h: bounds.height - (grip?.h ?? 0), grip }
+  emit('resize')
 }
 const sizer = new ResizeObserver(measure)
 onMounted(() => el.value && sizer.observe(el.value))
@@ -40,18 +54,19 @@ watch([zoom, pinned], measure, { flush: 'post' })
 /** Where a drag has it now (css pixels); null while not dragged. */
 const dragged = ref<{ x: number; y: number } | null>(null)
 
-const at = computed(() => {
+const at = computed<Placement>((previous) => {
   const f = frame.value
   const s = props.size
   const p =
     dragged.value ??
     (f?.relX != null && f.relY != null ? { x: f.relX * s.w, y: f.relY * s.h } : cornerAt(props.corner, s, drawn.value))
-  return inside(p, s, drawn.value)
+  return fitPanel(p, s, drawn.value, drawn.value.grip, previous?.above ?? false)
 })
 
-const above = computed<boolean>((previous = false) =>
-  handleAbove(at.value.y, props.size.h - drawn.value.h, drawn.value.grip, previous))
-const top = computed(() => at.value.y - (above.value ? drawn.value.grip : 0))
+const above = computed(() => at.value.above)
+const top = computed(() => at.value.y - (above.value ? drawn.value.grip!.h : 0))
+const pinShift = computed(() => at.value.pinShift / zoom.value)
+const hidePin = computed(() => at.value.hidePin)
 
 function place(pin: boolean) {
   const f = frame.value
@@ -71,11 +86,7 @@ function drag(e: PointerEvent) {
   let last = e
   emit('hold', true)
   const move = (m: PointerEvent) => {
-    // Capture stays on the same element across a flip. At an edge the pointer cannot
-    // travel the final half-grip, so align the content with the edge itself.
-    const h = props.size.h
-    const y = m.clientY <= 1 ? 0 : m.clientY >= h - 1 ? h : at.value.y + m.clientY - last.clientY
-    dragged.value = inside({ x: at.value.x + m.clientX - last.clientX, y }, props.size, drawn.value)
+    dragged.value = { x: at.value.x + m.clientX - last.clientX, y: at.value.y + m.clientY - last.clientY }
     last = m
   }
   const end = () => {
@@ -91,7 +102,7 @@ function drag(e: PointerEvent) {
   handle.addEventListener('pointercancel', end)
 }
 
-provide(PANEL, { widget: props.widget, pinned, above, pin: () => place(true), drag })
+provide(PANEL, { widget: props.widget, pinned, above, pinShift, hidePin, pin: () => place(true), drag })
 </script>
 
 <template>
