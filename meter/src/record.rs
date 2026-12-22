@@ -222,6 +222,7 @@ impl Fights {
                 | Kind::MapObjectGone(_)
                 | Kind::PlaceSeen(_)
                 | Kind::PositionGone(_)
+                | Kind::QuestChange(_)
                 | Kind::CoreReset(_),
             )
             | None => false,
@@ -266,6 +267,7 @@ pub fn time(e: &wire::Event) -> Option<f64> {
         Kind::PlaceSeen(x) => x.t,
         Kind::PositionGone(x) => x.t,
         Kind::CoreReset(x) => x.t,
+        Kind::QuestChange(x) => x.t,
         Kind::Status(_)
         | Kind::HitCorrected(_)
         | Kind::SkillGrades(_)
@@ -723,6 +725,56 @@ mod version_tests {
         Some((ty.trim(), num))
     }
 
+    /// The added QuestChange variant and ArbeitJob.instance are not fight data.
+    /// Check both the opening snapshot and the events written during a fight.
+    #[test]
+    fn quest_updates_leave_codec_four_record_bytes_unchanged() {
+        let record = |with_quests| {
+            let mut fights = Fights::new(10.);
+            fights.set_recording(true);
+            let job = wire::ArbeitJob {
+                instance: 42,
+                ..Default::default()
+            };
+            for t in [1., 2.] {
+                if with_quests {
+                    fights.event(&wire::Event {
+                        kind: Some(Kind::Records(wire::Records {
+                            t,
+                            arbeit: Some(wire::ArbeitBoard {
+                                jobs: vec![job.clone()],
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        })),
+                    });
+                    fights.event(&wire::Event {
+                        kind: Some(Kind::QuestChange(wire::QuestChange {
+                            t,
+                            change: Some(wire::quest_change::Change::Job(job.clone())),
+                        })),
+                    });
+                }
+                fights.event(&wire::Event {
+                    kind: Some(Kind::Hit(wire::Hit {
+                        src: 5,
+                        dst: 9,
+                        t,
+                        amount: 20,
+                        ..Default::default()
+                    })),
+                });
+            }
+            fights.take_records()
+        };
+        let original = record(false);
+        assert!(matches!(
+            original.as_slice(),
+            [Out::Open { .. }, Out::Events { .. }]
+        ));
+        assert_eq!(record(true), original);
+    }
+
     /// The contract's messages a record holds are as they were when `CODEC_VERSION` was last raised: a change to
     /// them (contract 1.22 moved `Hit.skill` to `Hit.source`) reads old records wrongly, silently. Raise
     /// `CODEC_VERSION` (records of the old one are then not read), then set `RECORD_SCHEMA_FNV` to the new value.
@@ -741,7 +793,9 @@ mod version_tests {
             "the messages records hold changed: raise CODEC_VERSION, then set RECORD_SCHEMA_FNV to the new value.\n{schema}"
         );
     }
-    const RECORD_SCHEMA_FNV: &str = "85b61f1af05e3bb0";
+    // The Event-wide fingerprint includes non-recorded quest fields. The byte comparison
+    // above covers these additions without invalidating existing codec 4 fights.
+    const RECORD_SCHEMA_FNV: &str = "b6b2cfa42b11af73";
 
     /// The guard above notices what moved C2: `Hit.skill` (5) as 1.21 had it.
     #[test]

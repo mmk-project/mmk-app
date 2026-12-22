@@ -444,6 +444,8 @@ enum QuestWordKind {
   QUEST_WORD_KIND_FAKE_ITEM = 2;
   // An item's name, by its key (`%item,<key>%`).
   QUEST_WORD_KIND_ITEM = 3;
+  QUEST_WORD_KIND_MONSTER = 4;
+  QUEST_WORD_KIND_DUNGEON_ENTRANCE = 5;
 }
 
 // One quest text marker's word. Since contract 1.22.
@@ -588,6 +590,16 @@ message BarterShop {
   string npc_icon = 8;
 }
 
+// One change on a resumed connection, before a full personal snapshot.
+message QuestChange {
+  double t = 1;
+  oneof change {
+    ArbeitJob job = 2;
+    QuestState quest = 3;
+    uint64 removed = 4;
+  }
+}
+
 enum BarterCycle {
   BARTER_CYCLE_UNSPECIFIED = 0;
   // Its stock comes back at the daily reset.
@@ -641,6 +653,7 @@ message ArbeitInfo {
   PartTimeLevel difficulty = 5;
   // What it is about, as the game shows it (empty for some).
   string reward = 6;
+  bool high_value = 7;
 }
 
 enum ArbeitKind {
@@ -937,6 +950,7 @@ message Event {
     // Since contract 1.22.
     CoreReset core_reset = 27;
     TargetHealth target_health = 28;
+    QuestChange quest_change = 29;
   }
 }
 
@@ -1732,6 +1746,7 @@ message ArbeitJob {
   string npc = 7;
   // Its giver's portrait (`IconKind::Npc`; empty: the client has none for it).
   string npc_icon = 8;
+  uint64 instance = 9;
 }
 
 enum ArbeitStatus {

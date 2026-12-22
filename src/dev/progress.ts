@@ -106,6 +106,7 @@ export function sampleProgress(now = Date.now() / 1000): Progress {
             renewed: now - 3600,
             jobs: [
               {
+                instance: 1,
                 quest: 1,
                 title: '兼職甲',
                 status: 'accepted',
@@ -116,6 +117,7 @@ export function sampleProgress(now = Date.now() / 1000): Progress {
                 npcIcon: 'npca',
               },
               {
+                instance: 2,
                 quest: 2,
                 title: '兼職乙',
                 status: 'open',
@@ -126,6 +128,7 @@ export function sampleProgress(now = Date.now() / 1000): Progress {
                 npcIcon: 'npca',
               },
               {
+                instance: 3,
                 quest: 3,
                 title: '兼職丙',
                 status: 'done',
@@ -333,9 +336,9 @@ export const SAMPLE_RECORD_NAMES = {
   questCategories: { Side_Test: 'Guide', Side_Open: 'Repeat' },
   uiTerms: {},
   arbeits: {
-    1: { title: '兼職甲', npc: '', place: '村莊', kind: 'basic', difficulty: 'easy', reward: '' },
-    2: { title: '兼職乙', npc: '', place: '城市', kind: 'basic', difficulty: 'hard', reward: '' },
-    3: { title: '兼職丙', npc: '', place: '村莊', kind: 'special', difficulty: 'normal', reward: '' },
+    1: { title: '兼職甲', npc: '', place: '村莊', kind: 'basic', difficulty: 'easy', reward: '', highValue: false },
+    2: { title: '兼職乙', npc: '', place: '城市', kind: 'basic', difficulty: 'hard', reward: '', highValue: false },
+    3: { title: '兼職丙', npc: '', place: '村莊', kind: 'special', difficulty: 'normal', reward: '', highValue: true },
   },
   alteringItems: {
     1: { name: '錠塊甲', icon: '' },

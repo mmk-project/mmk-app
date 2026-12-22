@@ -146,7 +146,12 @@ export function arbeitLog(
     status: j.status === 'accepted' ? 'accepted' : j.status === 'done' ? 'done' : 'open',
     phase: j.status,
     icon: j.npcIcon,
-    tags: [j.difficulty === 'unknown' ? '' : t(DIFFICULTY[j.difficulty]), j.reward].filter(Boolean),
+    tags: [
+      j.difficulty === 'unknown' ? '' : t(DIFFICULTY[j.difficulty]),
+      j.kind === 'special' ? t('progress.member') : '',
+      j.reward,
+      j.highValue ? t('quests.highValue') : '',
+    ].filter(Boolean),
     objectives: [],
     deadline: j.deadline,
     expired: j.expired,

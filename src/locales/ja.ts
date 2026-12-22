@@ -623,6 +623,7 @@ export default {
   'quests.normal': 'ノーマル',
   'quests.notAccepted': '未受注',
   'quests.open': '受注可',
+  'quests.highValue': '高額報酬',
   'quests.partTimeJobs': 'アルバイト',
   'quests.progress': '進行中',
   'quests.quests': 'クエスト',

@@ -624,6 +624,7 @@ export default {
   'quests.normal': 'Normal',
   'quests.notAccepted': 'Not accepted',
   'quests.open': 'Open',
+  'quests.highValue': 'High reward',
   'quests.partTimeJobs': 'Part-time Jobs',
   'quests.progress': 'In progress',
   'quests.quests': 'Quests',
