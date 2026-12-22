@@ -200,6 +200,13 @@ function toSave(f: Form, c: Config): Config {
   const picked = cfg.device || null
   return {
     ...cfg,
+    overlay: {
+      ...cfg.overlay,
+      altering: {
+        ...cfg.overlay.altering,
+        perRow: atLeast1(cfg.overlay.altering.perRow, base.overlay.altering.perRow),
+      },
+    },
     // Kept at once, not with the form (the side menu changes it too).
     language: readOnly() ? cfg.language : c.language,
     // None picked: the adapter found last stays (detected again when the game starts); a viewer is not shown it

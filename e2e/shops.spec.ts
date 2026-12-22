@@ -130,4 +130,19 @@ test('shop stock: the materials still to buy, taken apart into base ones', async
   // Off again: back to what the products cost.
   await page.getByRole('switch', { name: L('barter.breakDownIntoBase') }).click()
   await expect(lack).toHaveCount(before)
+
+  // A wallet without this currency leaves its balance unknown, even if no item is missing.
+  await page.getByRole('switch', { name: L('barter.breakDownIntoBase') }).click()
+  await page.evaluate(async () => {
+    const path = '/src/stores/names.ts'
+    const store = (await import(/* @vite-ignore */ path)).useNamesStore()
+    const names = structuredClone(store.names)
+    for (const shop of names.barterShops) {
+      for (const p of shop.products) Object.assign(p, { priceKey: 0, priceMoney: 77, priceItem: '測試貨幣' })
+    }
+    store.names = names
+  })
+  await expect(lack).toHaveCount(0)
+  await expect(page.locator('[data-needs]')).toContainText('測試貨幣')
+  await expect(page.locator('[data-needs]')).not.toContainText(L('barter.enough'))
 })

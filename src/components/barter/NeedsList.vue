@@ -95,8 +95,8 @@ function up() {
       </button>
     </div>
     <p v-if="!hasInventory" class="hint">{{ t('barter.noBagData') }}</p>
-    <p v-else-if="!lacking.length" class="hint">{{ t('barter.enough') }}</p>
-    <ul v-else flex flex-col gap-2>
+    <p v-else-if="!lacking.length && !unknown.length" class="hint">{{ t('barter.enough') }}</p>
+    <ul v-else-if="lacking.length" flex flex-col gap-2>
       <li
         v-for="n in lacking"
         :key="n.id"

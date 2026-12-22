@@ -188,3 +188,21 @@ test('all stations and rings fit without clipping, including short windows and l
   await expect(page.locator('[data-empty]')).toContainText(L('altering.noData'))
   await expect(groups.locator('[data-ring]')).toHaveCount(0)
 })
+
+test('short landscape at 250% keeps every ring legible and separate from the timer', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 })
+  await page.addInitScript(() => localStorage.setItem('mmk.zoom', '250'))
+  await open(page)
+  await page.evaluate(() => (location.hash = '#/altering'))
+  const groups = page.locator('[data-facility]')
+  await expect(groups).toHaveCount(6)
+  await processing(page, Array(6).fill(6))
+  await expect(groups.locator('[data-work]')).toHaveCount(36)
+  await expect(page.locator('html')).toHaveCSS('font-size', '40px')
+  const bounds = await groups.locator('[data-work]').evaluateAll((slots) => slots.map((slot) => {
+    const rect = (s: string) => slot.querySelector(s)!.getBoundingClientRect()
+    return { size: rect('[data-ring]').height, gap: rect('[data-left]').top - rect('[data-percent]').bottom }
+  }))
+  expect(Math.min(...bounds.map(b => b.size))).toBeGreaterThanOrEqual(24)
+  expect(Math.min(...bounds.map(b => b.gap))).toBeGreaterThanOrEqual(-1)
+})

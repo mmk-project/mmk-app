@@ -95,6 +95,8 @@ const C = 2 * Math.PI * R
   padding-inline: 0.25em;
 }
 [data-time] {
+  display: flex;
+  align-items: center;
   height: clamp(9px, 23cqh, 1.125rem);
   font-size: min(20cqw, max(8px, 20cqh), 0.8125rem);
   line-height: 1.1;

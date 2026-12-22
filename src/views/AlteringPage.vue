@@ -109,9 +109,28 @@ section,
   grid-template: repeat(6, minmax(0, 1fr)) / minmax(0, 1fr);
   gap: min(1cqh, 0.5rem);
 }
-@container (aspect-ratio > 1) and (width >= 30rem) {
+@media (orientation: landscape) and (max-height: 500px) {
+  main[data-altering] {
+    padding: min(0.5rem, 1dvh);
+    gap: min(0.5rem, 1dvh);
+  }
+  main :deep(.btn) {
+    font-size: min(0.875rem, 4dvh);
+    line-height: 1.25;
+    padding: 0.25em 0.6em;
+  }
+}
+@container (aspect-ratio > 1) and (width >= min(30rem, 480px)) {
   [data-facilities] {
     grid-template: repeat(3, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr));
+  }
+}
+@container (aspect-ratio > 3) and (width >= 720px) {
+  [data-facilities] {
+    grid-template: repeat(2, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr));
+  }
+  [data-facility] {
+    border-radius: min(0.75rem, 4cqh);
   }
 }
 header {
