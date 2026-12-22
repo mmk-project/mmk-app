@@ -91,7 +91,12 @@ const updated = computed(() => {
               </template>
             </header>
             <ul flex-1 min-h-0 grid grid-flow-col auto-cols-fr>
-              <AlteringSlot v-for="i in Math.max(f.capacity ?? 0, f.works.length)" :key="i" :work="f.works[i - 1]" />
+              <AlteringSlot
+                v-for="i in latest ? f.displaySlots : 0"
+                :key="i"
+                :work="f.works[i - 1]"
+                :unknown="f.capacity == null && i > f.works.length"
+              />
             </ul>
           </li>
         </ul>

@@ -53,9 +53,10 @@ const icon = (f: AlterStation) => {
       <div v-for="f in board" :key="f.facility" relative w-fit rounded-lg bg-panel p-1 data-altering-facility>
         <ul flex>
           <AlteringSlot
-            v-for="i in Math.max(f.capacity ?? 0, f.works.length)"
+            v-for="i in f.displaySlots"
             :key="i"
             :work="f.works[i - 1]"
+            :unknown="f.capacity == null && i > f.works.length"
             overlay
           />
         </ul>
@@ -69,7 +70,8 @@ const icon = (f: AlterStation) => {
       w-fit
       rounded-lg
       bg-panel
-      p-3
+      pl-3
+      pt-3
       gap-3
       :style="{ gridTemplateColumns: `repeat(${Math.min(cfg.perRow, jobs.length)}, max-content)` }"
     >
@@ -86,10 +88,6 @@ const icon = (f: AlterStation) => {
 [data-altering-facility],
 [data-compact] {
   @apply outline-1 outline-line;
-}
-[data-altering-facility] {
-  min-width: 2rem;
-  min-height: 2rem;
 }
 .badge {
   @apply absolute left-0 top-0 size-5 rounded-full bg-raised p-0.5;

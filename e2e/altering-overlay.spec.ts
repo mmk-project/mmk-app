@@ -71,11 +71,37 @@ test('all four station grids fit their contents with an icon at each group corne
   await expect(page.locator('[data-empty-slot]')).toHaveCount(36)
 })
 
+test('old progress with only medicine busy never collapses the five idle stations', async ({ page }) => {
+  await load(page)
+  const groups = page.locator('[data-altering-facility]')
+  const works = [0, 0, 0, 0, 6, 0]
+  await processing(page, works, null)
+  await expect(groups.locator('[data-work]')).toHaveCount(6)
+  await expect(groups.locator('[data-empty-slot]')).toHaveCount(0)
+  await expect(groups.locator('[data-unknown-slot]')).toHaveCount(30)
+  await expect(groups.locator('[data-percent]')).toHaveCount(6)
+  const widths = await groups.evaluateAll(els => els.map(el => el.getBoundingClientRect().width))
+  expect(new Set(widths).size).toBe(1)
+  await layout(page, { compact: true, perRow: 6 })
+  await expect(page.locator('[data-compact] [data-slot]')).toHaveCount(6)
+  await layout(page, { compact: false })
+  await processing(page, works, [2, 3, 4, 5, 6, 2])
+  await expect(groups.locator('[data-unknown-slot]')).toHaveCount(0)
+  await expect(groups.locator('[data-empty-slot]')).toHaveCount(16)
+  await expect(groups.first().locator('[data-slot]')).toHaveCount(2)
+})
+
 test('compact fills across facilities and remains movable while idle', async ({ page }) => {
   await load(page)
   for (const perRow of [1, 30, 6]) {
     await layout(page, { compact: true, perRow }, perRow === 6 ? 125 : 100)
     await check(page, perRow === 6 ? [6, 6, 3] : perRow === 1 ? Array(15).fill(1) : [15])
+    const inset = await page.locator('[data-compact]').evaluate(el => {
+      const box = el.getBoundingClientRect()
+      const slots = [...el.querySelectorAll('[data-slot]')].map(slot => slot.getBoundingClientRect())
+      return Math.max(box.bottom - Math.max(...slots.map(b => b.bottom)), box.right - Math.max(...slots.map(b => b.right)))
+    })
+    expect(inset).toBeLessThanOrEqual(1)
     await expect(page.locator('[data-empty-slot], [data-altering-facility]')).toHaveCount(0)
   }
   const icons = page.locator('[data-station-badge]')

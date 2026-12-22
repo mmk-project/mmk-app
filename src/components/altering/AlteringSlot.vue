@@ -3,7 +3,7 @@ import GameIcon from '@/components/barter/GameIcon.vue'
 import { clock, percent, type WorkRow } from '@/lib/altering'
 import { t } from '@/lib/i18n'
 
-defineProps<{ work?: WorkRow; overlay?: boolean }>()
+defineProps<{ work?: WorkRow; overlay?: boolean; unknown?: boolean }>()
 const R = 23
 const C = 2 * Math.PI * R
 </script>
@@ -23,7 +23,9 @@ const C = 2 * Math.PI * R
     tabular-nums
     data-slot
     :data-work="work ? true : undefined"
-    :data-empty-slot="!work || undefined"
+    :data-empty-slot="(!work && !unknown) || undefined"
+    :data-unknown-slot="unknown || undefined"
+    :aria-label="unknown ? t('altering.unknownSlots') : undefined"
     :data-done="work?.done || undefined"
   >
     <div relative shrink-0 data-ring>
@@ -36,9 +38,10 @@ const C = 2 * Math.PI * R
             :r="R"
             fill="none"
             :stroke-width="work ? 3.5 : 2"
-            :stroke-dasharray="work ? undefined : '4 4'"
+            :stroke-dasharray="work ? undefined : unknown ? '1 5' : '4 4'"
             :class="work ? 'stroke-raised' : 'stroke-muted opacity-40'"
           />
+          <path v-if="unknown" d="M26 20v12" class="stroke-muted opacity-60" stroke-width="2" />
           <circle
             v-if="work && work.progress > 0"
             cx="26"
