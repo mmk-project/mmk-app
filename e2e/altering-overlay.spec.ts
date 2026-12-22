@@ -118,6 +118,21 @@ test('compact fills across facilities and remains movable while idle', async ({ 
   await expect(icons).toHaveCount(14)
 })
 
+test('background opacity affects only the backing of both processing modes', async ({ page }) => {
+  await load(page)
+  for (const compact of [false, true]) {
+    for (const value of [0, 45, 100]) {
+      await layout(page, { compact, backgroundOpacity: value })
+      const panel = page.locator(compact ? '[data-compact]' : '[data-altering-facility]').first()
+      await expect.poll(() => panel.evaluate(el => getComputedStyle(el, '::before').opacity)).toBe(String(value / 100))
+      await expect(panel).toHaveCSS('opacity', '1')
+      await expect(panel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(panel.locator('[data-ring]').first()).toHaveCSS('opacity', '1')
+      await expect(panel.locator('[data-station-badge]').first()).toBeVisible()
+    }
+  }
+})
+
 test('processing overlay keeps the two layout settings separately', async ({ page }) => {
   test.skip((page.viewportSize()?.width ?? 0) < 900, 'The overlay settings are desktop only')
   await open(page)
@@ -127,6 +142,9 @@ test('processing overlay keeps the two layout settings separately', async ({ pag
   }
   await settings()
   await page.getByRole('switch', { name: L('settings.overlay.altering'), exact: true }).click()
+  const opacity = page.getByRole('spinbutton', { name: L('settings.overlay.alteringBackgroundOpacity') })
+  await expect(opacity).toHaveValue('0')
+  await opacity.fill('45')
   const three = page.getByRole('button', { name: '3×2' })
   await three.click()
   const compact = page.getByRole('switch', { name: L('settings.overlay.alteringCompact') })
@@ -141,6 +159,8 @@ test('processing overlay keeps the two layout settings separately', async ({ pag
   await expect.poll(() => page.evaluate(() => location.hash)).not.toBe('#/settings')
   await settings()
   await expect(n).toHaveValue('9')
+  await expect(opacity).toHaveValue('45')
+  await opacity.fill('0')
   await n.fill('')
   await compact.click()
   await page.getByRole('button', { name: L('settings.general.save') }).click()
@@ -148,6 +168,7 @@ test('processing overlay keeps the two layout settings separately', async ({ pag
   await page.getByRole('button', { name: L('common.close') }).click()
   await expect.poll(() => page.evaluate(() => location.hash)).not.toBe('#/settings')
   await settings()
+  await expect(opacity).toHaveValue('0')
   await compact.click()
   await expect(n).toHaveValue('9')
   await compact.click()

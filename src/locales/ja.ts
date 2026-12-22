@@ -719,6 +719,7 @@ export default {
   'settings.overlay.alteringPerRow': '1行の個数',
   'settings.overlay.alteringColumns': '施設の配置（列 × 行）',
   'settings.overlay.alteringPosition': '加工の位置',
+  'settings.overlay.alteringBackgroundOpacity': '加工の背景の不透明度',
   'settings.overlay.alteringSize': '加工のサイズ',
   'settings.overlay.markChests': '宝箱を表示',
   'settings.overlay.markParty': 'パーティーを表示',

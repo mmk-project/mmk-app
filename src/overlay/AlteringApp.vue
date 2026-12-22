@@ -41,7 +41,11 @@ const icon = (f: AlterStation) => {
 </script>
 
 <template>
-  <div v-if="cfg && (!cfg.compact || jobs.length || !pinned)" data-altering flex flex-col gap-1 w-max min-w-36>
+  <div
+    v-if="cfg && (!cfg.compact || jobs.length || !pinned)"
+    data-altering flex flex-col gap-1 w-max min-w-36
+    :style="{ '--backing': cfg.backgroundOpacity / 100 }"
+  >
     <div
       v-if="!cfg.compact"
       grid
@@ -50,7 +54,7 @@ const icon = (f: AlterStation) => {
       pt-3
       :style="{ gridTemplateColumns: `repeat(${cfg.columns}, max-content)` }"
     >
-      <div v-for="f in board" :key="f.facility" relative w-fit rounded-lg bg-panel p-1 data-altering-facility>
+      <div v-for="f in board" :key="f.facility" relative w-fit rounded-lg p-1 data-altering-facility>
         <ul flex>
           <AlteringSlot
             v-for="i in f.displaySlots"
@@ -69,7 +73,6 @@ const icon = (f: AlterStation) => {
       grid
       w-fit
       rounded-lg
-      bg-panel
       pl-3
       pt-3
       gap-3
@@ -79,15 +82,22 @@ const icon = (f: AlterStation) => {
         <IconOrSlot class="badge" :src="icon(facility)" object-contain data-station-badge />
       </AlteringSlot>
     </ul>
-    <p v-else data-altering-empty rounded-lg bg-panel text-muted p-2 text-xs>{{ t('altering.empty') }}</p>
+    <p v-else data-altering-empty rounded-lg text-muted p-2 text-xs>{{ t('altering.empty') }}</p>
     <OverlayHandle @pin="pin()" />
   </div>
 </template>
 
 <style scoped>
-[data-altering-facility],
-[data-compact] {
-  @apply outline-1 outline-line;
+:is([data-altering-facility], [data-compact], [data-altering-empty]) {
+  position: relative;
+  isolation: isolate;
+}
+:is([data-altering-facility], [data-compact], [data-altering-empty])::before {
+  content: '';
+  @apply absolute inset-0 bg-panel outline-1 outline-line;
+  z-index: -1;
+  border-radius: inherit;
+  opacity: var(--backing, 0);
 }
 .badge {
   @apply absolute left-0 top-0 size-5 rounded-full bg-raised p-0.5;

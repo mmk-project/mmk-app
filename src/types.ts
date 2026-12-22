@@ -942,7 +942,14 @@ export type MinimapConfig = {
 /**
  * What the altering (加工) facilities are making.
  */
-export type AlteringConfig = { on: boolean; frame: OverlayFrame; compact: boolean; columns: number; perRow: number }
+export type AlteringConfig = {
+  on: boolean
+  frame: OverlayFrame
+  compact: boolean
+  columns: number
+  perRow: number
+  backgroundOpacity: number
+}
 
 /**
  * The damage ranking of the fight going on.
@@ -2912,6 +2919,7 @@ export const DEFAULT_CONFIG: Config = {
       compact: false,
       columns: 1,
       perRow: 6,
+      backgroundOpacity: 0,
     },
     mouseHook: false,
   },

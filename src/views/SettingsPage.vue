@@ -205,6 +205,9 @@ function toSave(f: Form, c: Config): Config {
       altering: {
         ...cfg.overlay.altering,
         perRow: atLeast1(cfg.overlay.altering.perRow, base.overlay.altering.perRow),
+        backgroundOpacity: Number.isFinite(cfg.overlay.altering.backgroundOpacity)
+          ? Math.max(0, Math.min(100, Math.round(cfg.overlay.altering.backgroundOpacity)))
+          : base.overlay.altering.backgroundOpacity,
       },
     },
     // Kept at once, not with the form (the side menu changes it too).
@@ -772,6 +775,16 @@ onMounted(async () => {
               :aria-pressed="form.overlay.altering.columns === n" :disabled="!form.overlay.altering.on"
               @click="form.overlay.altering.columns = n">{{ n }}×{{ 6/n }}</button>
           </div>
+        </SettingRow>
+        <SettingRow :title="t('settings.overlay.alteringBackgroundOpacity')" :off="!form.overlay.altering.on">
+          <NumberField
+            v-model="form.overlay.altering.backgroundOpacity"
+            unit="%"
+            :min="0"
+            :max="100"
+            :label="t('settings.overlay.alteringBackgroundOpacity')"
+            :disabled="!form.overlay.altering.on"
+          />
         </SettingRow>
         <SettingRow :title="t('settings.overlay.alteringPosition')" :off="!form.overlay.altering.on">
           <button type="button" class="btn" :disabled="!form.overlay.altering.on" @click="api.overlayEdit('altering')">

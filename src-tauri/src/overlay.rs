@@ -180,6 +180,7 @@ impl OverlayConfig {
             self.altering.columns = 1;
         }
         self.altering.per_row = self.altering.per_row.max(1);
+        self.altering.background_opacity = self.altering.background_opacity.min(100);
         self
     }
 
@@ -233,6 +234,7 @@ pub struct AlteringConfig {
     pub compact: bool,
     pub columns: u32,
     pub per_row: u32,
+    pub background_opacity: u32,
 }
 
 impl Default for AlteringConfig {
@@ -243,6 +245,7 @@ impl Default for AlteringConfig {
             compact: false,
             columns: 1,
             per_row: 6,
+            background_opacity: 0,
         }
     }
 }
@@ -1181,12 +1184,17 @@ mod tests {
         let mut cfg: AlteringConfig = serde_json::from_value(old).unwrap();
         assert!(cfg.on && !cfg.compact);
         assert_eq!((cfg.columns, cfg.per_row), (1, 6));
+        assert_eq!(serde_json::to_value(&cfg).unwrap()["backgroundOpacity"], 0);
         cfg.compact = true;
         cfg.columns = 3;
         cfg.per_row = 9;
+        cfg.background_opacity = 45;
         let read: AlteringConfig =
             serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
         assert_eq!(read, cfg);
+        let mut settings = OverlayConfig::default();
+        settings.altering.background_opacity = 125;
+        assert_eq!(settings.clamped().altering.background_opacity, 100);
     }
 
     #[test]

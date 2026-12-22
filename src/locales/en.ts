@@ -720,6 +720,7 @@ export default {
   'settings.overlay.alteringPerRow': 'Items per row',
   'settings.overlay.alteringColumns': 'Facilities (columns × rows)',
   'settings.overlay.alteringPosition': 'Altering position',
+  'settings.overlay.alteringBackgroundOpacity': 'Processing background opacity',
   'settings.overlay.alteringSize': 'Altering size',
   'settings.overlay.markChests': 'Mark chests',
   'settings.overlay.markParty': 'Mark party',

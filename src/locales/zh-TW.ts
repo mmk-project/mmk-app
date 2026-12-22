@@ -706,6 +706,7 @@ const zhTW = {
   'settings.overlay.alteringPerRow': '每列件數',
   'settings.overlay.alteringColumns': '設施排列（欄 × 列）',
   'settings.overlay.alteringPosition': '加工位置',
+  'settings.overlay.alteringBackgroundOpacity': '加工背景不透明度',
   'settings.overlay.alteringSize': '加工大小',
   'settings.overlay.markChests': '標示寶箱',
   'settings.overlay.markParty': '標示隊友',
