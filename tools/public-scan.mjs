@@ -189,7 +189,11 @@ else
 for (const f of git('ls-files', '-z').split('\0').filter(Boolean)) {
   if (f === SELF) continue
   for (const r of RULES) if (r.tier === 'block' && r.re.test(f)) add(r, f, 0, `(path) ${f}`)
-  if (!SKIP.test(f)) scan(f, readFileSync(f, 'utf8'))
+  if (SKIP.test(f)) continue
+  const bytes = readFileSync(f)
+  // Git omits binary patches. Avoid interpreting compressed GIF frames as text here too.
+  if (/\.gif$/i.test(f) && /^GIF8[79]a$/.test(bytes.toString('latin1', 0, 6)) && bytes.includes(0)) continue
+  scan(f, bytes.toString('utf8'))
 }
 
 if (history) {
