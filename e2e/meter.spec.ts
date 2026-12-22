@@ -243,6 +243,18 @@ test('target card stays put and floats the active effect above a scrollable list
   await expect(card).toContainText('50%')
   await expect(card.getByRole('button')).toHaveCount(2)
   await expect(icon).toHaveAccessibleName('Poison')
+  const checkSpread = async () => {
+    const gaps = await card.locator('[data-effects]').evaluate(list => {
+      const rects = Array.from(list.querySelectorAll('button'), b => b.getBoundingClientRect())
+      const last = rects.filter(r => r.top === rects[rects.length - 1]!.top)
+      const x = list.getBoundingClientRect().left
+      const gap = parseFloat(getComputedStyle(list).columnGap)
+      return [last[0]!.left - x, ...last.slice(1).map((r, i) => r.left - last[i]!.right - gap),
+        x + list.clientWidth - last[last.length - 1]!.right]
+    })
+    expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(1)
+  }
+  await checkSpread()
   expect(await detail.boundingBox()).toEqual(initial)
   expect(await card.boundingBox()).toEqual(frame)
 
@@ -292,6 +304,10 @@ test('target card stays put and floats the active effect above a scrollable list
   await expect(card.getByRole('button').last()).toBeInViewport()
   expect(await fixed.boundingBox()).toEqual(header)
   expect(await detail.boundingBox()).toEqual(initial)
+  await checkSpread()
+  await send(2, '5', '100', 1)
+  await expect(card.getByRole('button')).toHaveCount(1)
+  await checkSpread()
   await send(2, '5', '100')
   await expect(card.getByRole('button')).toHaveCount(2)
   expect(await list.evaluate(e => e.scrollHeight <= e.clientHeight)).toBe(true)
