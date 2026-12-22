@@ -13,7 +13,7 @@ import type { MeterView } from '@/types'
 
 /** The updates `Feed` makes of `views`, in order (without `stream`, which is the app run's). */
 function pack(views: MeterView[]): Tail[] {
-  const out = execFileSync('cargo', ['run', '-q', '--release', '-p', 'mmk-meter', '--example', 'feed'], {
+  const out = execFileSync('cargo', ['run', '-q', '--locked', '-p', 'mmk-meter', '--example', 'feed'], {
     input: views.map((v) => JSON.stringify(v)).join('\n') + '\n',
     maxBuffer: 2 ** 31,
     encoding: 'utf8',

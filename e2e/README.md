@@ -24,11 +24,11 @@ fight); 3, 123 and 200 have one player each, so their rates are the real ones (f
 ```sh
 npm run e2e                                   # all of them
 npx playwright test e2e/meter.spec.ts --project=webkit-375
-npx playwright test --grep @smoke             # what every pull request runs
+npx playwright test --grep @smoke             # local smoke tests
 npm run e2e:affected                          # the specs your branch can affect
 ```
 
-## What each pull request runs
+## Selecting local tests
 
 `tools/affected-e2e.mjs` builds the app with Vite and reads the real module graph. A spec runs when a changed
 file is among the modules its pages are built from. `SPECS` in that file names each spec's pages (a spec missing
@@ -37,10 +37,7 @@ frame (`main.ts` and its static imports) counts for every spec. Config, fixtures
 run every spec. Playwright's own `--only-changed` can't do this: it follows only what a test file imports, not
 the app code its page loads.
 
-The smoke test (`@smoke`) runs on every pull request. Unit tests (`vitest`) always run in full because they take
-about a second. The app's Rust tests run on Windows when `src-tauri/`, `proto/`, `meter/` or `src/types.ts`
-changes; `proto/` and `meter/` are also tested on their own (Linux) when they change. `ci-ok`
-is the one required check.
+CI skips Playwright and fixture generation. The UI unit tests still use saved fixture data.
 
 ## The layout rules, and where they are checked
 

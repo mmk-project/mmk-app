@@ -12,7 +12,7 @@ npm run build      # debug build
 npm run build:release
 npm run type-check
 npm test           # UI and Rust tests
-npm run types      # regenerate src/types.ts from the Rust types (CI checks it is current)
+npm run types      # regenerate src/types.ts from the Rust types
 ```
 
 ## Settings only developers use
@@ -59,7 +59,7 @@ git config core.hooksPath .githooks
 
 Commit metadata is checked too: author, committer and trailer (`Co-authored-by` …) emails (every address in the message counts, not only trailer lines; `example.com` is not allowed either) must be `@users.noreply.github.com`, `noreply@github.com` or `noreply@anthropic.com`; set `git config user.email <id>+<login>@users.noreply.github.com` in a clone. A squash merge copies the trailers of every commit into the public history, so check them before merging.
 
-The hook always runs the generic rules in `tools/public-scan.mjs`. Rules that name specific private things are not in this repository: point `MMK_SCAN_RULES` (or `git config --global mmk.scanRules <path>`) at a local `.mjs` that exports `RULES` in the same shape. Maintainers get it from the private side; without it, a push to this repository itself is refused, and a push elsewhere (a fork) runs only the generic rules with a warning. `git push --no-verify` skips the hook; CI still scans.
+The hook runs the generic rules in `tools/public-scan.mjs`. Maintainers also set `MMK_SCAN_RULES` or `git config --global mmk.scanRules <path>` to a local `.mjs` that exports the private `RULES` in the same shape. Without that file, the hook refuses a push to this repository and warns before using only the generic rules for a fork. Keep the hook enabled. CI does not repeat the public-content scan.
 
 Pull request titles and bodies, review comments and issue comments are public too, and git hooks don't see them. Post and edit them through `node tools/gh-public.mjs <gh arguments>` instead of `gh`. Examples: `node tools/gh-public.mjs api -X PATCH repos/mmk-project/mmk-app/pulls/12 -F body=@body.md`, or `… pr create --title … --body-file body.md`. It scans everything the call would send to this repository with every rule (pending ones too, no path limits, emails checked), and only then runs `gh`. Without the local rules it sends nothing. To scan a text without posting it, use `node tools/public-scan.mjs --text <file|->`. For Claude Code sessions, `.claude/settings.json` adds a hook (`tools/gh-guard.mjs`) that refuses plain `gh api`/`gh pr`/`gh issue`/`curl` calls that would write text here. It reads the command line only, so it is a guard, not a sandbox.
 
@@ -67,12 +67,9 @@ If something public still gets through, **archive the pull request** (right side
 
 ## Tests and CI
 
-`cargo test --workspace` (the app's tests run on Windows only), `npm run test:ui` (Vitest), `npm run e2e` (Playwright).
-CI runs the parts a pull request touches; `ci-ok` is the check to require. Commit messages use Conventional Commits.
+CI runs the shared Rust suites and Vitest on GitHub-hosted Linux. A successful test job allows `ci-ok` to build and verify the Windows app. Tauri runs the frontend build and type check. The separate `merge-gate` job checks draft status, the hold label and the Conventional Commits title.
 
-Push a branch's next commit only after its last CI run has finished. A newer push cancels the run still going, and `ci-ok` fails a cancelled run (it runs even then, so that a cancelled run never counts as passed), which mails a failure for a run nobody needs.
-
-The e2e job runs in Playwright's image, named by tag and pinned by digest in `.github/workflows/ci.yml`. A Playwright update changes both with package-lock.json: `node tools/playwright-image.mjs` says when they differ, and with `--registry` it warns when the tag points at another digest now, naming it.
+Run `npm test` on Windows for the full workspace, including the desktop tests. Playwright and fixture generation are paused in CI. See [local browser tests](e2e/README.md) for the existing commands. The image checker in `tools/playwright-image.mjs` requires a workflow with a Playwright image.
 
 ## Versioning
 
