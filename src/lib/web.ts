@@ -142,10 +142,8 @@ export async function createWeb(): Promise<Backend> {
       if (scope !== scopeRevision) return
       fire('history', history)
       const cur = history.find((h) => h.current)
-      if (cur) {
-        const v = await invoke<Tail | null>('fight', { id: cur.id })
-        if (scope === scopeRevision && v) fire('meter', v)
-      }
+      const v = await invoke<Tail | null>('fight', { id: cur?.id ?? 0 })
+      if (scope === scopeRevision && v) fire('meter', v)
     } catch (e) {
       // The next reconnect tries again.
       report('web.meter')(e)

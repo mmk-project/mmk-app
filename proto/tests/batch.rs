@@ -5,7 +5,7 @@ use mmk_proto::{
 
 #[test]
 fn batch_roundtrip() {
-    assert_eq!((abi::VERSION, CONTRACT_MAJOR, CONTRACT_MINOR), (3, 3, 1));
+    assert_eq!((abi::VERSION, CONTRACT_MAJOR, CONTRACT_MINOR), (3, 3, 2));
     let field = |value| DecodedField {
         value,
         ..Default::default()

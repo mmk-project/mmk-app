@@ -155,7 +155,46 @@ fn zero(n: &usize) -> bool {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
+pub struct TargetView {
+    pub id: u64,
+    pub npc: Option<u32>,
+    pub name: Option<String>,
+    pub current: Option<String>,
+    pub maximum: Option<String>,
+    pub effects: Vec<u32>,
+}
+
+impl TargetView {
+    fn live(f: &Fights) -> Option<Self> {
+        let id = f.target?;
+        let h = f.health.get(&id).and_then(|seq| seq.back());
+        Some(Self {
+            id,
+            npc: f.roster.npc_kinds.get(&id).copied(),
+            name: f.roster.names.get(&id).cloned(),
+            current: h
+                .filter(|v| !v.unreadable)
+                .and_then(|v| v.current)
+                .map(|v| v.to_string()),
+            maximum: h.and_then(|v| v.maximum).map(|v| v.to_string()),
+            effects: f
+                .target_effects
+                .get(&id)
+                .into_iter()
+                .flatten()
+                .map(|v| v.1)
+                .collect(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct MeterView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub target: Option<TargetView>,
     // shortcut-ok(F24): live views omit this array when there are no observations.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<HealthPoint>>", optional))]
@@ -691,6 +730,11 @@ pub fn meter_view_for(
         .sum();
     let (health, health_count) = health_points(r, m, &side, true);
     MeterView {
+        target: if std::ptr::eq(e, &fights.current) {
+            TargetView::live(fights)
+        } else {
+            None
+        },
         health,
         health_count,
         id,
@@ -1027,6 +1071,65 @@ mod tests {
             maximum: None,
             unreadable: current.is_none(),
         }))
+    }
+
+    #[test]
+    fn target11_card_without_combat_or_recording() {
+        for recording in [false, true] {
+            let mut f = Fights::new(20.);
+            f.set_recording(recording);
+            let current = |f: &Fights| meter_view(f, &f.current, TICK, 6).target;
+            let select = |target| ev(E::AimChange(wire::AimChange { t: 1., target }));
+            let effect = |entity, instance| {
+                ev(E::Effect(wire::Effect {
+                    entity,
+                    instance,
+                    key: instance as u32,
+                    ..Default::default()
+                }))
+            };
+            f.event(&ev(E::TargetStatus(wire::TargetStatus {
+                entity: 9,
+                effects: vec![wire::Effect {
+                    instance: 12,
+                    key: 12,
+                    ..Default::default()
+                }],
+                gone: false,
+            })));
+            f.event(&effect(10, 13));
+            f.event(&health(0., 9, Some(77)));
+            assert!(f.event(&select(Some(9))).updated);
+            let v = current(&f).unwrap();
+            assert_eq!(v.current.as_deref(), Some("77"));
+            assert_eq!(v.effects, [12]);
+            assert!(f.event(&effect(9, 14)).updated);
+            f.event(&effect(9, 12));
+            assert_eq!(current(&f).unwrap().effects, [12, 14]);
+            assert!(
+                f.event(&ev(E::EffectEnd(wire::EffectEnd {
+                    entity: 9,
+                    instance: 12,
+                    t: 1.
+                })))
+                .updated
+            );
+            assert_eq!(current(&f).unwrap().effects, [14]);
+            f.event(&select(Some(10)));
+            assert_eq!(current(&f).unwrap().effects, [13]);
+            assert!(f.event(&health(1., 10, Some(0))).updated);
+            assert_eq!(current(&f).unwrap().current.as_deref(), Some("0"));
+            f.event(&select(None));
+            assert!(current(&f).is_none());
+            f.event(&ev(E::TargetStatus(wire::TargetStatus {
+                entity: 9,
+                effects: vec![],
+                gone: true,
+            })));
+            f.event(&select(Some(9)));
+            let v = current(&f).unwrap();
+            assert!(v.current.is_none() && v.effects.is_empty());
+        }
     }
 
     #[test]

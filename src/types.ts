@@ -119,7 +119,17 @@ export type HealthPoint = {
   unreadable: boolean
 }
 
+export type TargetView = {
+  id: number
+  npc: number | null
+  name: string | null
+  current: string | null
+  maximum: string | null
+  effects: Array<number>
+}
+
 export type MeterView = {
+  target?: TargetView
   health?: Array<HealthPoint>
   healthCount?: number
   id: number
@@ -181,6 +191,7 @@ export type Tail = {
    * This run of the app's stream ([`stream_id`]).
    */
   stream: number
+  target?: TargetView
   health?: Array<HealthPoint>
   healthCount?: number
   id: number
@@ -1213,6 +1224,7 @@ export type GameNames = {
    * Status effects whose icon the game hides (`GameData.hidden_buffs`), by key.
    */
   hiddenBuffs: Array<number>
+  debuffs: Array<number>
   /**
    * Daily and weekly missions by mission key.
    */

@@ -195,3 +195,15 @@ it('scope10 ignores a reconnect history from before a host setting change', asyn
   answers.fights = []
   expect(history).not.toHaveBeenCalled()
 })
+
+it('target11 restores the live target even before a fight starts on reconnect', async () => {
+  const web = await createWeb()
+  const meter = vi.fn()
+  await web.listen('meter', meter)
+  answers.fights = []
+  answers.fight = { target: { id: 42 } }
+  FakeSource.last.emit('error')
+  FakeSource.last.emit('open')
+  await vi.waitFor(() => expect(meter).toHaveBeenCalledWith(answers.fight))
+  delete answers.fight
+})

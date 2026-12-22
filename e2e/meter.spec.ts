@@ -205,3 +205,41 @@ test('combat rows scale at both short-edge limits and portrait tablet stacks the
     }
   }
 })
+
+test('target11_card follows only live target changes and clears without a fight', async ({ page }) => {
+  await open(page)
+  const send = async (id: number | null, current: string | null = null, maximum: string | null = null) =>
+    page.evaluate(({id,current,maximum}) => {
+      const w=window as unknown as {__fixtureEmit:(event:string,value:unknown)=>void}
+      w.__fixtureEmit('meter',{stream: 3, id: 100, start:0, duration:0, step:1,total:0,hits:0,actors:[],timeline:[],hitTimeline:[],breaks:[],actorCount:0,crits:0,dps:0,breaksLeftOut:0,zone:null,
+        target: id == null ? undefined : {id,npc:null,name:'Target '+id,current,maximum,effects:[12,13]}})
+    }, {id,current,maximum})
+  await page.evaluate(async () => {
+    const path = '/src/stores/names.ts'
+    const { useNamesStore } = await import(/* @vite-ignore */ path)
+    const n = useNamesStore()
+    n.names = { ...n.names, debuffs: [13], buffs: {12:'Shield',13:'Poison'} }
+  })
+  const card=page.getByTestId('current-target')
+  await expect(card).toHaveCount(0)
+  await send(1,'50','100')
+  await expect(card).toContainText('Target 1')
+  await expect(card).toContainText('50%')
+  await expect(card.getByRole('button')).toHaveCount(2)
+  await expect(card.getByRole('button').first()).toHaveAccessibleName('Poison')
+  const layout = await card.evaluate(el => {
+    const detail = el.previousElementSibling!.getBoundingClientRect()
+    const box = el.getBoundingClientRect()
+    return innerWidth < innerHeight ? box.top >= detail.bottom : box.left >= detail.right
+  })
+  expect(layout).toBe(true)
+  await card.getByRole('button').first().click()
+  await expect(card.getByRole('tooltip')).toHaveText('Poison')
+  await send(2,'9007199254740993')
+  await expect(card).toContainText('Target 2')
+  await expect(card).not.toContainText('%')
+  await send(2,'0','100')
+  await expect(card).toContainText('0%')
+  await send(null)
+  await expect(card).toHaveCount(0)
+})
