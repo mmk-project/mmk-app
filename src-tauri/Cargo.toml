@@ -20,6 +20,8 @@ tauri-build = { version = "2", features = [] }
 
 # TypeScript declarations of what the app sends, made in tests (src/types_ts.rs).
 [dev-dependencies]
+# Independent tag checks on original recordings in the local migration test.
+prost = "0.14"
 # Test support and generated inputs for the rebuild's oracle tests (spec/README.md).
 proptest = { version = "1", default-features = false, features = ["std"] }
 mmk-testkit = { path = "../testkit" }

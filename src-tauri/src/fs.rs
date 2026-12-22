@@ -108,6 +108,11 @@ impl<T> std::ops::DerefMut for LockGuard<'_, T> {
 /// the last to finish is what is kept, whole. Its content is flushed to the disk before it takes the file's place,
 /// so a power cut right after does not leave an empty file in its place.
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    replace(staged(path, data)?, path)
+}
+
+/// A synced sibling file that can be checked before committing a write.
+pub(crate) fn staged(path: &Path, data: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
     use std::io::Write;
     no_lock_held(path);
     let dir = match path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -125,6 +130,10 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
         .tempfile_in(dir)?;
     tmp.write_all(data)?;
     tmp.as_file().sync_all()?;
+    Ok(tmp)
+}
+
+pub(crate) fn replace(tmp: tempfile::NamedTempFile, path: &Path) -> std::io::Result<()> {
     // Closed before the move, and moved with std's rename rather than tempfile's persist: on Windows both start with
     // MoveFileEx, which is refused (access denied) while the file is open elsewhere, e.g. read by another thread or
     // being replaced by another writer; std's rename then replaces it with POSIX semantics (FileRenameInfoEx), which

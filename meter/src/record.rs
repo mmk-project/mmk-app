@@ -11,6 +11,9 @@ use mmk_proto::Message;
 use mmk_proto::wire::{self, ActorKind, event::Kind};
 use std::collections::HashSet;
 
+mod import;
+pub use import::import_v2;
+
 /// Version of the encoding of snapshots and events (1 was the core's own records; 3: contract 1.22 moved what a hit
 /// came from out of `Hit.skill`, so records of 2 would read every hit as of no skill).
 /// (Format counter, not a release version: CONTRIBUTING.md.)
