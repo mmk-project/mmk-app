@@ -168,21 +168,21 @@ const BOX = 'shrink-0 size-4 grid place-items-center rounded-sm border-2 border-
 </script>
 
 <template>
-  <div flex flex-col min-h-0 class="@container">
-    <!-- Sideways on a phone, the search and the filters share a line to leave room for rows. -->
-    <div flex flex-row flex-wrap items-center gap-1 px-2 py-1 text-xs>
-      <div flex items-center gap-1 flex-1 min-w-24>
-        <input v-model="query" type="search" class="field" flex-1 min-w-0 py-0.5 :placeholder="t('analysis.searchPlaceholder')" :aria-label="t('analysis.searchPlaceholder')" />
-        <Select v-if="jobs.length > 2" v-model="job" :options="jobs" :label="t('analysis.job')" shrink-0 py-0.5 text-xs />
-      </div>
-      <div flex flex-wrap items-center gap-x-3 gap-y-1.5>
-        <div role="group" :aria-label="t('analysis.type')" flex gap-0.5 p-0.5 rounded-lg border border-line bg-bg>
-          <button v-for="[k, label] in KINDS" :key="k" type="button" :class="SEG" :aria-pressed="kind === k" @click="kind = k">
-            {{ t(label) }}<span ml-1 opacity-60 font-mono>{{ counts[k] }}</span>
-          </button>
-        </div>
+  <!-- Sideways on a phone, the search and the filters share a line to leave room for rows. -->
+  <div flex flex-row flex-wrap items-center gap-1 px-2 py-1 text-xs>
+    <div flex items-center gap-1 flex-1 min-w-24>
+      <input v-model="query" type="search" class="field" flex-1 min-w-0 py-0.5 :placeholder="t('analysis.searchPlaceholder')" :aria-label="t('analysis.searchPlaceholder')" />
+      <Select v-if="jobs.length > 2" v-model="job" :options="jobs" :label="t('analysis.job')" shrink-0 py-0.5 text-xs />
+    </div>
+    <div flex flex-wrap items-center gap-x-3 gap-y-1.5>
+      <div role="group" :aria-label="t('analysis.type')" flex gap-0.5 p-0.5 rounded-lg border border-line bg-bg>
+        <button v-for="[k, label] in KINDS" :key="k" type="button" :class="SEG" :aria-pressed="kind === k" @click="kind = k">
+          {{ t(label) }}<span ml-1 inline-block text-right opacity-60 font-mono class="min-w-[2ch]">{{ counts[k] }}</span>
+        </button>
       </div>
     </div>
+  </div>
+  <div data-ranking :aria-label="t('meter.damageRanking')" class="ranking-scroll" overflow-auto>
     <table ref="table" w-full table-fixed text-xs class="border-separate border-spacing-0">
       <thead>
         <tr text-muted>
@@ -266,6 +266,7 @@ const BOX = 'shrink-0 size-4 grid place-items-center rounded-sm border-2 border-
         </tr>
       </tbody>
     </table>
-    <button v-if="small.length" type="button" class="btn-ghost" self-center py-1.5 text-xs @click="hideSmall = false">{{ t('analysis.moreUnder1', { n: small.length }) }}</button>
+    <button v-if="small.length" type="button" class="btn-ghost" block mx-auto py-1.5 text-xs @click="hideSmall = false">{{ t('analysis.moreUnder1', { n: small.length }) }}</button>
+    <slot />
   </div>
 </template>

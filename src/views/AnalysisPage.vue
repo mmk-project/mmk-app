@@ -6,6 +6,7 @@ import { useTabSwipe } from '@/lib/tabSwipe'
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
 import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import RankingPanel from '@/components/RankingPanel.vue'
 import RosterTable from '@/components/analysis/RosterTable.vue'
 import HitCauses from '@/components/analysis/HitCauses.vue'
 import SkillBars from '@/components/analysis/SkillBars.vue'
@@ -355,12 +356,13 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
         </div>
       </section>
 
-      <section v-if="tab === 'trend'" class="card" flex flex-col min-w-0 overflow-hidden>
-        <div data-ranking :aria-label="t('meter.damageRanking')" overflow-auto min-h-0 flex-1>
-          <RosterTable v-model:focus="whoId" v-model:compare="compareIds" :fight="fight" :list="rows" :side="side" :span="span" :secs="selectedSeconds(fight, span) || 1" />
-          <p v-if="leftOut.actors" class="hint" px-2 py-1 data-left-out>{{ t('analysis.actorsLeftOut', { n: fmt(leftOut.actors) }) }}</p>
-        </div>
-      </section>
+      <RankingPanel v-if="tab === 'trend'" page="analysis">
+        <section class="card @container" overflow-hidden>
+          <RosterTable v-model:focus="whoId" v-model:compare="compareIds" :fight="fight" :list="rows" :side="side" :span="span" :secs="selectedSeconds(fight, span) || 1">
+            <p v-if="leftOut.actors" class="hint" px-2 py-1 data-left-out>{{ t('analysis.actorsLeftOut', { n: fmt(leftOut.actors) }) }}</p>
+          </RosterTable>
+        </section>
+      </RankingPanel>
       <section v-if="tab === 'trend'" class="card" flex flex-col min-w-0 overflow-hidden>
         <div class="card-head" shrink-0>
           <h2 class="card-title truncate">{{ who ? t('meter.ownerSkills', { name: who.name }) : t('meter.teamSkillBreakdown') }}</h2>

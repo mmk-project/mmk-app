@@ -5,37 +5,43 @@
   color-scheme: dark;
   --combat-row: clamp(calc(var(--spacing) * 6.3), 4.32dvmin, calc(var(--spacing) * 8.775));
 }
+/* The shared ranking header is one text-xs line, its vertical padding and bottom border. */
+.ranking-scroll {
+  --heading: calc(var(--spacing) * 6 + 1px);
+  height: calc(var(--heading) + (var(--rank-rows) + var(--team-rows, 0)) * var(--combat-row));
+}
+:root[data-short] .ranking-scroll { --heading: calc(var(--spacing) * 5 + 1px); }
+.ranking-scroll[data-ranking] { --team-rows: 1; }
+
 /* Keep the target slot independent of its contents. Only live views reserve it. */
 .combat-panels {
   display: grid;
   gap: calc(var(--spacing) * 2);
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto calc(var(--spacing) * 48) minmax(calc(var(--spacing) * 40), 1fr);
+  grid-template-rows: max-content calc(var(--spacing) * 48) minmax(calc(var(--spacing) * 40), 1fr);
 }
 .combat-panels:has(.combat-target) {
-  grid-template-rows: auto calc(var(--spacing) * 48) calc(var(--spacing) * 44) minmax(calc(var(--spacing) * 40), 1fr);
+  grid-template-rows: max-content calc(var(--spacing) * 48) calc(var(--spacing) * 44) minmax(calc(var(--spacing) * 40), 1fr);
 }
 .combat-plot { grid-row: 2; }
 .combat-target { grid-row: 3; }
 .combat-skills { grid-row: -2; }
-.combat-split { display: none; }
 @container (min-width: 36rem) {
   .combat-panels:has(.combat-target) {
     grid-template-columns: minmax(0, 1fr) calc(var(--spacing) * 52);
-    grid-template-rows: auto calc(var(--spacing) * 48) minmax(calc(var(--spacing) * 40), 1fr);
+    grid-template-rows: max-content calc(var(--spacing) * 48) minmax(calc(var(--spacing) * 40), 1fr);
   }
   .combat-ranking, .combat-skills { grid-column: 1 / -1; }
   .combat-target { grid-area: 2 / 2; }
   @media (orientation: landscape) {
     .combat-panels, .combat-panels:has(.combat-target) {
       grid-template-columns: minmax(0, 8fr) minmax(0, 7fr);
-      grid-template-rows: minmax(calc(var(--spacing) * 37.5), var(--top-share)) minmax(calc(var(--spacing) * 44), var(--bottom-share));
+      grid-template-rows: max-content minmax(calc(var(--spacing) * 44), 1fr);
     }
     .combat-ranking { grid-area: 1 / 1; }
     .combat-plot { grid-area: 1 / 2; }
     .combat-target { grid-area: 2 / 2; justify-self: end; width: calc(var(--spacing) * 52); }
     .combat-panels:has(.combat-target) .combat-skills { margin-right: calc(var(--spacing) * 54); }
-    .combat-split { display: grid; grid-area: 1 / 1 / 2 / -1; align-self: end; transform: translateY(calc(50% + var(--spacing))); }
   }
 }
 .hit-layout {
@@ -44,13 +50,13 @@
 }
 .analysis-trend {
   display: grid;
-  grid-template-rows: minmax(calc(var(--spacing) * 60), 2fr) minmax(calc(var(--spacing) * 40), 1fr) minmax(calc(var(--spacing) * 28), 1fr);
+  grid-template-rows: minmax(calc(var(--spacing) * 60), 2fr) max-content minmax(calc(var(--spacing) * 28), 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
 @media (orientation: landscape) {
   @container (min-width: 44rem) {
     .analysis-trend {
-      grid-template-rows: minmax(calc(var(--spacing) * 36), 1fr) minmax(calc(var(--spacing) * 28), 1fr);
+      grid-template-rows: max-content minmax(calc(var(--spacing) * 28), 1fr);
       grid-template-columns: minmax(calc(var(--spacing) * 86), 2fr) minmax(0, 3fr);
     }
     .analysis-trend > .analysis-main {

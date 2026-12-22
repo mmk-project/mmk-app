@@ -540,3 +540,17 @@ for (const source of ['pet', 'rewind', 'sparse', 'range', 'minute', 'zero'] as c
     if (source !== 'range') await expect(page.locator('[data-hit-next]')).toBeDisabled()
   })
 }
+
+test('ranking height stays fixed when a search leaves fewer than four actors', async ({ page }) => {
+  await open(page, { fights: [BOSS] })
+  await show(page, BOSS)
+  await toAnalysis(page)
+  const search = page.getByRole('searchbox')
+  const card = page.locator('.card:has([data-ranking])')
+  const before = (await card.boundingBox())!.height
+  await search.fill('no such player')
+  await expect(card.locator('tr[data-amount]')).toHaveCount(0)
+  expect((await card.boundingBox())!.height).toBe(before)
+  await search.fill('')
+  await expect(card.locator('tr[data-amount]').nth(4)).toBeAttached()
+})

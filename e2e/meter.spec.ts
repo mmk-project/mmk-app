@@ -313,3 +313,51 @@ test('target follows the available width on desktop, tablet and mobile', async (
     }
   }
 })
+
+test('ranking height starts at four actors, then remembers each page independently', async ({ page }) => {
+  await open(page, { fights: [BOSS] })
+  await show(page, BOSS)
+  const rows = page.locator('main tr[data-amount]:has([data-actor])')
+  const handle = page.getByRole('separator', { name: L('meter.resizeHint') })
+  async function check(count: number) {
+    await rows.nth(count).waitFor()
+    await settle(page)
+    const gap = await rows.nth(count - 1).evaluate(row =>
+      row.closest('.card')!.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom)
+    expect(Math.abs(gap), count + ' complete actors plus header and optional team').toBeLessThan(2)
+  }
+  async function drag(by: number) {
+    await handle.scrollIntoViewIfNeeded()
+    const { x, y, width, height } = (await handle.boundingBox())!
+    const line = (await rows.first().boundingBox())!.height
+    await page.mouse.move(x + width / 2, y + height / 2)
+    await page.mouse.down()
+    await page.mouse.move(x + width / 2, y + height / 2 + line * by, { steps: 6 })
+    await page.mouse.up()
+    await settle(page)
+  }
+  await check(4)
+  await drag(2)
+  await check(6)
+  await toAnalysis(page)
+  await check(4)
+  await drag(-1)
+  await check(3)
+  await page.evaluate(() => { location.hash = '#/' })
+  await page.locator('.combat-ranking').waitFor()
+  await check(6)
+  await page.reload()
+  await show(page, BOSS)
+  await check(6)
+  await page.keyboard.press('Control+-')
+  await check(6)
+  await toAnalysis(page)
+  await check(3)
+  await handle.dblclick()
+  await check(4)
+  await page.evaluate(() => { location.hash = '#/' })
+  await page.locator('.combat-ranking').waitFor()
+  await check(6)
+  await handle.dblclick()
+  await check(4)
+})

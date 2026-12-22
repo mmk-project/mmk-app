@@ -69,9 +69,9 @@ const COL = {
 </script>
 
 <template>
-  <div class="card @container" flex flex-col overflow-hidden>
+  <div class="card @container" relative overflow-hidden>
     <!-- The header stays on top while the rows scroll; its own table, so the columns are fixed widths. -->
-    <table ref="table" :aria-label="[t('meter.damageRanking'), count].join(' ')" block overflow-auto w-full text-xs max-sm:max-h-96 short:max-h-60 class="border-separate border-spacing-0">
+    <table ref="table" :aria-label="[t('meter.damageRanking'), count].join(' ')" block overflow-auto w-full text-xs class="ranking-scroll border-separate border-spacing-0">
       <thead sticky top-0 z-1 table w-full table-fixed bg-panel>
         <tr text-muted text-left>
           <th :class="[TH, COL.rank]" :style="widths.rank" data-col="rank">#</th>
@@ -119,6 +119,6 @@ const COL = {
         </tr>
       </tbody>
     </table>
-    <p v-if="!rows.length" class="empty">{{ t('meter.waitingData') }}</p>
+    <p v-if="!rows.length" class="empty" absolute inset-0 grid place-items-center pointer-events-none>{{ t('meter.waitingData') }}</p>
   </div>
 </template>
