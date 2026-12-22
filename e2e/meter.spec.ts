@@ -217,7 +217,7 @@ test('target card stays put and floats the active effect above a scrollable list
   const send = (id: number | null, current: string | null = null, maximum: string | null = null, count = 2) =>
     page.evaluate(({ id, current, maximum, count }) => {
       const w = window as unknown as { __fixtureEmit: (event: string, value: unknown) => void }
-      const effects = Array.from({ length: count }, (_, i) => 12 + i)
+      const effects = Array.from({ length: count }, (_, i) => ({ key: 12 + i, instance: String(i), timer: null }))
       w.__fixtureEmit('meter', { stream: 3, id: 100, start: 0, duration: 0, step: 1, total: 0, hits: 0, actors: [], timeline: [], hitTimeline: [], breaks: [], actorCount: 0, crits: 0, dps: 0, breaksLeftOut: 0, zone: null,
         target: id == null ? undefined : { id, npc: null, name: 'Target ' + id, current, maximum, effects } })
     }, { id, current, maximum, count })
@@ -239,6 +239,7 @@ test('target card stays put and floats the active effect above a scrollable list
   const frame = await card.boundingBox()
   await send(1, '50', '100')
   await expect(card).toContainText('Target 1')
+  await expect(card.locator('svg[aria-hidden=true]')).toBeVisible({ timeout: 1000 })
   await expect(card).toContainText('50%')
   await expect(card.getByRole('button')).toHaveCount(2)
   await expect(icon).toHaveAccessibleName('Poison')
@@ -299,6 +300,51 @@ test('target card stays put and floats the active effect above a scrollable list
   expect(await detail.boundingBox()).toEqual(initial)
   await show(page, DUNGEON)
   await expect(card).toHaveCount(0)
+})
+
+test('target countdown shades only elapsed time and keeps same-name effects independent', async ({ page, hasTouch }) => {
+  await open(page)
+  const send = (phase: 'start' | 'refresh' | 'end') => page.evaluate(phase => {
+    const w = window as unknown as { __fixtureEmit: (event: string, value: unknown) => void }
+    const now = Date.now() / 1000
+    const effects = [
+      { key: 12, instance: 'a', timer: { duration: 80, expires: now + (phase === 'refresh' ? 80 : 60) } },
+      { key: 12, instance: 'b', timer: { duration: 80, expires: now + 40 } },
+      { key: 13, instance: 'c', timer: { duration: 80, expires: now + 20 } },
+      { key: 14, instance: 'd', timer: null },
+    ]
+    w.__fixtureEmit('meter', { stream: 3, id: 100, start: 0, duration: 0, step: 1, total: 0, hits: 0, actors: [], timeline: [], hitTimeline: [], breaks: [], actorCount: 0, crits: 0, dps: 0, breaksLeftOut: 0, zone: null,
+      target: { id: 2, npc: null, name: 'Target', current: null, maximum: null, effects: phase === 'end' ? effects.slice(3) : effects } })
+  }, phase)
+  await send('start')
+  const card = page.getByTestId('current-target')
+  const masks = card.locator('[data-countdown]')
+  await expect(masks).toHaveCount(3, { timeout: 2500 })
+  const fractions = () => masks.evaluateAll(els => els.map(el => {
+    const r = el.getBoundingClientRect()
+    const button = el.parentElement!
+    const style = getComputedStyle(el)
+    return { covered: r.height / button.clientHeight, top: r.top - button.getBoundingClientRect().top - button.clientTop,
+      color: style.backgroundColor, events: style.pointerEvents }
+  }))
+  const before = await fractions()
+  for (const [i, f] of before.entries()) {
+    expect(f.covered).toBeCloseTo([0.25, 0.5, 0.75][i]!, 1)
+    expect(Math.abs(f.top)).toBeLessThan(1)
+    expect(['rgba(0, 0, 0, 0.5)', 'oklab(0 0 0 / 0.5)']).toContain(f.color)
+    expect(f.events).toBe('none')
+  }
+  const icon = card.getByRole('button').first()
+  if (hasTouch) await icon.tap()
+  else await icon.hover()
+  await expect(page.getByRole('tooltip')).toBeVisible()
+  await expect.poll(async () => (await fractions())[0]!.covered).toBeGreaterThan(before[0]!.covered)
+  await send('refresh')
+  await expect.poll(async () => (await fractions())[0]!.covered).toBeLessThan(0.05)
+  await expect(page.getByRole('tooltip')).toBeVisible()
+  await send('end')
+  await expect(masks).toHaveCount(0)
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
 })
 
 test('target follows the available width on desktop, tablet and mobile', async ({ page }) => {

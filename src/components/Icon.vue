@@ -7,6 +7,7 @@ const props = defineProps<{ name: GlyphName; size?: number; label?: string }>()
 <script lang="ts">
 export type GlyphName =
   | 'meter'
+  | 'target'
   | 'analysis'
   | 'hide'
   | 'settings'
@@ -50,6 +51,10 @@ type Part =
 /** 24 × 24 shapes; a `stroke` width makes a path an outline. */
 const ICONS = {
   meter: [{ d: 'M5 20v-8M10 20V7M15 20v-9M20 20V4', stroke: 2.6 }],
+  target: [
+    { d: 'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M12 1v6m0 10v6M1 12h6m10 0h6', stroke: 2 },
+    { circle: [12, 12, 2] },
+  ],
   analysis: [
     { d: 'M4 4v16h16', stroke: 2 },
     { d: 'M4 19l5-6 4 3 7-9', stroke: 2.2 },
