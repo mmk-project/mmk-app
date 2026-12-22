@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The start of the top bar: the side menu's button, then the logo (MMK's three rising bars), which is not a button.
+// The top bar and the drawer share the app's mark.
 // The button draws a window with its side column, filled while the menu's names show (components/SideNav.vue,
 // lib/sidenav.ts).
 import { useSideNav } from '@/lib/sidenav'
@@ -31,7 +31,7 @@ const nav = useSideNav()
       <span v-if="dot" absolute top-0.5 right-0.5 size-2 rounded-full bg-accent ring-2 ring-panel aria-hidden="true"></span>
     </button>
     <span flex items-center gap-2 px-1 text-base font-bold tracking-wide whitespace-nowrap>
-      <span inline-flex items-end gap-0.5 h-4 aria-hidden="true"><i w-1 h-2 rounded-xs bg-accent></i><i w-1 h-3 rounded-xs bg-accent></i><i w-1 h-4 rounded-xs bg-accent></i></span>
+      <img src="@/assets/mmk.svg?no-inline" width="25" height="25" alt="" />
       <span>MMK</span>
     </span>
   </div>
