@@ -54,16 +54,12 @@ export class Receiver {
   latest: Tail | null = null
   private waiting: Tail[] = []
 
-  reset() {
-    this.latest = null
-    this.waiting = []
-  }
-
   /** `t` joined onto the updates before it; null when it cannot be, and the whole fight is needed. */
   take(t: Tail): Tail | null {
     // The app started again: nothing we have applies.
     if (this.latest && this.latest.stream !== t.stream) {
-      this.reset()
+      this.latest = null
+      this.waiting = []
     }
     const latest = this.latest
     // A whole fight fetched while a newer one started is too late to show.

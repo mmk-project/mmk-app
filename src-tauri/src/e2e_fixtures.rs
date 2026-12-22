@@ -114,11 +114,11 @@ fn write_e2e_fixtures() {
         let id = summary.id;
         let as_id = ids.get(&id).copied().unwrap_or(id);
         let path = h.path(id).unwrap();
-        let end = replays.view(id, &path, f64::MAX, step, chart, &mmk_meter::view::DisplayScope::All).unwrap().end;
+        let end = replays.view(id, &path, f64::MAX, step, chart).unwrap().end;
         let mut frames = vec![];
         let mut at = 0.0;
         loop {
-            frames.push(replays.view(id, &path, at, step, chart, &mmk_meter::view::DisplayScope::All).unwrap());
+            frames.push(replays.view(id, &path, at, step, chart).unwrap());
             if at >= end {
                 break;
             }

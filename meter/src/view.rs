@@ -445,50 +445,6 @@ pub(crate) fn party<'a>(r: &Roster, m: &'a Fight) -> Vec<(u64, Role, &'a ActorSt
         .collect()
 }
 
-/// The host controls visibility. Scoring and recording always keep the full fight.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum DisplayScope {
-    #[default]
-    All,
-    Personal(Vec<String>),
-}
-
-pub(crate) fn visible_party<'a>(
-    r: &Roster,
-    m: &'a Fight,
-    scope: &DisplayScope,
-) -> Vec<(u64, Role, &'a ActorStats)> {
-    let mut side = party(r, m);
-    let DisplayScope::Personal(names) = scope else {
-        return side;
-    };
-    let manual = if r.self_ids.is_empty() {
-        let mut ids = r
-            .names
-            .iter()
-            .filter(|(id, name)| {
-                !r.pets.contains_key(id)
-                    && !r.companions.contains_key(id)
-                    && !r.npc_kinds.contains_key(id)
-                    && names.contains(name)
-            })
-            .map(|(&id, _)| id);
-        ids.next().filter(|_| ids.next().is_none())
-    } else {
-        None
-    };
-    let mine = |id| r.self_ids.contains(&id) || manual == Some(id);
-    side.retain_mut(|(id, role, _)| {
-        if mine(*id) {
-            *role = Role::Me;
-            true
-        } else {
-            r.pets.get(id).is_some_and(|(owner, _)| mine(*owner))
-        }
-    });
-    side
-}
-
 /// The numbers views show of a fight, in brief, for telling whether something changed them. Hits by
 /// others (e.g. on us) leave it as it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -660,20 +616,10 @@ fn health_points(
 /// `step`: seconds per timeline entry (see [`step_ticks`]); `chart`: how many of the top actors get
 /// their timeline (our own character always does).
 pub fn meter_view(fights: &Fights, e: &Fight, step: f64, chart: usize) -> MeterView {
-    meter_view_for(fights, e, step, chart, &DisplayScope::All)
-}
-
-pub fn meter_view_for(
-    fights: &Fights,
-    e: &Fight,
-    step: f64,
-    chart: usize,
-    scope: &DisplayScope,
-) -> MeterView {
     let k = step_ticks(step);
     let (id, m) = (e.id, e);
     let r = fights.roster_of(e);
-    let side = visible_party(r, m, scope);
+    let side = party(r, m);
     let dur = party_duration(m, &side);
     let total: u64 = side.iter().map(|(_, _, a)| a.total).sum();
     let ids = chart_ids(
@@ -853,26 +799,13 @@ fn group_points<T: Copy + std::ops::Add<Output = T>>(
 
 /// ``step``: seconds per point (see [``step_ticks``]).
 pub fn timeline_detail(fights: &Fights, e: &Fight, step: f64) -> TimelineDetail {
-    timeline_detail_for(fights, e, step, &DisplayScope::All)
-}
-pub fn timeline_detail_for(
-    fights: &Fights,
-    e: &Fight,
-    step: f64,
-    scope: &DisplayScope,
-) -> TimelineDetail {
-    detail_and_duration(fights, e, step, scope).0
+    detail_and_duration(fights, e, step).0
 }
 
-fn detail_and_duration(
-    fights: &Fights,
-    e: &Fight,
-    step: f64,
-    scope: &DisplayScope,
-) -> (TimelineDetail, f64) {
+fn detail_and_duration(fights: &Fights, e: &Fight, step: f64) -> (TimelineDetail, f64) {
     let k = step_ticks(step);
     let (r, m) = (fights.roster_of(e), e);
-    let side = visible_party(r, m, scope);
+    let side = party(r, m);
     let dur = party_duration(m, &side);
     let total: u64 = side.iter().map(|(_, _, a)| a.total).sum();
     let actors = side
@@ -944,16 +877,7 @@ pub fn analysis_detail(
     step: f64,
     range: Option<[f64; 2]>,
 ) -> TimelineDetail {
-    analysis_detail_for(fights, e, step, range, &DisplayScope::All)
-}
-pub fn analysis_detail_for(
-    fights: &Fights,
-    e: &Fight,
-    step: f64,
-    range: Option<[f64; 2]>,
-    scope: &DisplayScope,
-) -> TimelineDetail {
-    let (mut d, duration) = detail_and_duration(fights, e, step, scope);
+    let (mut d, duration) = detail_and_duration(fights, e, step);
     if let Some(hits) = &e.hits {
         let start = e.start.unwrap_or_default();
         d.select(hits, start, duration, range);
@@ -1002,24 +926,17 @@ pub fn restep_detail(mut d: TimelineDetail, step: f64) -> TimelineDetail {
 
 /// One fight's summary.
 pub fn summary(fights: &Fights, e: &Fight) -> FightSummary {
-    summaries_of(fights, std::iter::once(e), &DisplayScope::All).remove(0)
+    summaries_of(fights, std::iter::once(e)).remove(0)
 }
 
 pub fn summaries(fights: &Fights) -> Vec<FightSummary> {
-    summaries_for(fights, &DisplayScope::All)
-}
-pub fn summaries_for(fights: &Fights, scope: &DisplayScope) -> Vec<FightSummary> {
-    summaries_of(fights, fights.all(), scope)
+    summaries_of(fights, fights.all())
 }
 
-fn summaries_of<'a>(
-    fights: &Fights,
-    list: impl Iterator<Item = &'a Fight>,
-    scope: &DisplayScope,
-) -> Vec<FightSummary> {
+fn summaries_of<'a>(fights: &Fights, list: impl Iterator<Item = &'a Fight>) -> Vec<FightSummary> {
     list.map(|e| {
         let r = fights.roster_of(e);
-        let side = visible_party(r, e, scope);
+        let side = party(r, e);
         let top = side.first().map(|(id, _, _)| *id);
         FightSummary {
             id: e.id,
@@ -1304,56 +1221,6 @@ mod tests {
             ),
             (1, Some("me"), Some("p1"), true)
         );
-    }
-
-    #[test]
-    fn scope10_identity_and_pet_control_every_projection() {
-        let mut f = Fights::new(20.);
-        f.keep_hits();
-        for (id, name, kind, owner) in [
-            (1, "me", Kind::Self_, None),
-            (2, "other", Kind::Player, None),
-            (3, "pet", Kind::Pet, Some(1)),
-        ] {
-            f.event(&ev(E::Actor(wire::Actor {
-                id,
-                name: Some(name.into()),
-                kind: kind as i32,
-                owner,
-                pet: owner.map(|_| 30),
-                ..Default::default()
-            })));
-        }
-        for (seq, (src, amount)) in [(1, 100), (3, 20), (2, 50), (2, 30)]
-            .into_iter()
-            .enumerate()
-        {
-            let mut e = hit(seq as u64, 0.1, src, amount);
-            if let Some(E::Hit(h)) = &mut e.kind {
-                h.estimated = seq == 3;
-            }
-            f.event(&e);
-        }
-        let all = meter_view(&f, &f.current, TICK, MAX_ACTORS);
-        let scope = DisplayScope::Personal(vec!["other".into()]);
-        let personal = meter_view_for(&f, &f.current, TICK, MAX_ACTORS, &scope);
-        assert_eq!((all.total, personal.total), (200, 120));
-        assert_eq!(personal.actors.len(), 2);
-        assert_eq!(
-            analysis_detail_for(&f, &f.current, TICK, Some([0., 1.]), &scope)
-                .actors
-                .len(),
-            2
-        );
-        assert_eq!(summaries_for(&f, &scope)[0].total, 120);
-        std::sync::Arc::make_mut(&mut f.roster).self_ids.clear();
-        assert_eq!(meter_view_for(&f, &f.current, TICK, 6, &scope).total, 80);
-        assert!(visible_party(&f.roster, &f.current, &DisplayScope::Personal(vec![])).is_empty());
-        std::sync::Arc::make_mut(&mut f.roster)
-            .names
-            .insert(1, "other".into());
-        assert!(visible_party(&f.roster, &f.current, &scope).is_empty());
-        assert_eq!(meter_view(&f, &f.current, TICK, 6).total, 200);
     }
 
     #[test]

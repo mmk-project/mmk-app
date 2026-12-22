@@ -177,25 +177,6 @@ describe('the key', () => {
   })
 })
 
-it('scope10 ignores a reconnect history from before a host setting change', async () => {
-  const web = await createWeb()
-  const history = vi.fn()
-  await web.listen('history', history)
-  await web.listen('config', () => {})
-  const s = FakeSource.last
-  const count = asked.length
-  let release!: (value: unknown[]) => void
-  answers.fights = new Promise(resolve => { release = resolve })
-  s.emit('error')
-  s.emit('open')
-  await vi.waitFor(() => expect(asked.slice(count)).toContain('fights'))
-  s.emit('config')
-  release([{id: 1, total: 200}])
-  await new Promise(resolve => setTimeout(resolve, 0))
-  answers.fights = []
-  expect(history).not.toHaveBeenCalled()
-})
-
 it('target11 restores the live target even before a fight starts on reconnect', async () => {
   const web = await createWeb()
   const meter = vi.fn()

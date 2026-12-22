@@ -132,13 +132,6 @@ let picked = meter.selected !== null
 const who = computed(() => find(whoId.value))
 /** Players ticked to compare on the DPS chart. */
 const compareIds = ref<number[]>([])
-watch(() => meter.scopeVersion, () => {
-  whoId.value = null
-  picked = false
-  compareIds.value = []
-  range.value = null
-  resetDetail()
-}, { flush: 'sync' })
 watch(() => meter.view?.id, () => (compareIds.value = []))
 const chartList = computed(() => {
   if (!chart.value || chart.value === fight.value) return list.value
@@ -211,11 +204,11 @@ const hitLog = computed(() => {
 const hitNote = ref<Msg | ''>('')
 let hitsFor = ''
 watch(
-  () => [meter.scopeVersion, meter.view?.id, who.value?.id, (who.value?.parts ?? []).length] as const,
+  () => [meter.view?.id, who.value?.id, (who.value?.parts ?? []).length] as const,
   async () => {
     const v = meter.view,
       w = who.value
-    const key = v && w ? `${meter.scopeVersion}:${v.id}:${(w.parts ?? [w]).map((p) => p.id).sort((a, b) => a - b).join(',')}` : ''
+    const key = v && w ? `${v.id}:${(w.parts ?? [w]).map((p) => p.id).sort((a, b) => a - b).join(',')}` : ''
     if (key === hitsFor) return
     hitsFor = key
     savedHits.value = null

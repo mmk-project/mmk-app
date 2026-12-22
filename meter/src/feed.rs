@@ -48,11 +48,6 @@ pub struct Packed {
 }
 
 impl Feed {
-    /// Send a full update without rewinding the stream sequence.
-    pub fn invalidate(&mut self) {
-        self.of = None;
-    }
-
     /// `v` as the next update of the stream.
     pub fn pack(&mut self, mut v: MeterView) -> Packed {
         // From the last `TAIL_SECS`, and never past the last point of the update before: hits land on

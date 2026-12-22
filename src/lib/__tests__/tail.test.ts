@@ -163,12 +163,3 @@ it('pads a returning player with all six hit counters', () => {
   const joined = joinTail({ ...whole, actors: [a] }, tail({ actors: [a] }))!
   expect(joined.actors[0]!.hitTimeline).toEqual([[1,0,1,1,0,1],[0,0,0,0,0,0],[1,0,1,1,0,1]])
 })
-
-it('scope10 discards the previous complete view and pending deltas', () => {
-  const r = new Receiver()
-  r.take(whole)
-  r.reset()
-  expect(r.take(tail({}))).toBeNull()
-  r.reset()
-  expect(r.take(view({ seq: 5, actors: [actor(1, [])] }))?.actors.map(a => a.id)).toEqual([1])
-})

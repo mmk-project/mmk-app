@@ -211,10 +211,9 @@ impl Replays {
         at: f64,
         step: f64,
         chart: usize,
-        scope: &view::DisplayScope,
     ) -> Result<ReplayFrame, String> {
         self.with(id, path, at, |p| ReplayFrame {
-            view: view::meter_view_for(&p.fights, &p.fights.current, step, chart, scope),
+            view: view::meter_view(&p.fights, &p.fights.current, step, chart),
             at: at.clamp(0.0, p.end()),
             end: p.end(),
         })
@@ -228,10 +227,9 @@ impl Replays {
         at: f64,
         step: f64,
         range: Option<[f64; 2]>,
-        scope: &view::DisplayScope,
     ) -> Result<TimelineDetail, String> {
         self.with(id, path, at, |p| {
-            view::analysis_detail_for(&p.fights, &p.fights.current, step, range, scope)
+            view::analysis_detail(&p.fights, &p.fights.current, step, range)
         })
     }
 
@@ -386,10 +384,8 @@ mod tests {
             let id = i as u32;
             let at = |at: f64| {
                 (
-                    r.view(id, path, at, 1.0, 6, &view::DisplayScope::All)
-                        .unwrap(),
-                    r.detail(id, path, at, 1.0, None, &view::DisplayScope::All)
-                        .unwrap(),
+                    r.view(id, path, at, 1.0, 6).unwrap(),
+                    r.detail(id, path, at, 1.0, None).unwrap(),
                 )
             };
             let (mut a, c) = at(p.end);

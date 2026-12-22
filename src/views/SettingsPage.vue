@@ -548,9 +548,6 @@ onMounted(async () => {
             :label="t('settings.fights.keep')"
           />
         </SettingRow>
-        <SettingRow v-if="!remote" :title="t('settings.fights.estimateTeammateDps')" :hint="t('settings.fights.estimateTeammateDpsHint')" toggle>
-          <Toggle v-model="form.estimateTeammateDps" />
-        </SettingRow>
         <SettingRow :title="t('settings.fights.recordField')" :hint="t('settings.fights.recordFieldHint')" toggle>
           <Toggle v-model="form.recordFields" />
         </SettingRow>

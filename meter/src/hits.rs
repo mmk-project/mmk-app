@@ -109,23 +109,6 @@ pub fn hit_log(
     who: &HashSet<u64>,
     game: Option<&wire::GameData>,
 ) -> Result<HitLog, String> {
-    hit_log_for(
-        snapshot,
-        events,
-        idle,
-        who,
-        game,
-        &crate::view::DisplayScope::All,
-    )
-}
-pub fn hit_log_for(
-    snapshot: &[u8],
-    events: &[u8],
-    idle: f64,
-    who: &HashSet<u64>,
-    game: Option<&wire::GameData>,
-    scope: &crate::view::DisplayScope,
-) -> Result<HitLog, String> {
     let mut f = Fights::new(idle);
     f.keep_hits();
     let snapshot = record::decode(snapshot)?;
@@ -219,10 +202,6 @@ pub fn hit_log_for(
         if who.remove(&old) {
             who.insert(new);
         }
-    }
-    if matches!(scope, crate::view::DisplayScope::Personal(_)) {
-        let allowed = crate::view::visible_party(f.roster_of(fight), fight, scope);
-        who.retain(|id| allowed.iter().any(|a| a.0 == *id));
     }
     let log = fight.hits.as_deref().unwrap_or_default();
     let tables = game.and_then(|g| g.calc.as_ref()).map(CalcData::from);
@@ -446,25 +425,6 @@ mod tests {
         record::encode(evs)
     }
 
-    #[test]
-    fn scope10_explicit_id_does_not_bypass_host() {
-        let b = bytes(&[hit(1, 10., 1, 5, 50, 0, 0)]);
-        let who = HashSet::from([1]);
-        assert_eq!(hit_log(&[], &b, 20., &who, None).unwrap().hits.len(), 1);
-        assert!(
-            hit_log_for(
-                &[],
-                &b,
-                20.,
-                &who,
-                None,
-                &crate::view::DisplayScope::Personal(vec![])
-            )
-            .unwrap()
-            .hits
-            .is_empty()
-        );
-    }
     #[test]
     fn saved_hits_keep_the_timing_of_id_changes() {
         let evs = [

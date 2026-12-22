@@ -660,7 +660,6 @@ export type Config = {
    * Also record fights in open-world fields.
    */
   recordFields: boolean
-  estimateTeammateDps: boolean
   /**
    * Keep a .pcap of every live capture (for checking results afterwards). Off until turned on: a raw capture holds
    * other players' data. `MMK_SAVE_CAPTURES` holds it ([`Config::saves_captures`]).
@@ -2790,7 +2789,6 @@ export const DEFAULT_CONFIG: Config = {
   gpuAcceleration: false,
   historyDays: 30,
   recordFields: false,
-  estimateTeammateDps: false,
   saveCaptures: false,
   captureLimitBy: 'days',
   captureDays: 7,

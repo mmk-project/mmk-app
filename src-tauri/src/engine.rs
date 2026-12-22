@@ -10,7 +10,7 @@
 use crate::mmk_core::{self, Core, Requests};
 use crate::msg::Msg;
 use crate::pcap::{self as pcapfile, LINKTYPE_ETHERNET};
-use mmk_meter::view::{meter_view_for, summaries_for, unix_now};
+use mmk_meter::view::{meter_view, summaries, unix_now};
 use mmk_proto::Message;
 use mmk_proto::wire::{self, request};
 use parking_lot::Mutex;
@@ -153,7 +153,6 @@ pub struct Engine {
     pub step_ms: Arc<AtomicU32>,
     /// How many of the top actors the live chart draws (Config::chart_actors).
     pub chart_actors: Arc<AtomicU32>,
-    scope_dirty: Arc<AtomicBool>,
     running: Mutex<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
     pub status: Arc<Mutex<Status>>,
     /// Who-is-who kept from the last run, until the core has it.
@@ -498,19 +497,6 @@ impl Engine {
         &self.store
     }
 
-    pub fn refresh_scope(&self, app: &AppHandle) {
-        crate::web::reset_meter(app);
-        self.scope_dirty.store(true, Ordering::Release);
-        // The capture loop may be stopped while the overlay still shows a ranking.
-        if crate::overlay::meter_wanted(app) {
-            let scope = app.state::<crate::App>().combat_scope();
-            let (step, actors) = self.chart();
-            let tracker = self.tracker.lock();
-            let v = meter_view_for(&tracker.fights, &tracker.fights.current, step, actors, &scope);
-            drop(tracker);
-            crate::overlay::meter(app, &v);
-        }
-    }
     /// The chart's resolution (seconds a point) and how many actors it draws.
     pub fn chart(&self) -> (f64, usize) {
         chart(&self.step_ms, &self.chart_actors)
@@ -533,7 +519,6 @@ impl Engine {
             tracker: Arc::new(Mutex::new(tracker)),
             throttle: Arc::new(AtomicBool::new(true)),
             step_ms: Arc::new(AtomicU32::new(1000)),
-            scope_dirty: Arc::new(AtomicBool::new(false)),
             chart_actors: Arc::new(AtomicU32::new(mmk_meter::view::TIMELINE_ACTORS as u32)),
             running: Mutex::new(None),
             status: Arc::new(Mutex::new(Status {
@@ -632,7 +617,6 @@ impl Engine {
             throttle: self.throttle.clone(),
             step_ms: self.step_ms.clone(),
             chart_actors: self.chart_actors.clone(),
-            scope_dirty: self.scope_dirty.clone(),
             status: self.status.clone(),
             port,
             resume: self.resume.clone(),
@@ -655,7 +639,6 @@ struct Ctx {
     throttle: Arc<AtomicBool>,
     step_ms: Arc<AtomicU32>,
     chart_actors: Arc<AtomicU32>,
-    scope_dirty: Arc<AtomicBool>,
     status: Arc<Mutex<Status>>,
     port: u16,
     resume: Arc<Mutex<Option<wire::Resume>>>,
@@ -1228,10 +1211,6 @@ impl Ctx {
             }
             let history = self.store.lock().history();
             history.tick();
-            if self.scope_dirty.swap(false, Ordering::AcqRel) {
-                dirty = true;
-                history_dirty = true;
-            }
             // The meter is made only for someone to show it (the window, web clients, the ranking window); it
             // waits until then. Saved fights played again are asked for by each viewer, not sent from here.
             let show =
@@ -1239,24 +1218,12 @@ impl Ctx {
             if (show || history_dirty)
                 && (!self.throttle.load(Ordering::Relaxed) || last_emit.elapsed() >= EMIT_MIN)
             {
-                let scope = self.app.state::<crate::App>().combat_scope();
                 let tracker = self.tracker.lock();
                 let (step, actors) = chart(&self.step_ms, &self.chart_actors);
-                let v = show.then(|| {
-                    meter_view_for(
-                        &tracker.fights,
-                        &tracker.fights.current,
-                        step,
-                        actors,
-                        &scope,
-                    )
-                });
-                let hist = history_dirty
-                    .then(|| history.summaries_for(summaries_for(&tracker.fights, &scope), &scope));
+                let v = show
+                    .then(|| meter_view(&tracker.fights, &tracker.fights.current, step, actors));
+                let hist = history_dirty.then(|| history.summaries(summaries(&tracker.fights)));
                 drop(tracker);
-                if self.scope_dirty.load(Ordering::Acquire) {
-                    continue;
-                }
                 if let Some(v) = v {
                     crate::web::emit_meter(&self.app, v);
                     dirty = false;
@@ -1351,10 +1318,9 @@ impl Ctx {
             kind: Some(wire::event::Kind::AimChange(wire::AimChange::default())),
         });
         if cleared.updated {
-            let scope = self.app.state::<crate::App>().combat_scope();
             let tracker = self.tracker.lock();
             let (step, actors) = chart(&self.step_ms, &self.chart_actors);
-            let view = meter_view_for(&tracker.fights, &tracker.fights.current, step, actors, &scope);
+            let view = meter_view(&tracker.fights, &tracker.fights.current, step, actors);
             drop(tracker);
             crate::web::emit_meter(&self.app, view);
         }
