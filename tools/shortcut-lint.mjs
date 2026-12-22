@@ -27,7 +27,7 @@ const WAIVER = /shortcut-ok\(([A-Z]\d+)\):\s*\S/
 
 /** Where each kind of file is checked for A2: product code only. */
 const A2_SKIP = [
-  /(^|\/)(locales|dev|__tests__|e2e|fixtures|tools|ops|docs|extensions|cli|tests|benches|node_modules|target|dist)\//,
+  /(^|\/)(locales|dev|__tests__|e2e|fixtures|tools|ops|docs|cli|tests|benches|node_modules|target|dist)\//,
   /(^|\/)src\/types\.ts$/,
   /\.(test|spec)\.[tj]s$/,
   /(^|\/)build\.rs$/,

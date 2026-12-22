@@ -25,7 +25,6 @@ import {
 import PROGRESS_NOW from '@/dev/progress-now.json'
 import type { Backend } from '@/lib/backend'
 import { UI_COMMIT } from '@/lib/build'
-import { TABLES } from '@/lib/localeText'
 import { DEFAULT_CONFIG } from '@/types'
 import type {
   AlterStationState,
@@ -58,7 +57,8 @@ import type {
 // Real progress and names copied from an install (src/dev/local/, never committed), for previews; else the samples.
 const local = import.meta.glob<{ default: unknown }>('./local/*.json', { eager: true })
 // Real guild chat (src/dev/local/chat.json: `{ guilds, lines }`, as the two answers of the backend): shown in place of the samples.
-const LOCAL_CHAT = local['./local/chat.json']?.default as { guilds: ChatGuilds; lines: Record<string, ChatLine[]> } | undefined
+const LOCAL_CHAT = local['./local/chat.json']?.default as
+  { guilds: ChatGuilds; lines: Record<string, ChatLine[]> } | undefined
 const LOCAL_PROGRESS = local['./local/progress.json']?.default as Progress | undefined
 const LOCAL_NAMES = local['./local/names.json']?.default as Partial<GameNames> | undefined
 // Our character as an install saw it (src/dev/local/character.json): shown in place of the sample.
@@ -157,7 +157,6 @@ export async function createFixture(): Promise<Backend> {
     deviceDescription: 'Fixture',
     saveCaptures: false,
     webAdmin: params.has('hostSettings'),
-    extensions: true,
     // The panels over the game (#/overlay/stage): all on (`overlayAll`), or those listed (`overlayOn=meter,altering`);
     // the minimap with everything it can mark, or as it comes (`minimapOn`: chests and orbs off).
     overlay: overlayFixture(),
@@ -222,38 +221,6 @@ export async function createFixture(): Promise<Backend> {
   const commands: Partial<Record<Command, (args: Record<string, unknown>) => unknown>> = {
     get_config: () => config,
     web_role: () => params.has('hostSettings'),
-    // One made-up extension, for the settings' extension tab.
-    extensions: () => [
-      {
-        id: 'sample-ext',
-        // What it shows is keys of its texts (manifest.json `locales`), in each of the app's languages.
-        name: 'name',
-        version: '0.1.1',
-        description: 'description',
-        source: 'C:\\Users\\player\\AppData\\Local\\net.lightouch.mmk\\extensions\\sample-ext.zip',
-        ui: null,
-        enabled: true,
-        hooks: [
-          { key: 'sample-ext/a1', kind: 'preprocessor', name: 'a1', description: 'a1.about' },
-          { key: 'sample-ext/a2', kind: 'preprocessor', name: 'a2', description: '' },
-          { key: 'sample-ext/m1', kind: 'middleware', name: 'm1', description: '' },
-        ],
-        error: null,
-        locales: Object.fromEntries(
-          Object.keys(TABLES).map((l) => [
-            l,
-            {
-              name: `Sample Extension (${l})`,
-              description: `Sample Extension: provides extra features for MMK (${l})`,
-              a1: `Sample handler 1 (${l})`,
-              'a1.about': `Sample handler for event 1 (${l})`,
-              a2: `Sample handler 2 with a longer name (${l})`,
-              m1: `Sample middleware (${l})`,
-            },
-          ]),
-        ),
-      },
-    ],
     set_config: ({ changes }) => {
       config = { ...config, ...(changes as Partial<Config>) }
       return config
@@ -298,8 +265,6 @@ export async function createFixture(): Promise<Backend> {
     dev_replay: () => {},
     list_devices: () => [{ name: 'fixture', description: 'Fixture' }],
     detect_devices: () => [{ name: 'fixture', description: 'Fixture' }],
-    ext_remove: () => {},
-    ext_open_dir: () => {},
     open_captures_dir: () => {},
     // `?standing`: our character stands 5 m from the first sample job's giver (NpcA).
     place_spots: () =>
@@ -316,7 +281,9 @@ export async function createFixture(): Promise<Backend> {
       ...LOCAL_ALTERING?.names,
       ...LOCAL_NAMES,
       // `?unreadStart`: some rows' opening times were not read (GameData.unread_start_rows).
-      ...(params.has('unreadStart') ? { unreadStartRows: { shop_product: 2, abyss_schedule: 1, some_new_kind: 3 } } : {}),
+      ...(params.has('unreadStart')
+        ? { unreadStartRows: { shop_product: 2, abyss_schedule: 1, some_new_kind: 3 } }
+        : {}),
     }),
     // What the app's own rules make of the samples (src/dev/progress-now.json, `npm run fixture:rules`), moved from
     // when it was made to now. Not of the local copies (src/dev/local/): none is made of them.
@@ -352,7 +319,10 @@ export async function createFixture(): Promise<Backend> {
             works: q.works.map((w) => ({ ...w, start: w.start + by, end: w.end + by })),
           })),
         }
-        p = { ...p, characters: p.characters.map((c, i) => (i ? c : { ...c, records: c.records && { ...c.records, altering } })) }
+        p = {
+          ...p,
+          characters: p.characters.map((c, i) => (i ? c : { ...c, records: c.records && { ...c.records, altering } })),
+        }
       }
       return p
     },
@@ -368,7 +338,11 @@ export async function createFixture(): Promise<Backend> {
     // (__fixtureProblems).
     problems: () => (window as unknown as { __fixtureProblems?: unknown[] }).__fixtureProblems ?? [],
     dye_unknown_icons: () => SAMPLE_DYE_UNKNOWN,
-    region_info: () => ({ active: params.get('region') === 'jp' ? 'jp' : 'tw', setting: 'auto', running: [params.get('region') === 'jp' ? 'jp' : 'tw'] }),
+    region_info: () => ({
+      active: params.get('region') === 'jp' ? 'jp' : 'tw',
+      setting: 'auto',
+      running: [params.get('region') === 'jp' ? 'jp' : 'tw'],
+    }),
     web_access: () => ({ running: false, error: null, urls: [] }),
     build_info: () => ({
       version: '0.0.0-fixture',
@@ -457,8 +431,6 @@ export async function createFixture(): Promise<Backend> {
       return () => {}
     },
     icon: (kind, name) => `${ICONS}${kind}/${name}.png`,
-    // Pages of extensions are not played in the dev server.
-    ext: (id, path) => `/ext/${id}/${path}`,
     readOnly: params.has('viewer'),
   }
 }

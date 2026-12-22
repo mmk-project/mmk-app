@@ -30,7 +30,7 @@ pub(crate) fn data_dir(app: &AppHandle) -> tauri::Result<PathBuf> {
     app.path().app_local_data_dir()
 }
 
-/// Where what can be made again is kept (the game's names and icons, unpacked extensions): the system's cache
+/// Where what can be made again is kept (the game's names and icons): the system's cache
 /// folder for MMK, or with a data folder of its own (`MMK_DATA_DIR`), `cache` in that, so such a run shares
 /// nothing with the usual one.
 pub(crate) fn cache_dir(app: &AppHandle, data_dir: &std::path::Path) -> PathBuf {

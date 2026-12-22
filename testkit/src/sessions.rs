@@ -2,7 +2,7 @@
 //! modules keep state across (who is who, zones, idle gaps, our name told late), in an order a proptest can shrink.
 
 use crate::events::{actor, hit, self_named, zone};
-use mmk_proto::v1::{self, ActorKind};
+use mmk_proto::wire::{self, ActorKind};
 use proptest::prelude::*;
 
 /// Players are `1..=PLAYERS`, monsters start at `MONSTER`.
@@ -38,7 +38,7 @@ fn step() -> impl Strategy<Value = (f64, Step)> {
 
 /// A session of up to `max` steps: the actors told first, then hits, zone changes, actors told again and our name told
 /// at some point. Times never go back; the hits' numbers (`seq`) go up by one.
-pub fn session(max: usize) -> impl Strategy<Value = Vec<v1::Event>> {
+pub fn session(max: usize) -> impl Strategy<Value = Vec<wire::Event>> {
     proptest::collection::vec(step(), 0..=max).prop_map(|steps| {
         let mut out = vec![zone(0.0, 1)];
         for p in 1..=PLAYERS {

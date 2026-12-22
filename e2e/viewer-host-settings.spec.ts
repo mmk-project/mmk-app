@@ -26,7 +26,7 @@ test('where allowed, the host settings are the host page, with the remote view a
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/host-settings')
   await expect(page.getByRole('switch', { name: L('common.hostSettings') })).toHaveAttribute('aria-checked', 'true')
 
-  for (const name of [L('settings.tab.capture'), L('common.display'), L('common.combat'), L('common.progress'), L('common.character'), L('settings.tab.remote'), L('common.extensionComponents'), L('common.about')])
+  for (const name of [L('settings.tab.capture'), L('common.display'), L('common.combat'), L('common.progress'), L('common.character'), L('settings.tab.remote'), L('common.about')])
     await expect(page.getByRole('tab', { name })).toBeVisible()
   // The remote view's own settings are there, and cannot be changed from here.
   await page.getByRole('tab', { name: L('settings.tab.remote') }).click()

@@ -15,7 +15,6 @@ import type {
   DevicePrefs,
   DevReplayInfo,
   FightSummary,
-  ExtensionInfo,
   GameNames,
   HitLog,
   Language,
@@ -42,9 +41,10 @@ export interface Backend {
   invoke<T>(cmd: Command, args?: Record<string, unknown>): Promise<T>
   listen<T>(event: string, cb: (payload: T) => void): Promise<() => void>
   /** URL of a cached game icon. */
-  icon(kind: 'skill' | 'job' | 'abyss' | 'raid' | 'field' | 'item' | 'npc' | 'buff' | 'rune' | 'facility', name: string): string
-  /** URL of a file of an extension's page (lib/extensions.ts). */
-  ext(id: string, path: string): string
+  icon(
+    kind: 'skill' | 'job' | 'abyss' | 'raid' | 'field' | 'item' | 'npc' | 'buff' | 'rune' | 'facility',
+    name: string,
+  ): string
   /** Viewing only: no settings, no starting or stopping the capture. */
   readOnly?: boolean
 }
@@ -58,7 +58,6 @@ const tauri: Backend = {
     return getCurrentWebviewWindow().listen(event, (e) => cb(e.payload as never))
   },
   icon: (kind, name) => `${convertFileSrc('', 'icon')}${kind}/${name}.png`,
-  ext: (id, path) => `${convertFileSrc('', 'ext')}${id}/${path}`,
 }
 
 let backend: Backend = tauri
@@ -70,7 +69,6 @@ export function useBackend(b: Backend) {
 /** The UI is a viewer (opened from another device). */
 export const readOnly = () => backend.readOnly === true
 
-export const extUrl = (id: string, path: string) => backend.ext(id, path)
 let iconsVersion = ''
 /** The icons now served are those of `GameNames.iconsVersion`. */
 export function useIconsVersion(v: string) {
@@ -78,7 +76,10 @@ export function useIconsVersion(v: string) {
 }
 // Icons are kept a day: another client (the other service, or this one updated) may hold another image under the
 // same name, so its URLs differ.
-export const iconUrl = (kind: 'skill' | 'job' | 'abyss' | 'raid' | 'field' | 'item' | 'npc' | 'buff' | 'rune' | 'facility', name: string) => {
+export const iconUrl = (
+  kind: 'skill' | 'job' | 'abyss' | 'raid' | 'field' | 'item' | 'npc' | 'buff' | 'rune' | 'facility',
+  name: string,
+) => {
   const url = backend.icon(kind, name)
   return iconsVersion ? `${url}${url.includes('?') ? '&' : '?'}v=${encodeURIComponent(iconsVersion)}` : url
 }
@@ -128,7 +129,9 @@ export const api = {
   character: () => call<Character>('character'),
   /** The guild channel's lines heard (new ones come as `guild-chat` events). */
   guildChat: (q: Partial<ChatQuery>) =>
-    call<ChatPage>('guild_chat', { q: { region: null, guild: null, limit: null, before: null, search: null, fromMs: null, toMs: null, ...q } }),
+    call<ChatPage>('guild_chat', {
+      q: { region: null, guild: null, limit: null, before: null, search: null, fromMs: null, toMs: null, ...q },
+    }),
   /** The guilds whose lines are kept, by game service. */
   guildChatGuilds: () => call<ChatGuilds>('guild_chat_guilds'),
   /** The notices sent and to come, in the language of this device (`device`: the id it keeps; new ones come as `notify` events). */
@@ -149,7 +152,8 @@ export const api = {
   /** Whether the game is in front, as the panels' page starts (later: `stage` events). */
   overlayStage: () => call<StageView>('overlay_stage'),
   /** What of the panels' page takes the mouse ([x, y, width, height], css pixels), and whether a panel is being dragged. */
-  overlayHits: (rects: Array<[number, number, number, number]>, hold: boolean) => call<void>('overlay_hits', { rects, hold }),
+  overlayHits: (rects: Array<[number, number, number, number]>, hold: boolean) =>
+    call<void>('overlay_hits', { rects, hold }),
   /** The pinned notices' panel has nothing to show: the window goes if no other panel needs it. */
   overlayIdle: () => call<void>('overlay_idle'),
   /** The key this phone subscribes to Web Push against (the host's own). */
@@ -161,14 +165,6 @@ export const api = {
   pushStatus: (id: string) => call<PushStatus>('push_status', { id }),
   /** A test message to this device, from the host (through the browser's push service, as a real notice goes). */
   pushTest: (id: string) => call<void>('push_test', { id }),
-  /** The extensions found, loaded or not (none while they are off in the settings). */
-  extensions: () => call<ExtensionInfo[]>('extensions'),
-  /** Remove an extension's file or folder (the window only); takes effect at the next start. */
-  extRemove: (id: string) => call<void>('ext_remove', { id }),
-  extOpenDir: () => call<void>('ext_open_dir'),
-  /** An extension's page asks its backend something (the app's window only). */
-  extCall: (id: string, method: string, args?: unknown) =>
-    call<unknown>('ext_call', { id, method, args: args ?? null }),
   webAccess: () => call<WebAccess>('web_access'),
   tailscaleInstalled: () => call<boolean>('tailscale_installed'),
   /** What the host runs: the app's build and its core (a viewer gets the host's). */

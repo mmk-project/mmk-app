@@ -1,5 +1,4 @@
-//! What capturing tracks: the fights made of the core's facts ([mmk_meter::Fights]), with extensions in
-//! between.
+//! What capturing tracks and saves.
 //!
 //! [`Tracker::connect`] and [`apply`] are the one way the core's output becomes fights and saved
 //! records: live capture (engine.rs), a history made again from captures (rebuild.rs) and the history tests all
@@ -7,11 +6,9 @@
 
 use crate::history::{History, Pending};
 use crate::mmk_core::Core;
-use mmk_ext::host::{Host, Published};
 use mmk_meter::Fights;
-use mmk_proto::v1::{self, event::Kind, request};
+use mmk_proto::wire::{self, event::Kind, request};
 use parking_lot::Mutex;
-use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 
 /// What handling a message changed.
@@ -34,7 +31,7 @@ pub struct Change {
 }
 
 impl Change {
-    fn add(&mut self, e: &v1::Event, c: mmk_meter::Change) {
+    fn add(&mut self, e: &wire::Event, c: mmk_meter::Change) {
         self.updated |= c.updated;
         self.closed |= c.closed;
         self.world |= matches!(
@@ -54,9 +51,9 @@ impl Change {
 #[derive(Debug, Default)]
 pub struct News {
     /// How it goes, the latest.
-    pub status: Option<v1::Status>,
+    pub status: Option<wire::Status>,
     /// Captured packets, to record (`SetOptions.tap`).
-    pub raw: Vec<v1::RawPacket>,
+    pub raw: Vec<wire::RawPacket>,
     /// Capturing ended with this error.
     pub ended: Option<String>,
     /// Times the core started over after a fault of its own (`CoreReset`).
@@ -79,8 +76,6 @@ pub struct Applied {
     pub character: Option<crate::character::Character>,
     /// The minimap's view, when it changed.
     pub map: Option<crate::map::MapView>,
-    /// What extensions' backends published, for the UI.
-    pub published: Vec<Published>,
     pending: Option<Pending>,
     named: Vec<(u32, String, Option<u32>)>,
 }
@@ -105,6 +100,7 @@ impl Applied {
 
 pub struct Tracker {
     pub fights: Fights,
+    pub source: crate::history::Source,
     /// Our characters' daily and weekly missions.
     pub progress: crate::progress::Book,
     /// The guild channel's lines heard.
@@ -113,8 +109,7 @@ pub struct Tracker {
     pub character: crate::character::Book,
     /// Where we and our party are.
     pub map: crate::map::Book,
-    /// Whose game it is, as the core last told (character key, realm), until taken (`take_identity`). Not given to
-    /// extensions, nor kept in fights.
+    /// Whose game it is, as the core last told (character key, realm), until taken (`take_identity`). Not kept in fights.
     identity: Option<(u64, u32)>,
 }
 
@@ -122,6 +117,7 @@ impl Tracker {
     pub fn new(idle: f64) -> Self {
         Self {
             fights: Fights::new(idle),
+            source: Default::default(),
             progress: Default::default(),
             chat: Default::default(),
             character: Default::default(),
@@ -136,8 +132,8 @@ impl Tracker {
     }
 
     /// Whose game it is, taken out of `evs`: the app's alone (the profile follows it, and our missions are kept by
-    /// it), not given to extensions nor counted in fights. True when our missions changed.
-    fn identity(&mut self, evs: &mut Vec<v1::Event>) -> bool {
+    /// it), not counted in fights. True when our missions changed.
+    fn identity(&mut self, evs: &mut Vec<wire::Event>) -> bool {
         let mut told = false;
         evs.retain(|e| match &e.kind {
             Some(Kind::SelfIdentity(s)) => {
@@ -150,58 +146,17 @@ impl Tracker {
         told
     }
 
-    /// Have `dec` send its facts to the returned receiver, extensions' preprocessors rewriting the game messages
-    /// they asked for on its call back (while it holds its own lock: it takes the extensions' lock only, never the
-    /// tracker's), and the messages middleware asked for coming with their facts. `tap`: the captured packets too.
-    pub fn connect(
-        ext: &Extensions,
-        dec: &Core,
-        tap: bool,
-    ) -> Result<Receiver<v1::Events>, String> {
+    /// Receive all batches. The recording preference controls only captured packets.
+    pub fn connect(dec: &Core, tap: bool) -> Result<Receiver<wire::Events>, String> {
         let (tx, rx) = std::sync::mpsc::channel();
+        dec.ask(request::Kind::SetOptions(wire::SetOptions { tap }))?;
         dec.set_sink(Some(tx));
-        let options = Self::options(ext, tap);
-        let rewrite = options.rewrite.clone();
-        if !rewrite.is_empty() {
-            let ext = ext.clone();
-            dec.set_rewriter(Some(Box::new(move |m: v1::GameMessage| {
-                let flow = m.flow.unwrap_or_default();
-                let out = ext
-                    .lock()
-                    .rewrite_message(m.t, flow.clone(), m.kind, m.body.as_deref());
-                Some(
-                    out.into_iter()
-                        .map(|(kind, body)| v1::GameMessage {
-                            flow: Some(flow.clone()),
-                            kind,
-                            body: Some(body),
-                            t: m.t,
-                        })
-                        .collect(),
-                )
-            })));
-        } else {
-            dec.set_rewriter(None);
-        }
-        dec.ask(request::Kind::SetOptions(options))?;
         Ok(rx)
-    }
-
-    /// What the core is asked to hand over: the raw packets too when `tap` (a recording), and the messages the
-    /// extensions rewrite or read raw.
-    pub fn options(ext: &Extensions, tap: bool) -> v1::SetOptions {
-        let e = ext.lock();
-        v1::SetOptions {
-            tap,
-            rewrite: e.rewritten_kinds(),
-            raw: e.raw_kinds(),
-        }
     }
 
     /// Undo [`Tracker::connect`].
     pub fn disconnect(dec: &Core) {
         dec.set_sink(None);
-        dec.set_rewriter(None);
     }
 
     /// What [`apply`] gathers once every batch is counted: the fight going on closed once idle `now` (if given),
@@ -217,7 +172,7 @@ impl Tracker {
         a.chat = self.chat.take_new();
         a.named = self.fights.take_named();
         let outs = self.fights.take_records();
-        a.pending = (!outs.is_empty()).then(|| History::pending(outs, &self.fights));
+        a.pending = (!outs.is_empty()).then(|| History::pending(outs, &self.fights, &self.source));
     }
 
     /// As the app starts anew (rebuild.rs): the fight going on closes, and who is who is not known until told
@@ -226,7 +181,7 @@ impl Tracker {
         self.fights.restart();
         let outs = self.fights.take_records();
         Applied {
-            pending: (!outs.is_empty()).then(|| History::pending(outs, &self.fights)),
+            pending: (!outs.is_empty()).then(|| History::pending(outs, &self.fights, &self.source)),
             ..Default::default()
         }
     }
@@ -236,7 +191,7 @@ impl Tracker {
         self.fights.split();
         let outs = self.fights.take_records();
         Applied {
-            pending: (!outs.is_empty()).then(|| History::pending(outs, &self.fights)),
+            pending: (!outs.is_empty()).then(|| History::pending(outs, &self.fights, &self.source)),
             ..Default::default()
         }
     }
@@ -246,37 +201,36 @@ impl Tracker {
     /// monsters are bosses (a fight starts anew at one, see `Fights::bosses`). Live
     /// (game.rs) and rebuild.rs both go through here, so a history made again from captures leaves out the
     /// fights live leaves out.
-    pub fn use_game(&mut self, g: &v1::GameData) {
+    pub fn use_game(&mut self, g: &wire::GameData) {
         self.fights.fields = g.field_zones.iter().copied().collect();
         self.fights.field_boss_zones = g.field_boss_zones.iter().copied().collect();
         self.fights.bosses = g.boss_monsters.iter().copied().collect();
         self.fights.field_bosses = g.field_boss_monsters.iter().copied().collect();
     }
 
-    /// [`apply`] with no extensions (tests).
+    /// [`apply`] for tests.
     #[cfg(test)]
     pub fn apply(
         &mut self,
-        batches: impl IntoIterator<Item = v1::Events>,
+        batches: impl IntoIterator<Item = wire::Events>,
         news: &mut News,
     ) -> Applied {
         let t = Mutex::new(std::mem::replace(self, Tracker::new(0.0)));
-        let a = apply(&t, &Mutex::new(Host::none()), batches, news);
+        let a = apply(&t, batches, news);
         *self = t.into_inner();
         a
     }
 
-    /// Facts made by hand (tests), counted as the core's (no extensions).
+    /// Facts made by hand (tests), counted as the core's.
     #[cfg(test)]
-    pub fn facts(&mut self, mut evs: Vec<v1::Event>) -> Change {
+    pub fn facts(&mut self, mut evs: Vec<wire::Event>) -> Change {
         let told = self.identity(&mut evs);
-        let (mut c, _) = self.count(evs);
+        let mut c = self.count(evs);
         c.progress |= told;
         c
     }
 
-    /// Count `evs`: what changed, and the facts counted (for the listen hooks, in order).
-    fn count(&mut self, evs: Vec<v1::Event>) -> (Change, Vec<v1::Event>) {
+    fn count(&mut self, evs: Vec<wire::Event>) -> Change {
         let mut c = Change::default();
         for e in &evs {
             let x = self.fights.event(e);
@@ -286,48 +240,7 @@ impl Tracker {
             c.character |= self.character.event(e);
             c.map |= self.map.event(e);
         }
-        (c, evs)
-    }
-}
-
-/// The extensions (ext.rs), behind their own lock: those that rewrite facts get them before the app counts them; the
-/// others after. Both get the game messages they asked for. Extension code runs only while this lock is held and
-/// the tracker's is not ([`apply`], [`Tracker::connect`], ext.rs's commands), so what waits for the tracker
-/// never waits for an extension. Where both are taken, the tracker's is let go first.
-pub type Extensions = Arc<Mutex<Host>>;
-
-/// No extensions (yet).
-pub fn no_extensions() -> Extensions {
-    Arc::new(Mutex::new(Host::none()))
-}
-
-/// What [`apply`] asks of the extensions ([`Host`]; the tests' own to see what it asked, and in which order).
-pub trait Hooks {
-    /// Middleware: one game message (`raw`) and the facts read from it.
-    fn process(
-        &mut self,
-        raw: Option<(f64, v1::Flow, u32, Option<&[u8]>)>,
-        evs: &mut Vec<v1::Event>,
-    );
-    /// A fact counted, for the listen hooks.
-    fn event(&mut self, e: &v1::Event);
-    /// The listen hooks fed; what was published since the last time.
-    fn flush(&mut self) -> Vec<Published>;
-}
-
-impl Hooks for Host {
-    fn process(
-        &mut self,
-        raw: Option<(f64, v1::Flow, u32, Option<&[u8]>)>,
-        evs: &mut Vec<v1::Event>,
-    ) {
-        Host::process(self, raw, evs)
-    }
-    fn event(&mut self, e: &v1::Event) {
-        Host::event(self, e)
-    }
-    fn flush(&mut self) -> Vec<Published> {
-        Host::flush(self)
+        c
     }
 }
 
@@ -335,24 +248,19 @@ impl Hooks for Host {
 /// to save, and its other news set aside.
 pub fn apply(
     tracker: &Mutex<Tracker>,
-    ext: &Mutex<impl Hooks>,
-    batches: impl IntoIterator<Item = v1::Events>,
+    batches: impl IntoIterator<Item = wire::Events>,
     news: &mut News,
 ) -> Applied {
-    apply_at(tracker, ext, batches, news, None)
+    apply_at(tracker, batches, news, None)
 }
 
 /// [`apply`], and with `now` (live only: the clock of the packets' times) the fight going on closes once it was
 /// idle that long, as it would when the next hit came.
 ///
-/// Per batch, the tracker and the extensions are locked in turn, never one inside the other: whose game it is is
-/// taken out (tracker), middleware rewrites the rest (extensions), it is counted (tracker), and the listen hooks get
-/// what was counted (extensions). So an extension that takes long holds up capturing only, never what waits for
-/// the tracker (the app's commands, the UI).
+/// A batch with fields alone does not advance the fight clock.
 pub fn apply_at(
     tracker: &Mutex<Tracker>,
-    ext: &Mutex<impl Hooks>,
-    batches: impl IntoIterator<Item = v1::Events>,
+    batches: impl IntoIterator<Item = wire::Events>,
     news: &mut News,
     now: Option<f64>,
 ) -> Applied {
@@ -382,28 +290,13 @@ pub fn apply_at(
             }
             _ => true,
         });
-        if b.events.is_empty() && b.message.is_none() {
+        if b.events.is_empty() {
             continue;
         }
         a.last_t = Some(b.t);
-        let mut evs = b.events;
-        let told = tracker.lock().identity(&mut evs);
-        let raw = b.message.as_ref().map(|m| {
-            (
-                m.t,
-                m.flow.clone().unwrap_or_default(),
-                m.kind,
-                m.body.as_deref(),
-            )
-        });
-        ext.lock().process(raw, &mut evs);
-        let (c, counted) = tracker.lock().count(evs);
-        {
-            let mut ext = ext.lock();
-            for e in &counted {
-                ext.event(e);
-            }
-        }
+        let mut t = tracker.lock();
+        let told = t.identity(&mut b.events);
+        let c = t.count(b.events);
         a.change.updated |= c.updated;
         a.change.closed |= c.closed;
         a.change.world |= c.world;
@@ -414,7 +307,6 @@ pub fn apply_at(
     a.change.progress = progress;
     a.change.character = character;
     tracker.lock().applied(&mut a, now, map);
-    a.published = ext.lock().flush();
     a
 }
 
@@ -425,17 +317,17 @@ mod tests {
     #[test]
     fn our_missions_are_kept_by_the_key_the_core_tells_though_it_is_not_counted() {
         let mut tr = Tracker::new(10.0);
-        let ev = |k| v1::Event { kind: Some(k) };
+        let ev = |k| wire::Event { kind: Some(k) };
         let c = tr.facts(vec![
-            ev(Kind::SelfIdentity(v1::SelfIdentity {
+            ev(Kind::SelfIdentity(wire::SelfIdentity {
                 t: 0.0,
                 character_id: 10,
                 realm: 1,
             })),
-            ev(Kind::Missions(v1::Missions {
+            ev(Kind::Missions(wire::Missions {
                 t: 5.0,
                 snapshot: true,
-                daily: vec![v1::Mission {
+                daily: vec![wire::Mission {
                     key: 7,
                     count: 1,
                     rewarded: false,
@@ -449,21 +341,21 @@ mod tests {
         assert_eq!((p.len(), p[0].id.as_str()), (1, "10"));
     }
 
-    fn zone(t: f64, zone: u32) -> v1::Event {
-        v1::Event {
-            kind: Some(Kind::Zone(v1::Zone { t, zone })),
+    fn zone(t: f64, zone: u32) -> wire::Event {
+        wire::Event {
+            kind: Some(Kind::Zone(wire::Zone { t, zone })),
         }
     }
 
-    fn hit(seq: u64, t: f64) -> v1::Event {
-        v1::Event {
-            kind: Some(Kind::Hit(v1::Hit {
+    fn hit(seq: u64, t: f64) -> wire::Event {
+        wire::Event {
+            kind: Some(Kind::Hit(wire::Hit {
                 seq,
                 t,
                 src: 1,
                 dst: 9,
-                source: Some(v1::HitSource {
-                    of: Some(v1::hit_source::Of::Skill(5)),
+                source: Some(wire::HitSource {
+                    of: Some(wire::hit_source::Of::Skill(5)),
                 }),
                 amount: 10,
                 ..Default::default()
@@ -472,8 +364,25 @@ mod tests {
     }
 
     #[test]
+    fn decoded_only_leaves_fight_alone() {
+        let t = Mutex::new(Tracker::new(5.));
+        t.lock().facts(vec![hit(1, 2.)]);
+        let batch = wire::Events {
+            t: 90.,
+            events: vec![],
+            decoded: Some(wire::DecodedFrame::default()),
+        };
+        let a = apply_at(&t, [batch.clone()], &mut News::default(), None);
+        assert_eq!(a.last_t, None);
+        assert!(!a.change.updated && !a.change.closed);
+        assert_eq!(t.lock().fights.current.active, 2.);
+        let a = apply_at(&t, [batch], &mut News::default(), Some(90.));
+        assert!(a.change.closed);
+    }
+
+    #[test]
     fn the_games_field_zones_are_left_out_unless_recorded() {
-        let game = v1::GameData {
+        let game = wire::GameData {
             field_zones: vec![7],
             ..Default::default()
         };
@@ -491,137 +400,42 @@ mod tests {
         assert_eq!(t.fights.current.total(), 10);
     }
 
-    /// While the extensions are busy (an extension's backend running), counting waits for them, but not while
-    /// holding the tracker: what waits for the tracker (the app's commands, the main thread) goes on.
     #[test]
-    fn the_tracker_is_free_while_counting_waits_for_the_extensions() {
-        let tracker = Mutex::new(Tracker::new(20.0));
-        let ext = Mutex::new(Host::none());
-        let batch = v1::Events {
-            t: 1.0,
-            events: vec![zone(0.0, 8), hit(1, 1.0)],
-            message: None,
-        };
-        std::thread::scope(|s| {
-            let busy = ext.lock();
-            let counting = s.spawn(|| apply(&tracker, &ext, [batch], &mut News::default()));
-            // Time for counting to reach the extensions (it takes the tracker first, for whose game it is).
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            let free = tracker
-                .try_lock_for(std::time::Duration::from_secs(2))
-                .is_some();
-            drop(busy);
-            assert!(
-                free,
-                "the tracker was held while waiting for the extensions"
-            );
-            assert!(counting.join().unwrap().change.updated);
-        });
-        assert_eq!(tracker.lock().fights.current.total(), 10);
-    }
-
-    /// What [`apply`] asked of the extensions, in order.
-    #[derive(Default)]
-    struct Seen(Vec<String>);
-
-    fn name(e: &v1::Event) -> String {
-        match &e.kind {
-            Some(Kind::Zone(z)) => format!("zone {}", z.zone),
-            Some(Kind::Hit(h)) => format!("hit {}", h.seq),
-            Some(Kind::SelfIdentity(_)) => "self".into(),
-            other => format!("{other:?}"),
-        }
-    }
-
-    impl Hooks for Seen {
-        fn process(
-            &mut self,
-            raw: Option<(f64, v1::Flow, u32, Option<&[u8]>)>,
-            evs: &mut Vec<v1::Event>,
-        ) {
-            let names: Vec<String> = evs.iter().map(name).collect();
-            self.0.push(format!(
-                "process {:?} {}",
-                raw.map(|r| r.2),
-                names.join(",")
-            ));
-            // As middleware may: one fact taken out, one put in.
-            evs.retain(|e| !matches!(&e.kind, Some(Kind::Hit(h)) if h.seq == 2));
-            evs.push(hit(9, 1.5));
-        }
-        fn event(&mut self, e: &v1::Event) {
-            self.0.push(format!("event {}", name(e)));
-        }
-        fn flush(&mut self) -> Vec<Published> {
-            self.0.push("flush".into());
-            vec![]
-        }
-    }
-
-    /// Per batch the middleware gets the facts (whose game it is taken out first) and the message, what it passes on
-    /// is what is counted, and the listen hooks get what was counted; they are fed once, at the end.
-    #[test]
-    fn extensions_get_each_batch_in_order_and_what_was_counted() {
-        let tracker = Mutex::new(Tracker::new(20.0));
-        let ext = Mutex::new(Seen::default());
-        let me = v1::Event {
-            kind: Some(Kind::SelfIdentity(v1::SelfIdentity {
-                t: 0.0,
+    fn identity_and_hits_are_consumed_together() {
+        let mut t = Tracker::new(20.);
+        let me = wire::Event {
+            kind: Some(Kind::SelfIdentity(wire::SelfIdentity {
+                t: 0.,
                 character_id: 10,
                 realm: 1,
             })),
         };
-        let batches = [
-            v1::Events {
-                t: 1.0,
-                events: vec![me, zone(0.0, 8), hit(1, 1.0), hit(2, 1.0)],
-                message: Some(v1::GameMessage {
-                    kind: 77,
-                    ..Default::default()
-                }),
-            },
-            v1::Events {
-                t: 2.0,
-                events: vec![hit(3, 2.0)],
-                message: None,
-            },
-        ];
-        apply(&tracker, &ext, batches, &mut News::default());
-        assert_eq!(
-            ext.into_inner().0,
-            [
-                "process Some(77) zone 8,hit 1,hit 2",
-                "event zone 8",
-                "event hit 1",
-                "event hit 9",
-                "process None hit 3",
-                "event hit 3",
-                "event hit 9",
-                "flush",
-            ]
-        );
-        // What the middleware passed on was counted: hits 1, 9, 3 and 9 again (10 each), not 2.
-        let t = tracker.into_inner();
-        assert_eq!(t.fights.current.total(), 40);
-        assert_eq!(t.identity, Some((10, 1)));
+        let batch = wire::Events {
+            t: 1.,
+            events: vec![me, hit(1, 1.)],
+            decoded: Some(wire::DecodedFrame::default()),
+        };
+        t.apply([batch], &mut News::default());
+        assert_eq!(t.take_identity(), Some((10, 1)));
+        assert_eq!(t.fights.current.total(), 10);
     }
 
     /// What changed comes back: our missions (also when whose game it is was told), the minimap's view.
     #[test]
     fn what_changed_comes_back_from_apply() {
         let mut t = Tracker::new(20.0);
-        let me = v1::Event {
-            kind: Some(Kind::SelfIdentity(v1::SelfIdentity {
+        let me = wire::Event {
+            kind: Some(Kind::SelfIdentity(wire::SelfIdentity {
                 t: 0.0,
                 character_id: 10,
                 realm: 1,
             })),
         };
-        let missions = v1::Event {
-            kind: Some(Kind::Missions(v1::Missions {
+        let missions = wire::Event {
+            kind: Some(Kind::Missions(wire::Missions {
                 t: 5.0,
                 snapshot: true,
-                daily: vec![v1::Mission {
+                daily: vec![wire::Mission {
                     key: 7,
                     count: 1,
                     rewarded: false,
@@ -629,19 +443,19 @@ mod tests {
                 ..Default::default()
             })),
         };
-        let batch = |events| v1::Events {
+        let batch = |events| wire::Events {
             t: 1.0,
             events,
-            message: None,
+            decoded: None,
         };
         // Missions told before whose game it is: kept once it is told, in a batch of its own.
         let a = t.apply([batch(vec![missions])], &mut News::default());
         assert!(a.progress.is_none());
         let a = t.apply([batch(vec![me])], &mut News::default());
         assert!(a.change.progress && a.progress.is_some());
-        let here = v1::Event {
-            kind: Some(Kind::Positions(v1::Positions {
-                positions: vec![v1::EntityPosition {
+        let here = wire::Event {
+            kind: Some(Kind::Positions(wire::Positions {
+                positions: vec![wire::EntityPosition {
                     is_self: true,
                     x: 1.0,
                     ..Default::default()
@@ -659,17 +473,17 @@ mod tests {
     fn a_core_reset_reaches_the_meter() {
         let mut t = Tracker::new(20.0);
         let mut news = News::default();
-        let reset = v1::Event {
-            kind: Some(Kind::CoreReset(v1::CoreReset {
+        let reset = wire::Event {
+            kind: Some(Kind::CoreReset(wire::CoreReset {
                 t: 3.0,
                 error: "x".into(),
             })),
         };
         let a = t.apply(
-            [v1::Events {
+            [wire::Events {
                 t: 3.0,
                 events: vec![zone(0.0, 8), hit(1, 1.0), hit(2, 2.0), reset],
-                message: None,
+                decoded: None,
             }],
             &mut news,
         );
@@ -677,14 +491,14 @@ mod tests {
         assert_eq!(t.fights.zone, None);
         assert_eq!(news.core_resets, 1, "counted for the status bar");
         // Alone in its batch: who is who changed all the same (worth saving).
-        let reset = v1::Event {
-            kind: Some(Kind::CoreReset(v1::CoreReset::default())),
+        let reset = wire::Event {
+            kind: Some(Kind::CoreReset(wire::CoreReset::default())),
         };
         let a = t.apply(
-            [v1::Events {
+            [wire::Events {
                 t: 4.0,
                 events: vec![reset],
-                message: None,
+                decoded: None,
             }],
             &mut news,
         );
@@ -694,7 +508,7 @@ mod tests {
 
     #[test]
     fn the_games_field_boss_maps_are_counted_and_split_as_fields_are() {
-        let game = v1::GameData {
+        let game = wire::GameData {
             field_zones: vec![7],
             field_boss_zones: vec![9],
             ..Default::default()
@@ -709,10 +523,10 @@ mod tests {
             }
             e
         };
-        let me = v1::Event {
-            kind: Some(Kind::Actor(v1::Actor {
+        let me = wire::Event {
+            kind: Some(Kind::Actor(wire::Actor {
                 id: 1,
-                kind: v1::ActorKind::Self_ as i32,
+                kind: wire::ActorKind::Self_ as i32,
                 ..Default::default()
             })),
         };

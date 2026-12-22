@@ -1,9 +1,9 @@
 //! The contract between MMK and its core, generated from `proto/mmk.proto`: see that file for
 //! what each message means and how versions work.
 
-/// Messages of the contract (`mmk.v1`).
-pub mod v1 {
-    include!(concat!(env!("OUT_DIR"), "/mmk.v1.rs"));
+/// Messages of the contract (`mmk`).
+pub mod wire {
+    include!(concat!(env!("OUT_DIR"), "/mmk.rs"));
 }
 
 /// The core's C functions (`mmk_core.dll`).
@@ -13,8 +13,8 @@ pub use prost::Message;
 
 /// Contract version. A core is loaded only when its major version is this one; what a minor version may change is at
 /// the top of `proto/mmk.proto`.
-pub const CONTRACT_MAJOR: u32 = 1;
-pub const CONTRACT_MINOR: u32 = 22;
+pub const CONTRACT_MAJOR: u32 = 3;
+pub const CONTRACT_MINOR: u32 = 0;
 
 #[cfg(test)]
 mod tests {

@@ -10,7 +10,6 @@ use crate::chat::{ChatGuild, ChatGuilds, ChatHeard, ChatLine, ChatPage, ChatQuer
 use crate::config::Forced;
 use crate::dev::{DevRecording, DevReplayInfo};
 use crate::engine::{State, Status, Warn, WarnKind};
-use crate::ext::ExtEvent;
 use crate::game::{
     AbyssDifficulty, AbyssGroupInfo, AbyssSchedule, AbyssStageInfo, AlteringItem, ArbeitInfo,
     ArbeitKind, BarterCycle, BarterProduct, BarterScope, BarterShop, DimensionHoleLimits,
@@ -48,9 +47,6 @@ use crate::web::{Access, AccessUrl, Update};
 use crate::{
     BarterTrack, BuildInfo, CloseAction, Config as AppConfig, CoreBuild, DeviceInfo, Language,
     LimitBy, Prefs, RegionInfo,
-};
-use mmk_ext::host::{
-    HookInfo, Info as ExtensionInfo, Order as HookOrder, Page as ExtensionPage, Ui as ExtensionUi,
 };
 use mmk_meter::calc::{CalcGap, CalcNote, CalcSource, CalcStep, HitCalc, StepKind};
 use mmk_meter::hits::{EffectSpan, HitLog, HitView};
@@ -224,12 +220,6 @@ fn generate() -> String {
         BuildInfo,
         CoreBuild,
         ReplayFrame,
-        ExtensionInfo,
-        ExtensionUi,
-        ExtensionPage,
-        HookInfo,
-        HookOrder,
-        ExtEvent,
         DevReplayInfo,
         DevRecording,
         Forced,

@@ -2,24 +2,24 @@
 //! kind of bonus (effects on the attacker and on the target), then what the hit's flags add. Values within
 //! one kind add up (factor = 1 + Σ); kinds multiply.
 //!
-//! The table values come from the game client, through the core ([v1::CalcTables]). The constants in [`inferred`]
+//! The table values come from the game client, through the core ([wire::CalcTables]). The constants in [`inferred`]
 //! do not: they were fitted to captured fights and are marked so wherever they are used.
 
-use mmk_proto::v1;
+use mmk_proto::wire;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// What a status effect changes about a hit ([v1::BuffParam]).
+/// What a status effect changes about a hit ([wire::BuffParam]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BuffParam {
-    pub effect: v1::BuffEffect,
+    pub effect: wire::BuffEffect,
     /// Per stack.
     pub value: f64,
     /// Of the effects of one kind on a hit that have this set, only the largest counts.
     pub largest_only: bool,
 }
 
-/// The tables, as worked out from ([v1::CalcTables], in handier shapes).
+/// The tables, as worked out from ([wire::CalcTables], in handier shapes).
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CalcData {
     /// What each status effect changes while on, by status effect key.
@@ -40,7 +40,7 @@ pub struct CalcData {
     pub rules: Rules,
 }
 
-/// What the core says about hits beyond the tables ([v1::CalcRules]); empty without it, and each rule then
+/// What the core says about hits beyond the tables ([wire::CalcRules]); empty without it, and each rule then
 /// does not apply.
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct Rules {
@@ -65,7 +65,7 @@ pub struct Rules {
     pub measured: HashMap<u32, Vec<Measured>>,
 }
 
-/// An extra measured on a skill's hits ([v1::MeasuredBonus]).
+/// An extra measured on a skill's hits ([wire::MeasuredBonus]).
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct Measured {
     pub factor: f64,
@@ -79,8 +79,8 @@ pub struct Measured {
     pub ignores_defence: bool,
 }
 
-impl From<&v1::CalcTables> for CalcData {
-    fn from(t: &v1::CalcTables) -> Self {
+impl From<&wire::CalcTables> for CalcData {
+    fn from(t: &wire::CalcTables) -> Self {
         Self {
             buffs: t
                 .buffs
@@ -119,7 +119,7 @@ impl From<&v1::CalcTables> for CalcData {
     }
 }
 
-/// Why a calculation rule is only partly known ([v1::CalcNote]): the UI words it (`analysis.note*`).
+/// Why a calculation rule is only partly known ([wire::CalcNote]): the UI words it (`analysis.note*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -137,8 +137,8 @@ pub enum CalcNote {
 impl CalcNote {
     /// The contract's value (an `i32` as prost keeps it); None for UNSPECIFIED, [`CalcNote::Unknown`] for one this
     /// build does not know ([`unknown_notes`] names those, for the log).
-    pub fn from_v1(n: i32) -> Option<Self> {
-        use v1::CalcNote as N;
+    pub fn from_wire(n: i32) -> Option<Self> {
+        use wire::CalcNote as N;
         let Ok(known) = N::try_from(n) else {
             return Some(Self::Unknown);
         };
@@ -155,7 +155,7 @@ impl CalcNote {
 }
 
 /// The notes in `r` this build does not know (contract values), each once, in order.
-pub fn unknown_notes(r: &v1::CalcRules) -> Vec<i32> {
+pub fn unknown_notes(r: &wire::CalcRules) -> Vec<i32> {
     let mut v: Vec<i32> = r
         .skill_note
         .values()
@@ -166,7 +166,7 @@ pub fn unknown_notes(r: &v1::CalcRules) -> Vec<i32> {
                 .flat_map(|m| m.cases.iter().map(|c| &c.note)),
         )
         .copied()
-        .filter(|n| v1::CalcNote::try_from(*n).is_err())
+        .filter(|n| wire::CalcNote::try_from(*n).is_err())
         .collect();
     v.sort_unstable();
     v.dedup();
@@ -175,16 +175,16 @@ pub fn unknown_notes(r: &v1::CalcRules) -> Vec<i32> {
 
 /// A fitted multiplier's value (0: none given, no step). Which jobs it was fitted on is not looked at yet: until it is,
 /// it applies to every dealer, as before contract 1.22.
-fn fitted(f: &Option<v1::Fitted>) -> f64 {
+fn fitted(f: &Option<wire::Fitted>) -> f64 {
     f.as_ref().map_or(0.0, |f| f.value)
 }
 
-impl From<&v1::CalcRules> for Rules {
-    fn from(r: &v1::CalcRules) -> Self {
+impl From<&wire::CalcRules> for Rules {
+    fn from(r: &wire::CalcRules) -> Self {
         let mut flag_notes: Vec<(u32, CalcNote)> = r
             .flag_note
             .iter()
-            .filter_map(|(k, v)| Some((*k, CalcNote::from_v1(*v)?)))
+            .filter_map(|(k, v)| Some((*k, CalcNote::from_wire(*v)?)))
             .collect();
         flag_notes.sort();
         Self {
@@ -203,7 +203,7 @@ impl From<&v1::CalcRules> for Rules {
             skill_notes: r
                 .skill_note
                 .iter()
-                .filter_map(|(k, v)| Some((*k, CalcNote::from_v1(*v)?)))
+                .filter_map(|(k, v)| Some((*k, CalcNote::from_wire(*v)?)))
                 .collect(),
             flag_notes,
             coef_by_flags: r
@@ -223,7 +223,7 @@ impl From<&v1::CalcRules> for Rules {
                                 factor: fitted(&c.fitted),
                                 on_target: c.on_target,
                                 without_flags: c.without_flags,
-                                note: CalcNote::from_v1(c.note),
+                                note: CalcNote::from_wire(c.note),
                                 fresh: c.fresh,
                                 ignores_defence: c.ignores_defence,
                             })
@@ -235,9 +235,9 @@ impl From<&v1::CalcRules> for Rules {
     }
 }
 
-/// Hit flags ([mmk_proto::v1::HitMark]) as bits of `Hit.flags`.
+/// Hit flags ([mmk_proto::wire::HitMark]) as bits of `Hit.flags`.
 pub(crate) mod flag {
-    use mmk_proto::v1::HitMark as F;
+    use mmk_proto::wire::HitMark as F;
 
     const fn bit(f: F) -> u64 {
         1 << f as u64
@@ -497,7 +497,7 @@ pub(crate) fn work_out(d: &CalcData, h: &HitIn, actual: u64) -> Option<HitCalc> 
         value: round(value, 6),
         on_target,
     };
-    use v1::BuffEffect as E;
+    use wire::BuffEffect as E;
     // (step, effect key) of the sources of which only the largest counts.
     let mut largest_only: Vec<(StepKind, u32)> = vec![];
     for &(key, stacks) in h.on_self {
@@ -861,7 +861,7 @@ mod tests {
 
     #[test]
     fn each_contract_note_is_its_own_and_one_not_known_is_kept_as_unknown() {
-        use v1::CalcNote as N;
+        use wire::CalcNote as N;
         for (v, n) in [
             (N::FactorSourceUnknown, CalcNote::FactorSourceUnknown),
             (N::CoefFromExplosion, CalcNote::CoefFromExplosion),
@@ -873,22 +873,22 @@ mod tests {
             ),
             (N::KillingHitCappedByHp, CalcNote::KillingHitCappedByHp),
         ] {
-            assert_eq!(CalcNote::from_v1(v as i32), Some(n), "{v:?}");
+            assert_eq!(CalcNote::from_wire(v as i32), Some(n), "{v:?}");
         }
-        assert_eq!(CalcNote::from_v1(N::Unspecified as i32), None);
-        assert_eq!(CalcNote::from_v1(99), Some(CalcNote::Unknown));
+        assert_eq!(CalcNote::from_wire(N::Unspecified as i32), None);
+        assert_eq!(CalcNote::from_wire(99), Some(CalcNote::Unknown));
     }
 
     #[test]
     fn the_contracts_rules_are_read_each_into_its_own_place() {
-        use v1::CalcNote as N;
+        use wire::CalcNote as N;
         let f = |value| {
-            Some(v1::Fitted {
+            Some(wire::Fitted {
                 value,
                 ..Default::default()
             })
         };
-        let case = |value, note: i32| v1::MeasuredBonus {
+        let case = |value, note: i32| wire::MeasuredBonus {
             fitted: f(value),
             note,
             on_target: 4,
@@ -896,7 +896,7 @@ mod tests {
             fresh: true,
             ignores_defence: true,
         };
-        let r = v1::CalcRules {
+        let r = wire::CalcRules {
             crit: f(1.1),
             multi_hit: f(1.2),
             counter: f(1.3),
@@ -910,7 +910,7 @@ mod tests {
             .into(),
             measured: [(
                 7,
-                v1::MeasuredBonuses {
+                wire::MeasuredBonuses {
                     cases: vec![case(2.5, N::SeasonModuleRateUnread as i32), case(3.0, 97)],
                 },
             )]
@@ -975,7 +975,7 @@ mod tests {
         d.buffs.insert(
             100,
             vec![BuffParam {
-                effect: v1::BuffEffect::Damage,
+                effect: wire::BuffEffect::Damage,
                 value: 0.04,
                 largest_only: false,
             }],
@@ -983,7 +983,7 @@ mod tests {
         d.buffs.insert(
             101,
             vec![BuffParam {
-                effect: v1::BuffEffect::Damage,
+                effect: wire::BuffEffect::Damage,
                 value: 0.014,
                 largest_only: false,
             }],
@@ -991,7 +991,7 @@ mod tests {
         d.buffs.insert(
             102,
             vec![BuffParam {
-                effect: v1::BuffEffect::Taken,
+                effect: wire::BuffEffect::Taken,
                 value: 0.1,
                 largest_only: false,
             }],
@@ -999,7 +999,7 @@ mod tests {
         d.buffs.insert(
             103,
             vec![BuffParam {
-                effect: v1::BuffEffect::Bonus,
+                effect: wire::BuffEffect::Bonus,
                 value: 0.15,
                 largest_only: true,
             }],
@@ -1198,7 +1198,7 @@ mod tests {
         d.buffs.insert(
             200,
             vec![BuffParam {
-                effect: v1::BuffEffect::Reduction,
+                effect: wire::BuffEffect::Reduction,
                 value: 0.1,
                 largest_only: false,
             }],
@@ -1206,7 +1206,7 @@ mod tests {
         d.buffs.insert(
             201,
             vec![BuffParam {
-                effect: v1::BuffEffect::Reduction,
+                effect: wire::BuffEffect::Reduction,
                 value: 0.15,
                 largest_only: false,
             }],
@@ -1214,7 +1214,7 @@ mod tests {
         d.buffs.insert(
             202,
             vec![BuffParam {
-                effect: v1::BuffEffect::Defence,
+                effect: wire::BuffEffect::Defence,
                 value: -0.25,
                 largest_only: false,
             }],

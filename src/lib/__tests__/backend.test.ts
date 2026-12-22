@@ -8,7 +8,6 @@ const backend = (icon: Backend['icon']): Backend => ({
   invoke: async () => undefined as never,
   listen: async () => () => {},
   icon,
-  ext: () => '',
 })
 
 describe('iconUrl', () => {

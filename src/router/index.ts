@@ -63,14 +63,6 @@ const router = createRouter({
       component: () => import('@/views/GuildChatPage.vue'),
       meta: { title: N('nav.guildChat') },
     },
-    // An extension's page (lib/extensions.ts).
-    {
-      path: '/ext/:id/:page',
-      name: 'extension',
-      component: () => import('@/views/ExtensionPage.vue'),
-      props: true,
-      meta: { title: N('common.extensionComponents') },
-    },
     // A viewer's settings are its own display preferences; the app's are the host's alone.
     {
       path: '/settings',

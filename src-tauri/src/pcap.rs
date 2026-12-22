@@ -2,6 +2,7 @@
 //! written while capturing.
 
 use crate::msg::Msg;
+use mmk_proto::wire;
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
@@ -68,6 +69,45 @@ impl<R: Read> Reader<R> {
         }
         let ts = sec as f64 + frac as f64 / if self.nano { 1e9 } else { 1e6 };
         Ok(Some((ts, data)))
+    }
+}
+
+/// Inspect the same de-duplicated stream as playback, without consuming playback's first packet.
+pub fn preflight(
+    paths: &[PathBuf],
+    port: u16,
+    mut check: impl FnMut(wire::FeedPackets) -> Result<wire::SourceInfo, String>,
+) -> Result<wire::SourceInfo, Msg> {
+    let mut files = Files::new(paths.iter().cloned())?;
+    let mut start = true;
+    loop {
+        let mut sample = wire::FeedPackets {
+            start,
+            port: port.into(),
+            ..Default::default()
+        };
+        for _ in 0..128 {
+            let Some((ts, data, _)) = files.next_packet()? else {
+                sample.end = true;
+                break;
+            };
+            sample.packets.push(wire::RawPacket { ts, data });
+        }
+        let end = sample.end;
+        let info = check(sample).map_err(|e| {
+            if end {
+                Msg::key("err.replay.version")
+            } else {
+                Msg::text(e)
+            }
+        })?;
+        if info.protocol_version.is_some() {
+            return Ok(info);
+        }
+        if end {
+            return Err(Msg::key("err.replay.version"));
+        }
+        start = false;
     }
 }
 

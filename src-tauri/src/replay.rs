@@ -5,7 +5,7 @@ use std::path::Path;
 
 use mmk_meter::view::{self, MeterView, TimelineDetail};
 use mmk_meter::{Fights, record};
-use mmk_proto::v1::{self, event::Kind};
+use mmk_proto::wire::{self, event::Kind};
 use parking_lot::Mutex;
 use serde::Serialize;
 
@@ -31,7 +31,7 @@ pub struct ReplayFrame {
 struct Play {
     id: u32,
     fights: Fights,
-    events: Vec<v1::Event>,
+    events: Vec<wire::Event>,
     /// Time of each event (one that tells none: that of the one before).
     times: Vec<f64>,
     pos: usize,
@@ -64,7 +64,7 @@ impl Play {
         // Played through once on its own to find where the numbers stop changing: after it come hits by
         // others (on us, say), players told of again and skill uses past what the chart shows, none of it shown.
         let mut probe = start()?;
-        let shown = |f: &Fights, e: &v1::Event| match &e.kind {
+        let shown = |f: &Fights, e: &wire::Event| match &e.kind {
             Some(Kind::Actor(a)) => Some(format!(
                 "{:?}",
                 (

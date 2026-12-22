@@ -7,7 +7,6 @@ import Icon, { type GlyphName } from '@/components/Icon.vue'
 import MenuLogo from '@/components/MenuLogo.vue'
 import ZoomControl from '@/components/ZoomControl.vue'
 import { inTauri, readOnly } from '@/lib/backend'
-import { extensionPages, useExtensions } from '@/lib/extensions'
 import Select from '@/components/ui/Select.vue'
 import { t } from '@/lib/i18n'
 import { useLanguage } from '@/lib/language'
@@ -24,8 +23,7 @@ const app = useAppStore()
 /** The link and QR code for opening the meter on a phone: in the app, where the remote view is on. */
 const web = computed(() => inTauri && !!app.config?.webEnabled)
 
-type Item = { name: string; text: string; icon: GlyphName; dot?: boolean; params?: Record<string, string> }
-const extensions = useExtensions()
+type Item = { name: string; text: string; icon: GlyphName; dot?: boolean }
 const pages = computed<Item[]>(() => [
   { name: 'meter', text: t('nav.damageMeter'), icon: 'meter' },
   { name: 'analysis', text: t('nav.combatAnalysis'), icon: 'analysis' },
@@ -36,15 +34,7 @@ const pages = computed<Item[]>(() => [
   { name: 'shops', text: t('common.shopStock'), icon: 'shop' },
   { name: 'altering', text: t('common.processing'), icon: 'hammer' },
   { name: 'guild-chat', text: t('nav.guildChat'), icon: 'chat' },
-  // Each page of each extension in use (lib/extensions.ts).
-  ...extensionPages(extensions.value).map((p): Item => ({
-    name: 'extension',
-    params: { id: p.id, page: p.page },
-    text: p.title,
-    icon: 'puzzle',
-  })),
 ])
-const key = (i: Item) => (i.params ? `${i.name}/${i.params.id}/${i.params.page}` : i.name)
 // A viewer's settings page holds its own display preferences only: no update to show.
 const foot = computed<Item[]>(() => [
   { name: 'settings', text: t('nav.settings'), icon: 'settings', dot: !readOnly() && !!update.latest },
@@ -118,8 +108,8 @@ const itemTitle = (i: Item) =>
           </template>
           <RouterLink
             v-for="i in list"
-            :key="key(i)"
-            :to="{ name: i.name, params: i.params }"
+            :key="i.name"
+            :to="{ name: i.name }"
             class="nav-item"
             h-10
             :class="names ? 'px-3' : 'justify-center'"
@@ -128,7 +118,15 @@ const itemTitle = (i: Item) =>
           >
             <span relative grid place-items-center>
               <Icon :name="i.icon" :size="20" />
-              <span v-if="i.dot" class="-top-1 -right-1" absolute size-2 rounded-full bg-accent aria-hidden="true"></span>
+              <span
+                v-if="i.dot"
+                class="-top-1 -right-1"
+                absolute
+                size-2
+                rounded-full
+                bg-accent
+                aria-hidden="true"
+              ></span>
             </span>
             <span v-if="names" truncate>{{ i.text }}</span>
           </RouterLink>
@@ -202,8 +200,8 @@ const itemTitle = (i: Item) =>
         <div flex flex-col gap-0.5 p-2 overflow-y-auto>
           <RouterLink
             v-for="i in pages"
-            :key="key(i)"
-            :to="{ name: i.name, params: i.params }"
+            :key="i.name"
+            :to="{ name: i.name }"
             class="nav-item"
             h-11
             px-3
@@ -224,8 +222,8 @@ const itemTitle = (i: Item) =>
           />
           <RouterLink
             v-for="i in foot"
-            :key="key(i)"
-            :to="{ name: i.name, params: i.params }"
+            :key="i.name"
+            :to="{ name: i.name }"
             class="nav-item"
             h-11
             px-3
@@ -233,7 +231,15 @@ const itemTitle = (i: Item) =>
           >
             <span relative grid place-items-center>
               <Icon :name="i.icon" :size="20" />
-              <span v-if="i.dot" class="-top-1 -right-1" absolute size-2 rounded-full bg-accent aria-hidden="true"></span>
+              <span
+                v-if="i.dot"
+                class="-top-1 -right-1"
+                absolute
+                size-2
+                rounded-full
+                bg-accent
+                aria-hidden="true"
+              ></span>
             </span>
             <span truncate>{{ itemTitle(i) }}</span>
           </RouterLink>

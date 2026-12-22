@@ -2,7 +2,7 @@
 //! and what it wears. Made from the core's facts as they come; not kept between runs.
 
 use crate::game::GearEffect;
-use mmk_proto::v1::{self, ActorKind, event::Kind};
+use mmk_proto::wire::{self, ActorKind, event::Kind};
 use serde::Serialize;
 
 /// Where a piece of equipment is worn.
@@ -24,9 +24,9 @@ pub enum EquipSlot {
     Emblem,
 }
 
-impl From<v1::EquipSlot> for EquipSlot {
-    fn from(s: v1::EquipSlot) -> Self {
-        use v1::EquipSlot as S;
+impl From<wire::EquipSlot> for EquipSlot {
+    fn from(s: wire::EquipSlot) -> Self {
+        use wire::EquipSlot as S;
         match s {
             S::Weapon => Self::Weapon,
             S::Head => Self::Head,
@@ -52,8 +52,8 @@ pub struct Load {
     pub capacity: Option<f32>,
 }
 
-impl From<&v1::Load> for Load {
-    fn from(l: &v1::Load) -> Self {
+impl From<&wire::Load> for Load {
+    fn from(l: &wire::Load) -> Self {
         Self {
             weight: l.weight,
             capacity: l.capacity,
@@ -143,8 +143,8 @@ pub struct UpgradeMaterial {
     pub amount: u32,
 }
 
-impl From<&v1::WornGear> for Gear {
-    fn from(i: &v1::WornGear) -> Self {
+impl From<&wire::WornGear> for Gear {
+    fn from(i: &wire::WornGear) -> Self {
         Self {
             slot: i.slot().into(),
             key: i.key,
@@ -258,7 +258,7 @@ pub struct Book {
 
 impl Book {
     /// Take in an event; true if what is shown changed.
-    pub fn event(&mut self, e: &v1::Event) -> bool {
+    pub fn event(&mut self, e: &wire::Event) -> bool {
         let before = self.now.clone();
         let c = &mut self.now;
         match e.kind.as_ref() {
@@ -359,19 +359,19 @@ mod tests {
         assert_eq!(dye_of("coloredicon"), None);
     }
 
-    fn ev(k: Kind) -> v1::Event {
-        v1::Event { kind: Some(k) }
+    fn ev(k: Kind) -> wire::Event {
+        wire::Event { kind: Some(k) }
     }
 
     #[test]
     fn a_moon_gate_seen_is_kept_as_one() {
         let mut b = Book::default();
-        b.event(&ev(Kind::Zone(v1::Zone {
+        b.event(&ev(Kind::Zone(wire::Zone {
             zone: 7,
             ..Default::default()
         })));
         let seen = |name: &str, gate| {
-            ev(Kind::PlaceSeen(v1::PlaceSeen {
+            ev(Kind::PlaceSeen(wire::PlaceSeen {
                 name: name.into(),
                 x: 1.0,
                 y: 2.0,
@@ -386,8 +386,8 @@ mod tests {
         assert_eq!(m["Gate"].zone, 7);
     }
 
-    fn me(name: &str, job: u32) -> v1::Event {
-        ev(Kind::Actor(v1::Actor {
+    fn me(name: &str, job: u32) -> wire::Event {
+        ev(Kind::Actor(wire::Actor {
             id: 5,
             kind: ActorKind::Self_ as i32,
             name: Some(name.into()),
@@ -396,22 +396,22 @@ mod tests {
         }))
     }
 
-    fn state(level: Option<u32>) -> v1::Event {
-        ev(Kind::Character(v1::CharacterState {
+    fn state(level: Option<u32>) -> wire::Event {
+        ev(Kind::Character(wire::CharacterState {
             t: 1.0,
-            bag: Some(v1::Load {
+            bag: Some(wire::Load {
                 weight: Some(10.5),
                 capacity: Some(1230.0),
             }),
             equipment: vec![
-                v1::WornGear {
-                    slot: v1::EquipSlot::Shoes as i32,
+                wire::WornGear {
+                    slot: wire::EquipSlot::Shoes as i32,
                     key: 2,
                     enhance: 3,
                     ..Default::default()
                 },
-                v1::WornGear {
-                    slot: v1::EquipSlot::Weapon as i32,
+                wire::WornGear {
+                    slot: wire::EquipSlot::Weapon as i32,
                     key: 1,
                     enhance: 9,
                     rune: true,
@@ -425,8 +425,8 @@ mod tests {
         }))
     }
 
-    fn identity(character_id: u64) -> v1::Event {
-        ev(Kind::SelfIdentity(v1::SelfIdentity {
+    fn identity(character_id: u64) -> wire::Event {
+        ev(Kind::SelfIdentity(wire::SelfIdentity {
             t: 0.0,
             character_id,
             realm: 0,
@@ -453,9 +453,9 @@ mod tests {
     #[test]
     fn position_is_ours_on_a_grid_and_starts_over_with_a_zone() {
         let at = |x, y, is_self| {
-            ev(Kind::Positions(v1::Positions {
+            ev(Kind::Positions(wire::Positions {
                 t: 0.0,
-                positions: vec![v1::EntityPosition {
+                positions: vec![wire::EntityPosition {
                     id: 1,
                     is_self,
                     x,
@@ -469,14 +469,14 @@ mod tests {
         // A walk does not change what is shown (the character is not sent again), only where we stand.
         assert!(!b.event(&at(12.4, -9.0, true)));
         assert_eq!(b.at, Some((12.4, -9.0)));
-        assert!(b.event(&ev(Kind::Zone(v1::Zone { t: 0.0, zone: 7 }))));
+        assert!(b.event(&ev(Kind::Zone(wire::Zone { t: 0.0, zone: 7 }))));
         assert_eq!(b.at, None);
     }
 
     #[test]
     fn follows_our_character() {
         let mut b = Book::default();
-        assert!(b.event(&ev(Kind::Zone(v1::Zone { t: 0.0, zone: 7 }))));
+        assert!(b.event(&ev(Kind::Zone(wire::Zone { t: 0.0, zone: 7 }))));
         assert!(b.event(&me("甲", 3)));
         assert!(b.event(&state(Some(85))));
         let c = &b.now;
@@ -508,7 +508,7 @@ mod tests {
     #[test]
     fn another_character_is_told_anew() {
         let mut b = Book::default();
-        b.event(&ev(Kind::Zone(v1::Zone { t: 0.0, zone: 7 })));
+        b.event(&ev(Kind::Zone(wire::Zone { t: 0.0, zone: 7 })));
         // What it wears may come before its name.
         b.event(&state(None));
         b.event(&me("甲", 3));

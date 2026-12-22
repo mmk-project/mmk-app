@@ -1,7 +1,7 @@
 //! One fight's numbers.
 
 use crate::{Roster, TICK};
-use mmk_proto::v1;
+use mmk_proto::wire;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -13,13 +13,13 @@ const BREAK_GAP: f64 = 3.0;
 pub const MAX_BREAKS: usize = 500;
 
 /// Hit flag: critical.
-const CRITICAL: u64 = 1 << v1::HitMark::Critical as u64;
+const CRITICAL: u64 = 1 << wire::HitMark::Critical as u64;
 /// Hit flags: the sub-stat procs 強擊, 連擊 and 追擊 (the client's UI name for DoubleHit).
-const POWERFUL: u64 = 1 << v1::HitMark::Powerful as u64;
-const RAPID: u64 = 1 << v1::HitMark::Rapid as u64;
-const DOUBLE: u64 = 1 << v1::HitMark::DoubleHit as u64;
+const POWERFUL: u64 = 1 << wire::HitMark::Powerful as u64;
+const RAPID: u64 = 1 << wire::HitMark::Rapid as u64;
+const DOUBLE: u64 = 1 << wire::HitMark::DoubleHit as u64;
 /// Hit flags: the target is broken, or this hit broke it.
-const ON_BREAK: u64 = 1 << v1::HitMark::OnBroken as u64 | 1 << v1::HitMark::Break as u64;
+const ON_BREAK: u64 = 1 << wire::HitMark::OnBroken as u64 | 1 << wire::HitMark::Break as u64;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SkillStats {
@@ -215,6 +215,8 @@ pub struct Fight {
     pub casts_left_out: HashMap<u64, u32>,
     /// Every hit, in order, when kept (`Fights::keep_hits`).
     pub hits: Option<Vec<Hit>>,
+    /// Last observations at the start and changes through settlement, independent of hit timing.
+    pub health: Vec<wire::TargetHealth>,
     /// Who was who, once closed; the current fight uses the zone's own (`Fights::roster`).
     pub roster: Option<Arc<Roster>>,
     /// Hits with no skill yet, by seq.
@@ -239,7 +241,7 @@ impl Fight {
         self.unnamed = HashMap::new();
     }
 
-    pub(crate) fn hit(&mut self, h: &v1::Hit) {
+    pub(crate) fn hit(&mut self, h: &wire::Hit) {
         let start = *self.start.get_or_insert(h.t);
         self.last = h.t;
         let slot = ((h.t - start).max(0.0) * (1.0 / TICK)) as usize;
@@ -355,6 +357,11 @@ impl Fight {
 
     /// Entity `old` goes on as `new`: what it did and took so far counts as `new`'s.
     pub(crate) fn rename(&mut self, old: u64, new: u64) {
+        for h in &mut self.health {
+            if h.target == old {
+                h.target = new;
+            }
+        }
         let re = |id: u64| if id == old { new } else { id };
         if let Some(a) = self.actors.remove(&old) {
             match self.actors.get_mut(&new) {

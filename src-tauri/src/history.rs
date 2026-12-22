@@ -47,10 +47,33 @@ const LEVEL: u8 = 9;
 const BLOCK_EVERY: Duration = Duration::from_secs(1);
 const BLOCK_EVENTS: u32 = 256;
 
+/// Captured at fight start and preserved when a record is rewritten.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    pub core_version: Option<String>,
+    pub contract_version: Option<String>,
+    pub protocol_version: Option<String>,
+    pub client_version: Option<String>,
+}
+
+impl Source {
+    pub fn new(core: &mmk_proto::wire::CoreInfo, info: mmk_proto::wire::SourceInfo) -> Self {
+        Self {
+            core_version: Some(core.core_version.clone()),
+            contract_version: Some(format!("{}.{}", core.major, core.minor)),
+            protocol_version: info.protocol_version,
+            client_version: info.client_version,
+        }
+    }
+}
+
 /// About a record, kept in its file as JSON.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Meta {
+    #[serde(flatten)]
+    pub source: Source,
     /// Version of MMK that made it.
     pub app: String,
     /// `mmk_meter::record::RULES_VERSION` of that version.
@@ -447,11 +470,6 @@ impl History {
         // Files the index does not list (it was lost, or MMK ended before writing it): from their trailers.
         let listed: HashSet<String> = saved.iter().map(|s| s.file.clone()).collect();
         // Records of another codec are not read (nor listed).
-        let mut other: Vec<PathBuf> = saved
-            .iter()
-            .filter(|s| s.codec != CODEC_VERSION)
-            .map(|s| dir.join(&s.file))
-            .collect();
         let before = saved.len();
         saved.retain(|s| s.codec == CODEC_VERSION);
         let mut found = saved.len() < before;
@@ -464,7 +482,7 @@ impl History {
                 .map_err(Msg::text)
                 .and_then(|b| parse(&b).map(|p| (p, b.len())))
             {
-                Ok((p, _)) if p.codec != CODEC_VERSION => other.push(path),
+                Ok((p, _)) if p.codec != CODEC_VERSION => continue,
                 Ok((p, bytes)) => {
                     let summary = p.summary.clone().or_else(|| {
                         replay(&p)
@@ -488,17 +506,6 @@ impl History {
             }
         }
         saved.sort_by(|a, b| a.summary.start.total_cmp(&b.summary.start));
-        let left = drop_old(
-            &other,
-            Duration::from_secs(keep_days.max(1) as u64 * 86_400),
-        );
-        if !other.is_empty() {
-            crate::log::info(format_args!(
-                "history: {} record files of another codec are not read ({} deleted, older than the {keep_days} days kept)",
-                left,
-                other.len() - left
-            ));
-        }
         let (tx, rx) = mpsc::channel();
         let h = Arc::new(Self {
             index: crate::fs::Writer::new(dir.join(INDEX)),
@@ -541,10 +548,18 @@ impl History {
     /// Finish the fights MMK was recording when it last ended without closing them.
     fn recover(&self) {
         for part in files_with(&self.dir, &format!(".{PART}")) {
-            let p = match crate::fs::read_file(&part)
-                .map_err(Msg::text)
-                .and_then(|b| parse(&b))
-            {
+            let bytes = match crate::fs::read_file(&part) {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    crate::log::warn(format_args!("history: {}: {e}", part.display()));
+                    continue;
+                }
+            };
+            // A different codec belongs to import, even if its last write was interrupted.
+            if bytes.get(6..8) != Some(CODEC_VERSION.to_le_bytes().as_slice()) {
+                continue;
+            }
+            let p = match parse(&bytes) {
                 Ok(p) => p,
                 Err(e) => {
                     crate::fs::set_aside(&part, "history", &e);
@@ -679,7 +694,7 @@ impl History {
 
     /// What recording produced (`Fights::take_records`), with what it needs of `fights` (which has the
     /// fights it names): taken while the tracker is locked, written by [`History::record`] after.
-    pub fn pending(outs: Vec<Out>, fights: &Fights) -> Pending {
+    pub fn pending(outs: Vec<Out>, fights: &Fights, source: &Source) -> Pending {
         let steps = outs
             .into_iter()
             .map(|o| match o {
@@ -689,6 +704,7 @@ impl History {
                     snapshot,
                 } => Step::Open {
                     meta: Meta {
+                        source: source.clone(),
                         app: env!("CARGO_PKG_VERSION").into(),
                         rules: RULES_VERSION,
                         id,
@@ -1156,17 +1172,6 @@ pub fn playable(path: &Path) -> Result<Playable, Msg> {
     })
 }
 
-/// Delete those of `files` last written longer than `keep` ago; how many are left.
-fn drop_old(files: &[PathBuf], keep: Duration) -> usize {
-    let old = |p: &PathBuf| {
-        crate::fs::modified("history", p).is_some_and(|t| t.elapsed().is_ok_and(|a| a > keep))
-    };
-    files
-        .iter()
-        .filter(|p| !(old(p) && crate::fs::remove("history", p, false)))
-        .count()
-}
-
 fn files_with(dir: &Path, suffix: &str) -> Vec<PathBuf> {
     let Some(rd) = crate::fs::read_dir("history", &dir) else {
         return vec![];
@@ -1187,7 +1192,7 @@ fn files_with(dir: &Path, suffix: &str) -> Vec<PathBuf> {
 mod tests {
     use super::*;
     use crate::tracker::Tracker;
-    use mmk_proto::v1::{self, event::Kind};
+    use mmk_proto::wire::{self, event::Kind};
     use std::sync::atomic::{AtomicU64, Ordering};
 
     /// What the core tells, made by hand (as it would tell it of messages with no flow).
@@ -1213,18 +1218,18 @@ mod tests {
         us.div_euclid(1_000_000) as f64 + us.rem_euclid(1_000_000) as f64 / 1e6
     }
 
-    fn fact(t: f64, m: &Msg) -> Option<v1::Event> {
+    fn fact(t: f64, m: &Msg) -> Option<wire::Event> {
         static SEQ: AtomicU64 = AtomicU64::new(1);
         let k = match *m {
-            Msg::Player(id, name, job) => Kind::Actor(v1::Actor {
+            Msg::Player(id, name, job) => Kind::Actor(wire::Actor {
                 t,
                 id,
-                kind: v1::ActorKind::Player as i32,
+                kind: wire::ActorKind::Player as i32,
                 name: Some(name.into()),
                 job,
                 ..Default::default()
             }),
-            Msg::Damage { src, dst, amount } => Kind::Hit(v1::Hit {
+            Msg::Damage { src, dst, amount } => Kind::Hit(wire::Hit {
                 seq: SEQ.fetch_add(1, Ordering::Relaxed),
                 t,
                 src,
@@ -1232,10 +1237,10 @@ mod tests {
                 amount,
                 ..Default::default()
             }),
-            Msg::Cast { src, skill } => Kind::Cast(v1::Cast { t, src, skill }),
+            Msg::Cast { src, skill } => Kind::Cast(wire::Cast { t, src, skill }),
             Msg::Hp => return None,
         };
-        Some(v1::Event { kind: Some(k) })
+        Some(wire::Event { kind: Some(k) })
     }
 
     /// A folder for one test, removed when it is dropped.
@@ -1260,10 +1265,10 @@ mod tests {
     fn feed(h: &History, tracker: &mut Tracker, msgs: &[(f64, Msg)]) {
         // As live and rebuild.rs: through tracker::apply.
         for (ts, m) in msgs {
-            let b = v1::Events {
+            let b = wire::Events {
                 t: *ts,
                 events: fact(*ts, m).into_iter().collect(),
-                message: None,
+                decoded: None,
             };
             tracker.apply([b], &mut Default::default()).save(h);
         }
@@ -1284,6 +1289,44 @@ mod tests {
             .collect();
         v.sort();
         v
+    }
+
+    #[test]
+    fn source_survives_save() {
+        let tmp = temp_dir();
+        let h = History::open(tmp.path().into(), 30, "tw", &crate::fs::Found::default());
+        let mut tr = tracker(&h);
+        tr.source = Source::new(
+            &wire::CoreInfo {
+                core_version: "3.0.0".into(),
+                major: 3,
+                minor: 0,
+                ..Default::default()
+            },
+            wire::SourceInfo {
+                protocol_version: Some("game-layout".into()),
+                ..Default::default()
+            },
+        );
+        let check = |meta: &Meta| {
+            let v = serde_json::to_value(meta).unwrap();
+            assert_eq!(v["coreVersion"], "3.0.0");
+            assert_eq!(v["contractVersion"], "3.0");
+            assert_eq!(v["protocolVersion"], "game-layout");
+            assert!(v.get("clientVersion").unwrap().is_null());
+        };
+        feed(&h, &mut tr, &[(t(0), dmg(1, 10)), (t(500_000), dmg(1, 20))]);
+        h.wait();
+        let part = files_with(tmp.path(), ".mmkr.part").pop().unwrap();
+        check(&parse(&std::fs::read(part).unwrap()).unwrap().meta);
+        tr.source = Source::default();
+        feed(&h, &mut tr, &[(t(60_000_000), dmg(1, 10))]);
+        h.wait();
+        check(&h.parsed(1).unwrap().meta);
+        h.name_self(vec![(1, "player".into(), None)]);
+        h.wait();
+        let reopened = History::open(tmp.path().into(), 30, "tw", &crate::fs::Found::default());
+        check(&reopened.parsed(1).unwrap().meta);
     }
 
     #[test]
@@ -1593,6 +1636,7 @@ mod tests {
     #[test]
     fn a_change_of_the_file_layout_needs_a_new_container_version() {
         let meta = Meta {
+            source: Source::default(),
             app: "1".into(),
             rules: 2,
             id: 3,
@@ -1617,7 +1661,7 @@ mod tests {
             current: false,
             personal_only: false,
         };
-        let mut b = header(&meta, 2, b"ss");
+        let mut b = header(&meta, CODEC_VERSION, b"ss");
         b.extend(block(b"ee", 1, false));
         b.extend(trailer(&summary, 1));
         let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
@@ -1638,12 +1682,14 @@ mod tests {
         );
     }
     const LAYOUT: &str = concat!(
-        "4d4d4b520100020071000000", // MMKR, container 1, codec 2, metadata length
-        "7b22617070223a2231222c2272756c6573223a322c226964223a332c227374617274223a342e302c227a6f6e65223a35", // metadata JSON
-        "2c2269646c65223a362e302c227265636f72644669656c6473223a747275652c22616e6f6e796d697a6564223a66616c",
-        "73652c22726567696f6e223a227477227d",
+        "4d4d4b5201000400c7000000", // MMKR, container 1, codec 4, metadata length
+        "7b22636f726556657273696f6e223a6e756c6c2c22636f6e747261637456657273696f6e223a6e756c6c2c2270726f74",
+        "6f636f6c56657273696f6e223a6e756c6c2c22636c69656e7456657273696f6e223a6e756c6c2c22617070223a223122",
+        "2c2272756c6573223a322c226964223a332c227374617274223a342e302c227a6f6e65223a352c2269646c65223a362e",
+        "302c227265636f72644669656c6473223a747275652c22616e6f6e796d697a6564223a66616c73652c22726567696f6e",
+        "223a227477227d",
         "020000007373",               // snapshot length, snapshot
-        "7d809ae2",                   // header CRC
+        "d906b92c",                   // header CRC
         "020000000001000000ee066273", // block: length, flag (raw), count, CRC
         "6565",                       // events
         "ffffffff9c000000",           // trailer: marker, summary length
@@ -1657,6 +1703,7 @@ mod tests {
     #[test]
     fn files_made_to_unpack_without_end_are_cut_short() {
         let meta = Meta {
+            source: Source::default(),
             app: String::new(),
             rules: RULES_VERSION,
             id: 1,
@@ -1830,13 +1877,12 @@ mod tests {
 
     const DAY: Duration = Duration::from_secs(86_400);
 
-    /// Record files of another codec are deleted once older than the days kept; the rest stay (they are the
-    /// user's fights).
     #[test]
-    fn only_records_of_another_codec_older_than_the_days_kept_are_deleted() {
+    fn other_codecs_are_left_for_import() {
         let tmp = temp_dir();
         let dir = tmp.path().to_path_buf();
         let meta = Meta {
+            source: Source::default(),
             app: String::new(),
             rules: RULES_VERSION,
             id: 1,
@@ -1852,11 +1898,13 @@ mod tests {
         for (name, data, ago) in [
             ("other-old.mmkr", &other, 3 * DAY),
             ("other-new.mmkr", &other, Duration::ZERO),
+            ("other.mmkr.part", &other, 3 * DAY),
             ("ours-old.mmkr", &ours, 3 * DAY),
         ] {
             std::fs::write(dir.join(name), data).unwrap();
             written_ago(&dir.join(name), ago);
         }
+        std::fs::write(dir.join("cut.mmkr.part"), &other[..9]).unwrap();
         crate::log::take_logged();
         let h = History::open(dir.clone(), 1, "tw", &crate::fs::Found::default());
         h.wait();
@@ -1865,20 +1913,16 @@ mod tests {
             .into_iter()
             .filter(|f| f.ends_with(".mmkr"))
             .collect();
-        assert_eq!(left, ["other-new.mmkr", "ours-old.mmkr"]);
-        let logged = crate::log::take_logged();
-        assert!(
-            logged.iter().any(|l| l.contains(
-                "history: 1 record files of another codec are not read (1 deleted, older than the 1 days kept)"
-            )),
-            "{logged:?}"
+        assert_eq!(left, ["other-new.mmkr", "other-old.mmkr", "ours-old.mmkr"]);
+        assert_eq!(
+            std::fs::read(dir.join("cut.mmkr.part")).unwrap(),
+            &other[..9]
         );
+        assert_eq!(std::fs::read(dir.join("other.mmkr.part")).unwrap(), other);
     }
 
-    /// The same for record files the index lists (as a kept folder has one, the path a new codec takes on real
-    /// data): those of another codec older than the days kept are deleted; this codec's stay however old.
     #[test]
-    fn listed_records_of_another_codec_older_than_the_days_kept_are_deleted() {
+    fn listed_records_of_another_codec_are_preserved_but_not_played() {
         let tmp = temp_dir();
         let dir = tmp.path().to_path_buf();
         let h = History::open(dir.clone(), 1, "tw", &crate::fs::Found::default());
@@ -1904,6 +1948,7 @@ mod tests {
             written_ago(&dir.join(f), 3 * DAY);
         }
         let meta = Meta {
+            source: Source::default(),
             app: String::new(),
             rules: RULES_VERSION,
             id: 1,
@@ -1935,47 +1980,13 @@ mod tests {
         assert_eq!(again.summaries(vec![]).len(), 2);
         drop(again);
         let mut want = ours.clone();
-        want.push("other-new.mmkr".into());
+        want.extend(["other-new.mmkr", "other-old-1.mmkr", "other-old-2.mmkr"].map(String::from));
         want.sort();
         let left: Vec<String> = files(&dir)
             .into_iter()
             .filter(|f| f.ends_with(".mmkr"))
             .collect();
         assert_eq!(left, want);
-        // One left, two deleted: told apart.
-        let logged = crate::log::take_logged();
-        assert!(
-            logged.iter().any(|l| l.contains(
-                "history: 1 record files of another codec are not read (2 deleted, older than the 1 days kept)"
-            )),
-            "{logged:?}"
-        );
-    }
-
-    /// A file that fails to be deleted is counted as left, and the failure is logged.
-    #[test]
-    fn an_old_file_that_is_not_deleted_is_counted_as_left() {
-        let tmp = temp_dir();
-        let gone = tmp.path().join("gone.mmkr");
-        let fresh = tmp.path().join("fresh.mmkr");
-        // A folder in a file's place: removing it as a file fails.
-        let stuck = tmp.path().join("stuck.mmkr");
-        std::fs::write(&gone, b"").unwrap();
-        std::fs::write(&fresh, b"").unwrap();
-        std::fs::create_dir(&stuck).unwrap();
-        written_ago(&gone, 3 * DAY);
-        written_ago(&stuck, 3 * DAY);
-        crate::log::take_logged();
-        let left = drop_old(&[gone.clone(), fresh.clone(), stuck.clone()], DAY);
-        assert_eq!(left, 2);
-        assert!(!gone.exists() && fresh.exists() && stuck.exists());
-        let logged = crate::log::take_logged();
-        assert!(
-            logged
-                .iter()
-                .any(|l| l.starts_with("WARN") && l.contains(&*stuck.to_string_lossy())),
-            "{logged:?}"
-        );
     }
 
     /// The `.part` files are written straight with `std::fs` (kept open between blocks): each way checks that no

@@ -1,10 +1,8 @@
 // The contract between MMK (the app) and its core.
 //
-// The app sends a Request and gets one Response back; the core sends Events as they happen. Everything the
-// core hands over is a fact the app can use without knowing the game's protocol: who hit whom, with which
-// skill, for how much, and who is who. What the app makes of them (fights, totals, timelines, the breakdown of
-// a hit) is the app's own.
-//
+// A call exchanges Request and Response. Each incoming frame yields one Events batch, even if it
+// has no functional events. Control and delayed events may arrive independently.
+
 // Versioning (CONTRACT_MAJOR / CONTRACT_MINOR in src/lib.rs, also mmk-proto's crate version):
 // - What is checked: the app loads only a core of its own major version (src-tauri/src/mmk_core.rs, the Hello
 //   answer; src-tauri/src/core_dl.rs, the download), and the core's release version has the contract's major. The
@@ -29,7 +27,7 @@
 
 syntax = "proto3";
 
-package mmk.v1;
+package mmk;
 
 // ---------- requests ----------
 
@@ -49,6 +47,7 @@ message Request {
     GetResume get_resume = 12;
     // Since contract 1.8.
     ListClients list_clients = 13;
+    CheckSource check_source = 14;
   }
 }
 
@@ -96,13 +95,20 @@ message FeedPackets {
 message SetOptions {
   // Also send every captured packet as a RawPacket event (recording).
   bool tap = 1;
-  // Kinds of game message the app rewrites before the core reads them (extensions' preprocessors): each one
-  // of these kinds goes to the host's rewrite callback (see src/abi.rs), and the core reads what comes back
-  // instead. Since contract 1.4.
-  repeated uint32 rewrite = 2;
-  // Kinds of game message the app gets whole, in the Events of the facts read from them (extensions' hooks that
-  // read game messages). Since contract 1.4.
-  repeated uint32 raw = 3;
+  reserved 2, 3;
+  reserved "rewrite", "raw";
+}
+
+// No sample checks the running client. Samples use start/end and never trigger events.
+message CheckSource {
+  optional FeedPackets sample = 1;
+}
+
+message SourceInfo {
+  Region service = 1;
+  // Absent until the layout is confirmed.
+  optional string protocol_version = 2;
+  optional string client_version = 3;
 }
 
 // Who is who and where we are, as the app kept it from the last run: lets a connection that was already open
@@ -213,6 +219,7 @@ message Response {
     Resume resume = 7;
     // Since contract 1.8.
     Clients clients = 8;
+    SourceInfo source_info = 9;
   }
 }
 
@@ -929,6 +936,7 @@ message Event {
     PositionGone position_gone = 26;
     // Since contract 1.22.
     CoreReset core_reset = 27;
+    TargetHealth target_health = 28;
   }
 }
 
@@ -1214,31 +1222,65 @@ message GuildChat {
   string guild_name = 7;
 }
 
-// What the core hands the app at once (the host's events callback, see src/abi.rs): the facts read from one
-// game message, those of a connection found already open, a captured packet (tap), a status. Since contract 1.4.
+// Health observed directly. Missing values are distinct from a measured zero.
+message TargetHealth {
+  double t = 1;
+  uint64 target = 2;
+  optional uint64 current = 3;
+  optional uint64 maximum = 4;
+  bool unreadable = 5;
+}
+
 message Events {
-  // Packet time.
   double t = 1;
   repeated Event events = 2;
-  // The game message the events were read from, when its kind is one SetOptions.raw names.
-  optional GameMessage message = 3;
+  reserved 3;
+  reserved "message";
+  optional DecodedFrame decoded = 4;
 }
 
-// One game message, as the game sent it (decompressed). Since contract 1.4.
-message GameMessage {
+enum DecodeStatus {
+  DECODE_STATUS_UNSPECIFIED = 0;
+  DECODE_STATUS_COMPLETE = 1;
+  DECODE_STATUS_UNKNOWN = 2;
+  DECODE_STATUS_PROTECTED = 3;
+  DECODE_STATUS_LAYOUT_MISMATCH = 4;
+  DECODE_STATUS_UNREADABLE = 5;
+}
+
+message DecodedFrame {
   Flow flow = 1;
-  uint32 kind = 2;
-  // Absent: it could not be decompressed.
-  optional bytes body = 3;
-  // Packet time.
-  double t = 4;
+  uint32 opcode = 2;
+  optional string name = 3;
+  DecodeStatus status = 4;
+  repeated DecodedField fields = 5;
+  // Readable data without an exact layout. Never duplicate a complete frame here.
+  optional bytes content = 6;
 }
 
-// What the host's rewrite callback answers: the messages to read in place of the one it was given. Since
-// contract 1.4.
-message GameMessages {
-  repeated GameMessage messages = 1;
+message DecodedField {
+  optional string name = 1;
+  bool name_inferred = 2;
+  string type_name = 3;
+  // Absence represents a missing optional value. Collections preserve order and duplicate keys.
+  oneof value {
+    sint64 signed = 4;
+    uint64 unsigned = 5;
+    double f64 = 6;
+    float f32 = 7;
+    bool boolean = 8;
+    string text = 9;
+    bytes binary = 10;
+    DecodedFields children = 11;
+    UnreadableValue unreadable = 12;
+  }
 }
+
+message DecodedFields {
+  repeated DecodedField items = 1;
+}
+
+message UnreadableValue {}
 
 // Capturing stopped by itself: StopCapture was not asked for, or the core faulted again right after a CoreReset.
 // Since contract 1.4.

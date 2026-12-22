@@ -2,12 +2,10 @@
 //! contract's messages. Where it comes from (downloaded, checked, kept) is `core_dl.rs`.
 //!
 //! The core hands its facts to [`Core::set_sink`]'s channel, on its own capture thread or on the thread
-//! feeding it packets. It calls back for extensions' preprocessors ([`Core::set_rewriter`]) while busy: a
-//! rewriter must not call the core, and nothing may call the core while holding a lock a rewriter takes (the
-//! tracker's).
+//! feeding it packets. Each callback copies the batch before returning.
 use libloading::Library;
 use mmk_proto::abi::{self, Buf};
-use mmk_proto::v1::{self, request, response};
+use mmk_proto::wire::{self, request, response};
 use mmk_proto::{CONTRACT_MAJOR, CONTRACT_MINOR, Message};
 use parking_lot::Mutex;
 use std::ffi::c_void;
@@ -16,14 +14,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, OnceLock};
 
-/// Turns one game message into those to decode in its place (`None`: leave it as it is).
-pub type Rewriter = Box<dyn Fn(v1::GameMessage) -> Option<Vec<v1::GameMessage>> + Send>;
-
 /// What the core's callbacks reach (boxed: its address is the `ctx` the core keeps).
 #[derive(Default)]
 struct Ctx {
-    sink: Mutex<Option<Sender<v1::Events>>>,
-    rewriter: Mutex<Option<Rewriter>>,
+    sink: Mutex<Option<Sender<wire::Events>>>,
     lost: Lost,
     /// The counts of `lost` as last told ([`Core::lost_news`]): kept with the core, which outlives a capture.
     lost_told: Mutex<[u64; Lost::N]>,
@@ -37,10 +31,6 @@ pub struct Lost {
     pub events_undecodable: AtomicU64,
     /// Events decoded, and the receiver of the sink gone (it is set again by the next start).
     pub events_undelivered: AtomicU64,
-    /// A message to rewrite that did not decode: read by the core as it was.
-    pub rewrite_undecodable: AtomicU64,
-    /// A rewriter that panicked: the message is read by the core as it was.
-    pub rewriter_panicked: AtomicU64,
 }
 
 fn lost(n: &AtomicU64) {
@@ -49,7 +39,7 @@ fn lost(n: &AtomicU64) {
 
 impl Lost {
     /// How many counts there are (checked where they are listed, in [`Lost::news`]).
-    pub const N: usize = 4;
+    pub const N: usize = 2;
 
     /// Each count that grew since `seen` (which is brought up to date), as a line: what, how many more, how many in
     /// all.
@@ -59,22 +49,12 @@ impl Lost {
         let Lost {
             events_undecodable,
             events_undelivered,
-            rewrite_undecodable,
-            rewriter_panicked,
         } = self;
         let counts: [(&AtomicU64, &str); Lost::N] = [
             (events_undecodable, "events that do not decode, dropped"),
             (
                 events_undelivered,
                 "events with nobody to take them, dropped",
-            ),
-            (
-                rewrite_undecodable,
-                "messages to rewrite that do not decode, read as they were",
-            ),
-            (
-                rewriter_panicked,
-                "rewriter panicked, messages read as they were",
             ),
         ];
         let mut out = vec![];
@@ -92,7 +72,7 @@ impl Lost {
 unsafe extern "C" fn on_events(ctx: *mut c_void, ptr: *const u8, len: usize) {
     // SAFETY: `ctx` is the Ctx boxed in Core, alive until the core is closed; the bytes are the call's.
     let ctx = unsafe { &*(ctx as *const Ctx) };
-    let Ok(e) = v1::Events::decode(unsafe { abi::slice(ptr, len) }) else {
+    let Ok(e) = wire::Events::decode(unsafe { abi::slice(ptr, len) }) else {
         return lost(&ctx.lost.events_undecodable);
     };
     // No sink: nobody asked for facts (dropped by design, `set_sink`).
@@ -103,40 +83,10 @@ unsafe extern "C" fn on_events(ctx: *mut c_void, ptr: *const u8, len: usize) {
     }
 }
 
-unsafe extern "C" fn on_rewrite(
-    ctx: *mut c_void,
-    ptr: *const u8,
-    len: usize,
-    put: abi::PutFn,
-    out: *mut c_void,
-) -> i32 {
-    // SAFETY: as in `on_events`; `put` and `out` are the core's, for this call.
-    let ctx = unsafe { &*(ctx as *const Ctx) };
-    let Ok(m) = v1::GameMessage::decode(unsafe { abi::slice(ptr, len) }) else {
-        lost(&ctx.lost.rewrite_undecodable);
-        return 1;
-    };
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        ctx.rewriter.lock().as_ref().and_then(|f| f(m))
-    }));
-    match r {
-        Ok(Some(messages)) => {
-            let b = v1::GameMessages { messages }.encode_to_vec();
-            unsafe { put(out, b.as_ptr(), b.len()) };
-            0
-        }
-        Ok(None) => 1,
-        Err(_) => {
-            lost(&ctx.lost.rewriter_panicked);
-            1
-        }
-    }
-}
-
 /// One packet fed ([`Core::feed`]): more to come.
 fn feed_request(ts: f64, data: Vec<u8>, start: bool, port: u16) -> request::Kind {
-    request::Kind::FeedPackets(v1::FeedPackets {
-        packets: vec![v1::RawPacket { ts, data }],
+    request::Kind::FeedPackets(wire::FeedPackets {
+        packets: vec![wire::RawPacket { ts, data }],
         start,
         port: port as u32,
         end: false,
@@ -145,7 +95,7 @@ fn feed_request(ts: f64, data: Vec<u8>, start: bool, port: u16) -> request::Kind
 
 /// The end of fed packets ([`EndFeed::end_feed`]).
 fn end_feed_request() -> request::Kind {
-    request::Kind::FeedPackets(v1::FeedPackets {
+    request::Kind::FeedPackets(wire::FeedPackets {
         end: true,
         ..Default::default()
     })
@@ -189,7 +139,7 @@ pub struct Core {
     close: abi::CloseFn,
     ctx: Box<Ctx>,
     /// What the core said of itself.
-    pub info: v1::CoreInfo,
+    pub info: wire::CoreInfo,
     pub path: PathBuf,
     // Last: unloaded after the core is closed.
     _lib: Library,
@@ -198,6 +148,25 @@ pub struct Core {
 // SAFETY: the core takes calls from any thread (abi.rs); Ctx is behind locks.
 unsafe impl Send for Core {}
 unsafe impl Sync for Core {}
+
+fn check_abi(found: u32) -> Result<(), String> {
+    if found == abi::VERSION {
+        Ok(())
+    } else {
+        Err(format!("expected ABI {}, got {found}", abi::VERSION))
+    }
+}
+
+fn accept_info(reply: response::Kind) -> Result<wire::CoreInfo, String> {
+    match reply {
+        response::Kind::CoreInfo(i) if i.major == CONTRACT_MAJOR => Ok(i),
+        response::Kind::CoreInfo(i) => Err(format!(
+            "expected contract {CONTRACT_MAJOR}.x, got {}.{}",
+            i.major, i.minor
+        )),
+        _ => Err("no CoreInfo".into()),
+    }
+}
 
 impl Core {
     /// Load the core at `path` and check it speaks this contract (its major version).
@@ -220,15 +189,11 @@ impl Core {
                     .map_err(|e| fail(&e))?,
             )
         };
-        let v = unsafe { abi_fn() };
-        if v != abi::VERSION {
-            return Err(fail(&format!("ABI {v}, not {}", abi::VERSION)));
-        }
+        check_abi(unsafe { abi_fn() }).map_err(|e| fail(&e))?;
         let ctx = Box::<Ctx>::default();
         let host = abi::Host {
             ctx: &*ctx as *const Ctx as *mut c_void,
             events: on_events,
-            rewrite: on_rewrite,
         };
         let handle = unsafe { open(&host) };
         if handle.is_null() {
@@ -244,26 +209,19 @@ impl Core {
             path: path.to_path_buf(),
             _lib: lib,
         };
-        match d.call(request::Kind::Hello(v1::Hello {
-            major: CONTRACT_MAJOR,
-            minor: CONTRACT_MINOR,
-        })) {
-            Ok(response::Kind::CoreInfo(i)) if i.major == CONTRACT_MAJOR => d.info = i,
-            Ok(response::Kind::CoreInfo(i)) => {
-                return Err(fail(&format!(
-                    "contract {}.{}, not {CONTRACT_MAJOR}.x",
-                    i.major, i.minor
-                )));
-            }
-            Ok(_) => return Err(fail(&"no CoreInfo")),
-            Err(e) => return Err(fail(&e)),
-        }
+        d.info = d
+            .call(request::Kind::Hello(wire::Hello {
+                major: CONTRACT_MAJOR,
+                minor: CONTRACT_MINOR,
+            }))
+            .and_then(accept_info)
+            .map_err(|e| fail(&e))?;
         Ok(d)
     }
 
     /// One request; an Error response is `Err`.
     pub fn call(&self, k: request::Kind) -> Result<response::Kind, String> {
-        let req = v1::Request { kind: Some(k) }.encode_to_vec();
+        let req = wire::Request { kind: Some(k) }.encode_to_vec();
         let mut out = Buf::EMPTY;
         // SAFETY: a live handle; `out` is given back to the core that filled it.
         let code = unsafe { (self.call)(self.handle, req.as_ptr(), req.len(), &mut out) };
@@ -272,7 +230,7 @@ impl Core {
         if code != abi::OK {
             return Err(format!("core failed: {}", String::from_utf8_lossy(&bytes)));
         }
-        match v1::Response::decode(&bytes[..])
+        match wire::Response::decode(&bytes[..])
             .map_err(|e| e.to_string())?
             .kind
         {
@@ -299,15 +257,21 @@ impl Core {
         self.ctx.lost.news(&mut self.ctx.lost_told.lock())
     }
 
-    pub fn set_sink(&self, tx: Option<Sender<v1::Events>>) {
+    pub fn set_sink(&self, tx: Option<Sender<wire::Events>>) {
         *self.ctx.sink.lock() = tx;
     }
 
-    pub fn set_rewriter(&self, f: Option<Rewriter>) {
-        *self.ctx.rewriter.lock() = f;
+    pub fn check_source(
+        &self,
+        sample: Option<wire::FeedPackets>,
+    ) -> Result<wire::SourceInfo, String> {
+        match self.call(request::Kind::CheckSource(wire::CheckSource { sample }))? {
+            response::Kind::SourceInfo(info) => Ok(info),
+            _ => Err("core: missing source information".into()),
+        }
     }
 
-    pub fn devices(&self, k: request::Kind) -> Result<Vec<v1::Device>, String> {
+    pub fn devices(&self, k: request::Kind) -> Result<Vec<wire::Device>, String> {
         match self.call(k)? {
             response::Kind::Devices(d) => Ok(d.devices),
             _ => Err("core: unexpected answer".into()),
@@ -315,8 +279,8 @@ impl Core {
     }
 
     /// Who is who and where, to keep for the next run.
-    pub fn resume_state(&self) -> Option<v1::Resume> {
-        match self.call(request::Kind::GetResume(v1::GetResume {})) {
+    pub fn resume_state(&self) -> Option<wire::Resume> {
+        match self.call(request::Kind::GetResume(wire::GetResume {})) {
             Ok(response::Kind::Resume(r)) => Some(r),
             _ => None,
         }
@@ -351,6 +315,312 @@ pub fn missing() -> crate::msg::Msg {
 mod tests {
     use super::*;
 
+    use crate::pcap;
+    use mmk_proto::wire::event::Kind;
+    use std::{
+        fs::{self, File},
+        io::{BufReader, Read},
+        sync::mpsc::{self, Receiver},
+        time::Instant,
+    };
+
+    fn with_source(
+        paths: &[PathBuf],
+        port: u16,
+        run: impl FnOnce(&Core, &Receiver<wire::Events>, &str),
+    ) {
+        let path = mmk_testkit::core_dll().expect("MMK_CORE_DLL must point to the test build");
+        // SAFETY: this integration test loads the explicitly selected local build.
+        let core = unsafe { Core::load(&path) }.unwrap();
+        let (tx, rx) = mpsc::channel();
+        core.set_sink(Some(tx));
+        assert_eq!((core.info.major, core.info.minor), (3, 0));
+        assert_eq!(core.info.core_version, "3.0.0");
+        assert!(
+            core.call(request::Kind::Hello(wire::Hello { major: 2, minor: 0 }))
+                .is_err()
+        );
+        let info = pcap::preflight(paths, port, |f| core.check_source(Some(f)));
+        assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)));
+        let info = info.expect("recording version unrecognized, received 0 batches");
+        assert!(info.client_version.is_none());
+        run(&core, &rx, info.protocol_version.as_deref().unwrap());
+        assert!(core.lost_news().is_empty());
+        drop(core);
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+    }
+
+    fn check_sample(path: &Path) {
+        with_source(&[path.to_path_buf()], 9000, |core, rx, _| {
+            let mut input = pcap::Reader::new(BufReader::new(File::open(path).unwrap())).unwrap();
+            let mut first = true;
+            while let Some((t, data)) = input.next_packet().unwrap() {
+                core.feed(t, data, std::mem::take(&mut first), 9000)
+                    .unwrap();
+            }
+            core.end_feed().unwrap();
+            let batches: Vec<_> = rx.try_iter().collect();
+            let frames: Vec<_> = batches
+                .iter()
+                .filter_map(|b| b.decoded.as_ref().map(|f| (b, f)))
+                .collect();
+            assert_eq!(frames.len(), 3);
+            assert_eq!(
+                frames.iter().map(|(b, _)| b.t).collect::<Vec<_>>(),
+                [1., 2., 3.]
+            );
+            let flow = frames[0].1.flow.as_ref().unwrap();
+            assert!(frames.iter().all(|(_, f)| f.flow.as_ref() == Some(flow)));
+            for (idx, op) in [(0, 0x00ff_ff01), (2, 0x00ff_ff02)] {
+                let (b, f) = frames[idx];
+                assert_eq!(f.opcode, op);
+                assert_eq!(f.status(), wire::DecodeStatus::Unknown);
+                assert!(b.events.is_empty() && f.content.is_none());
+            }
+            let (batch, f) = frames[1];
+            assert_eq!(f.status(), wire::DecodeStatus::Complete);
+            assert!(f.content.is_none() && f.name.is_some());
+            assert!(
+                f.fields
+                    .iter()
+                    .any(|v| !v.type_name.is_empty() && v.value.is_some())
+            );
+            let hit = |e: &wire::Event| matches!(&e.kind,Some(Kind::Hit(h)) if (h.src,h.dst,h.amount)==(5,9,300));
+            assert!(batch.events.iter().any(hit));
+            assert_eq!(
+                batches
+                    .iter()
+                    .flat_map(|b| &b.events)
+                    .filter(|e| hit(e))
+                    .count(),
+                1
+            );
+            eprintln!("synthetic: 3 batches in order, one hit, no loss");
+        })
+    }
+
+    #[derive(Default, Clone, Copy)]
+    struct Stats {
+        frames: u64,
+        bytes: usize,
+        total_ns: u128,
+        max_ns: u128,
+        feed_ns: u128,
+        status: [u64; 6],
+    }
+
+    fn check_recordings(paths: &[PathBuf], file: File) {
+        fn take<const N: usize>(f: &mut impl Read) -> [u8; N] {
+            let mut b = [0; N];
+            f.read_exact(&mut b).expect("incomplete recording evidence");
+            b
+        }
+        let mut expected = BufReader::new(file);
+        with_source(paths, 16000, |core, rx, version| {
+            assert_eq!(take::<64>(&mut expected), version.as_bytes());
+            let mut files = pcap::Files::new(paths.iter().cloned()).unwrap();
+            let mut proof = Delivery::default();
+            let mut stats = [Stats::default(); 8];
+            let mut previous = None;
+            let mut batches = vec![];
+            let started = Instant::now();
+            while let Some((ts, data, first)) = files.next_packet().unwrap() {
+                let idx = usize::from(take::<1>(&mut expected)[0]);
+                assert_eq!(ts, f64::from_le_bytes(take(&mut expected)));
+                assert_eq!(first, previous != Some(idx));
+                if first {
+                    eprintln!(
+                        "file {} begins at {:.2}s",
+                        idx + 1,
+                        started.elapsed().as_secs_f64()
+                    );
+                }
+                let count = u32::from_le_bytes(take(&mut expected));
+                let s = &mut stats[idx];
+                let sent = Instant::now();
+                core.feed(ts, data, previous.is_none(), 16000).unwrap();
+                s.feed_ns += sent.elapsed().as_nanos();
+                previous = Some(idx);
+                // Drain first, so checking an earlier batch cannot inflate a later one's latency.
+                batches.extend(rx.try_iter().map(|b| (sent.elapsed().as_nanos(), b)));
+                let mut received = 0;
+                for (latency, b) in batches.drain(..) {
+                    s.bytes += b.encoded_len();
+                    if let Some(f) = &b.decoded {
+                        s.total_ns += latency;
+                        s.max_ns = s.max_ns.max(latency);
+                        s.status[f.status() as usize] += 1;
+                    }
+                    if let Some(hash) = proof.observe(b) {
+                        assert_eq!(
+                            hash,
+                            u64::from_le_bytes(take(&mut expected)),
+                            "file {} frame {}",
+                            idx + 1,
+                            s.frames + 1
+                        );
+                        received += 1;
+                        s.frames += 1;
+                    }
+                }
+                assert_eq!(
+                    received,
+                    count,
+                    "missing or repeated frame in file {}",
+                    idx + 1
+                );
+            }
+            core.end_feed().unwrap();
+            for b in rx.try_iter() {
+                stats[previous.unwrap()].bytes += b.encoded_len();
+                assert!(proof.observe(b).is_none());
+            }
+            assert_eq!(take::<1>(&mut expected), [255]);
+            let mut total = 0;
+            for (i, s) in stats.iter().enumerate() {
+                assert_eq!(s.frames, u64::from_le_bytes(take(&mut expected)));
+                total += s.frames;
+                let per_second = s.frames as f64 * 1e9 / s.feed_ns.max(1) as f64;
+                let mean = s.total_ns as f64 / 1000. / s.frames.max(1) as f64;
+                eprintln!(
+                    "file {}: {} frames, status {:?}, {:.0} frames/s in feed, {} callback bytes, mean {:.2} us, max {:.2} us",
+                    i + 1,
+                    s.frames,
+                    s.status,
+                    per_second,
+                    s.bytes,
+                    mean,
+                    s.max_ns as f64 / 1000.
+                );
+            }
+            for count in proof.counts() {
+                assert_eq!(count, u64::from_le_bytes(take(&mut expected)));
+            }
+            assert_eq!(expected.read(&mut [0]).unwrap(), 0);
+            assert!(total > 0 && proof.known_hp > 0 && proof.damage > 0);
+            eprintln!(
+                "received {total} frames, by tag {:?}, controls {:?}, known HP {}, damage {}, elapsed {:?}",
+                proof.framed,
+                proof.controls,
+                proof.known_hp,
+                proof.damage,
+                started.elapsed()
+            );
+        })
+    }
+
+    #[test]
+    // shortcut-ok(C10): requires an explicitly selected DLL and private recording evidence.
+    #[ignore] // shortcut-ok(C13): run loads_core_and_receives_frames with --ignored for paired DLL verification.
+    fn loads_core_and_receives_frames() {
+        let sample = PathBuf::from(std::env::var_os("MMK_TEST_PCAP").expect("MMK_TEST_PCAP"));
+        check_sample(&sample);
+        let dir = std::env::var_os("MMK_TEST_RECORDINGS").expect("MMK_TEST_RECORDINGS");
+        let mut paths: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|p| p.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|e| e == "pcap"))
+            .collect();
+        paths.sort();
+        assert_eq!(paths.len(), 8);
+        check_recordings(
+            &paths,
+            File::open(sample.with_file_name("delivery.expected")).unwrap(),
+        );
+    }
+
+    // Compare deterministic content separately from events with unordered maps.
+    // The two halves count Event oneof tags on frame batches and on controls.
+    #[derive(Default)]
+    struct Delivery {
+        framed: [u64; 29],
+        controls: [u64; 29],
+        known_hp: u64,
+        damage: u64,
+        bytes: Vec<u8>,
+    }
+    impl Delivery {
+        fn observe(&mut self, mut batch: wire::Events) -> Option<u64> {
+            let counts = if batch.decoded.is_some() {
+                &mut self.framed
+            } else {
+                &mut self.controls
+            };
+            batch.events.retain(|e| {
+                match e.kind.as_ref().unwrap() {
+                    Kind::Hit(h) => self.damage += h.amount,
+                    Kind::TargetHealth(h) if h.current.is_some() => {
+                        assert!(!h.unreadable);
+                        self.known_hp += 1;
+                    }
+                    Kind::CoreReset(_) => panic!("unexpected reset during feed"),
+                    _ => {}
+                }
+                // All Event keys are length-delimited with tags 1..=28.
+                self.bytes.clear();
+                e.encode(&mut self.bytes).unwrap();
+                let key = self.bytes[0] as usize;
+                let tag = if key < 128 {
+                    key >> 3
+                } else {
+                    ((key & 127) >> 3) | ((self.bytes[1] as usize) << 4)
+                };
+                counts[tag] += 1;
+                matches!(e.kind, Some(Kind::Hit(_) | Kind::TargetHealth(_)))
+            });
+            batch.decoded.as_ref()?;
+            self.bytes.clear();
+            batch.encode(&mut self.bytes).unwrap();
+            Some(self.bytes.iter().fold(0xcbf29ce484222325u64, |h, &b| {
+                (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+            }))
+        }
+        fn counts(&self) -> impl Iterator<Item = u64> + '_ {
+            // Status is clock-driven, so its count is reported separately.
+            self.framed
+                .iter()
+                .chain(&self.controls[2..])
+                .copied()
+                .chain([self.known_hp, self.damage])
+        }
+    }
+
+    #[test]
+    fn decoded_only_reaches_rust() {
+        let ctx = Ctx::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        *ctx.sink.lock() = Some(tx);
+        let batch = wire::Events {
+            t: 9.,
+            events: vec![],
+            decoded: Some(wire::DecodedFrame {
+                opcode: 42,
+                ..Default::default()
+            }),
+        };
+        events(&ctx, &batch.encode_to_vec());
+        assert_eq!(rx.try_recv().unwrap(), batch);
+    }
+
+    #[test]
+    fn rejects_incompatible_loader_versions() {
+        assert!(check_abi(1).is_err());
+        assert!(check_abi(3).is_ok());
+        let reply = |major| {
+            response::Kind::CoreInfo(wire::CoreInfo {
+                major,
+                minor: 0,
+                ..Default::default()
+            })
+        };
+        assert!(accept_info(reply(2)).is_err());
+        assert!(accept_info(response::Kind::Ack(wire::Ack {})).is_err());
+        assert_eq!(accept_info(reply(3)).unwrap().major, 3);
+    }
+
     #[test]
     fn fed_packets_say_whether_more_come() {
         let fed = |k| match k {
@@ -377,21 +647,6 @@ mod tests {
         }
     }
 
-    unsafe extern "C" fn put(_: *mut c_void, _: *const u8, _: usize) {}
-
-    fn rewrite(ctx: &Ctx, bytes: &[u8]) -> i32 {
-        // SAFETY: as in `events`; `put` ignores what it is given.
-        unsafe {
-            on_rewrite(
-                ctx as *const Ctx as *mut c_void,
-                bytes.as_ptr(),
-                bytes.len(),
-                put,
-                std::ptr::null_mut(),
-            )
-        }
-    }
-
     #[test]
     fn what_a_callback_cannot_pass_on_is_counted() {
         let ctx = Ctx::default();
@@ -399,7 +654,7 @@ mod tests {
         events(&ctx, &[0xff; 8]);
         assert_eq!(ctx.lost.events_undecodable.load(Ordering::Relaxed), 1);
         // No sink: nobody asked, nothing lost.
-        let ok = v1::Events::default().encode_to_vec();
+        let ok = wire::Events::default().encode_to_vec();
         events(&ctx, &ok);
         assert_eq!(ctx.lost.events_undelivered.load(Ordering::Relaxed), 0);
         // A sink whose receiver is gone.
@@ -416,24 +671,12 @@ mod tests {
         assert!(rx.try_recv().is_ok());
         assert_eq!(ctx.lost.events_undelivered.load(Ordering::Relaxed), 2);
 
-        assert_eq!(rewrite(&ctx, &[0xff; 8]), 1);
-        assert_eq!(ctx.lost.rewrite_undecodable.load(Ordering::Relaxed), 1);
-        let m = v1::GameMessage::default().encode_to_vec();
-        // No rewriter, or one that leaves it: read as it was, nothing lost.
-        assert_eq!(rewrite(&ctx, &m), 1);
-        *ctx.rewriter.lock() = Some(Box::new(|_| panic!("a broken preprocessor")));
-        assert_eq!(rewrite(&ctx, &m), 1);
-        assert_eq!(ctx.lost.rewriter_panicked.load(Ordering::Relaxed), 1);
-        *ctx.rewriter.lock() = Some(Box::new(|m| Some(vec![m])));
-        assert_eq!(rewrite(&ctx, &m), 0);
-        assert_eq!(ctx.lost.rewriter_panicked.load(Ordering::Relaxed), 1);
-
         // What the engine reads and logs: every count that grew, once.
         let mut seen = [0; Lost::N];
         let news = ctx.lost.news(&mut seen);
-        assert_eq!(news.len(), 4, "{news:?}");
+        assert_eq!(news.len(), 2, "{news:?}");
         assert!(news[1].ends_with(": 2 more (2 in all)"), "{news:?}");
-        assert_eq!(seen, [1, 2, 1, 1]);
+        assert_eq!(seen, [1, 2]);
         assert!(ctx.lost.news(&mut seen).is_empty());
         events(&ctx, &[0xff; 8]);
         assert_eq!(

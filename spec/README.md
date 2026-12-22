@@ -20,7 +20,6 @@ against that code and nothing newer, not against the previous round's output.
    edited. Where it lives:
    - `meter`: under `meter/tests/` (a folder `meter/tests/oracle_v0/`). Not under `meter/src/`: `meter/build.rs` hashes
      `meter/src`, `proto/src` and `proto/proto` into `RULES_VERSION`, so a copy there would change it.
-   - `ext`: under `ext/tests/oracle_v0/`.
    - `src-tauri`: under `src-tauri/tests/oracle_v0/` (a module the crate does not export is reached by including the
      copied file in the test with `#[path]`).
 4. **Diff tests**: new and old get the same input and must give the same output, byte for byte where the output is bytes
@@ -39,7 +38,7 @@ against that code and nothing newer, not against the previous round's output.
 No captured data and no game data enters this repository (it is public; captures hold other players' data). What exists:
 
 - `mmk-testkit` (`testkit/`), a dev-dependency of `meter`, `ext` and `src-tauri`: builders of the core's events
-  (`events`), proptest strategies of sessions (`sessions`), extensions in folder and zip form (`ext`), and `core_dll()`.
+  (`events`), proptest strategies of sessions (`sessions`), and `core_dll()`.
 - The views in `e2e/fixtures` (made-up names), as fixed outputs of a fight's numbers.
 - The app handle without a window, `tauri::test::mock_app`, for what is sent through it (`web.rs` already uses it).
 - Temporary folders (`tempfile`, a dependency of the app) for the modules that read and write files.
@@ -68,4 +67,4 @@ in the Windows job.
 
 `Actions → Mutants → Run workflow`: the crate, the module's source file from the repository root and a name filter of its
 tests. It runs on a GitHub-hosted runner (never self-hosted: this repository is public), Windows for `mmk` and Linux for
-`mmk-meter` and `mmk-ext`, and uploads `mutants.out`. It is not a gate.
+`mmk-meter`, and uploads `mutants.out`. It is not a gate.

@@ -1,6 +1,6 @@
 //! Who is who in a zone, as the core tells it (`Actor` events).
 
-use mmk_proto::v1::{self, ActorKind};
+use mmk_proto::wire::{self, ActorKind};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Who is who in the zone we are in. Entity ids are given per zone, so this starts over in each one.
@@ -39,7 +39,7 @@ impl Roster {
     }
 
     /// What the core now knows about an entity: all it knows, so what it leaves out is not known.
-    pub(crate) fn learn(&mut self, a: &v1::Actor) {
+    pub(crate) fn learn(&mut self, a: &wire::Actor) {
         if a.kind == ActorKind::Self_ as i32 {
             self.self_ids.insert(a.id);
         } else {
@@ -73,7 +73,7 @@ impl Roster {
     }
 
     /// Everything known about entity `id`, as `learn` takes it.
-    pub(crate) fn actor(&self, t: f64, id: u64) -> v1::Actor {
+    pub(crate) fn actor(&self, t: f64, id: u64) -> wire::Actor {
         let pet = self.pets.get(&id);
         let kind = if self.self_ids.contains(&id) {
             ActorKind::Self_
@@ -88,7 +88,7 @@ impl Roster {
         } else {
             ActorKind::Unspecified
         };
-        v1::Actor {
+        wire::Actor {
             t,
             id,
             kind: kind as i32,

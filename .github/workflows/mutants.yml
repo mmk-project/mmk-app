@@ -7,10 +7,10 @@ on:
   workflow_dispatch:
     inputs:
       package:
-        description: "The crate: mmk (src-tauri), mmk-meter, mmk-ext"
+        description: "The crate: mmk (src-tauri), mmk-meter"
         required: true
         type: choice
-        options: [mmk, mmk-meter, mmk-ext]
+        options: [mmk, mmk-meter]
       file:
         description: "The module's source file, from the repository root (e.g. meter/src/calc.rs)"
         required: true
@@ -54,9 +54,7 @@ jobs:
           FILE: ${{ inputs.file }}
           TESTS: ${{ inputs.tests }}
         run: |
-          features=()
-          [ "$PACKAGE" = mmk-ext ] && features=(--features host)
-          cargo mutants --package "$PACKAGE" --file "$FILE" "${features[@]}" --timeout 240 --jobs 2 --output "$RUNNER_TEMP/mutants" -- --tests "$TESTS"
+          cargo mutants --package "$PACKAGE" --file "$FILE" --timeout 240 --jobs 2 --output "$RUNNER_TEMP/mutants" -- --tests "$TESTS"
       - name: Missed mutants
         if: always()
         shell: bash

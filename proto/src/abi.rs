@@ -15,13 +15,13 @@
 //! it back to `mmk_core_free`. Calls may come from any thread; the core takes them one at a time.
 //!
 //! The core calls the [`Host`] back: `events` with each `Events` it has (on the thread that decoded them: the
-//! capture's own, or the one feeding packets), and `rewrite` with each `GameMessage` of a kind `SetOptions.rewrite`
-//! names. The host must not call the core from a callback, nor wait there on a thread that is calling it.
+//! capture's own, or the one feeding packets). Consume the bytes before returning. The host must not
+//! call the core from a callback, nor wait there on a thread that is calling it.
 
 use core::ffi::c_void;
 
 /// The ABI version; MMK loads only a core of its own.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 3;
 
 pub const OK: i32 = 0;
 pub const PANICKED: i32 = 2;
@@ -40,19 +40,12 @@ pub type CloseFn = unsafe extern "C" fn(*mut c_void);
 
 /// `events(ctx, Events bytes)`.
 pub type EventsFn = unsafe extern "C" fn(*mut c_void, *const u8, usize);
-/// `rewrite(ctx, GameMessage bytes, put, out)`: the host answers by calling `put(out, GameMessages bytes)` once
-/// and returning 0; anything else leaves the message as it was.
-pub type RewriteFn = unsafe extern "C" fn(*mut c_void, *const u8, usize, PutFn, *mut c_void) -> i32;
-/// Copies the bytes given into `out` (the core's).
-pub type PutFn = unsafe extern "C" fn(*mut c_void, *const u8, usize);
-
 /// What the core calls back. Copied by `mmk_core_open`; `ctx` must stay valid until `mmk_core_close`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Host {
     pub ctx: *mut c_void,
     pub events: EventsFn,
-    pub rewrite: RewriteFn,
 }
 
 /// Bytes the core allocated (a Rust `Vec<u8>` taken apart).

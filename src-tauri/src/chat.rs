@@ -10,7 +10,7 @@
 //! with its guild. A page asked for that the newest lines do not answer (further up, or a search or days that
 //! reach past them) is read from the guild's file.
 
-use mmk_proto::v1::{self, event::Kind};
+use mmk_proto::wire::{self, event::Kind};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
@@ -263,7 +263,7 @@ impl ChatBook {
     }
 
     /// A fact counted: true when it was a new line.
-    pub fn event(&mut self, e: &v1::Event) -> bool {
+    pub fn event(&mut self, e: &wire::Event) -> bool {
         let Some(Kind::GuildChat(c)) = &e.kind else {
             return false;
         };
@@ -534,9 +534,16 @@ pub fn guilds_of(
 mod tests {
     use super::*;
 
-    fn said(id: u64, time_ms: i64, guild: u64, name: &str, sender: &str, text: &str) -> v1::Event {
-        v1::Event {
-            kind: Some(Kind::GuildChat(v1::GuildChat {
+    fn said(
+        id: u64,
+        time_ms: i64,
+        guild: u64,
+        name: &str,
+        sender: &str,
+        text: &str,
+    ) -> wire::Event {
+        wire::Event {
+            kind: Some(Kind::GuildChat(wire::GuildChat {
                 t: 0.0,
                 time_ms,
                 sender: sender.into(),

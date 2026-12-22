@@ -18,8 +18,6 @@ import { RESTARTS_CAPTURE, type DevReplayInfo, type RegionInfo } from '@/types'
 import type { Units } from '@/lib/format'
 import { useWide } from '@/lib/media'
 import { useQueryTab, type SettingsTab } from '@/lib/settingsTabs'
-import { useExtensions } from '@/lib/extensions'
-import ExtensionSettings from '@/components/ExtensionSettings.vue'
 import { useAppStore } from '@/stores/app'
 import { useMeterStore } from '@/stores/meter'
 import { usePrefsStore } from '@/stores/prefs'
@@ -51,12 +49,11 @@ const TABS: readonly SettingsTab[] = [
   { key: 'notify', text: N('common.notifications'), title: N('common.notifications') },
   { key: 'overlay', text: N('settings.overlay.title'), title: N('settings.overlay.title') },
   { key: 'web', text: N('settings.tab.remote'), title: N('settings.tab.remote') },
-  { key: 'ext', text: N('common.extensionComponents'), title: N('common.extensionComponents') },
   { key: 'dev', text: N('settings.general.dev'), title: N('settings.general.devOnly') },
   { key: 'about', text: N('common.about'), title: N('common.aboutMmk') },
 ]
 /** Tabs a viewer sees but cannot change: the app refuses it too (`Config::for_remote`). */
-const HOST_ONLY: string[] = ['web', 'ext', 'dev', 'about']
+const HOST_ONLY: string[] = ['web', 'dev', 'about']
 const tab = useQueryTab(TABS, 'capture')
 /** The dev tab is open to all (the settings in it are off until turned on). */
 const tabs = computed(() => TABS.filter((x) => x.key !== 'overlay' || !remote))
@@ -147,8 +144,6 @@ const instead = computed(() => {
 })
 /** The settings the form was filled from: what is saved is what differs from them (another page's changes stay). */
 let filledFrom: Config | null = null
-/** The extensions found at start (none while they were off). */
-const extensions = useExtensions()
 
 function fill(c: Config) {
   filledFrom = JSON.parse(JSON.stringify(c)) as Config
@@ -296,15 +291,6 @@ async function openCaptures() {
   }
 }
 
-async function openExtensions() {
-  error.value = ''
-  try {
-    await api.extOpenDir()
-  } catch (e) {
-    error.value = t('settings.extensions.openFailed', { e: host(e) })
-  }
-}
-
 /** Choices of the selects below. */
 /** The chosen adapter's name, under 網路卡 (the whole of it in the tooltip). */
 const deviceName = computed(
@@ -427,7 +413,8 @@ const forcedHint = (key: keyof Config, hint: string) => {
   return f ? t(f.value ? 'settings.dev.forcedOn' : 'settings.dev.forcedOff', { var: f.var }) : hint
 }
 /** What the switch of `key` shows: the variable's value where one holds it, else the form's. */
-const flag = (key: 'saveCaptures' | 'replayEnabled' | 'deadlockDetection' | 'webviewDebugging' | 'logToStderr') => forcedBy(key)?.value ?? form.value?.[key]
+const flag = (key: 'saveCaptures' | 'replayEnabled' | 'deadlockDetection' | 'webviewDebugging' | 'logToStderr') =>
+  forcedBy(key)?.value ?? form.value?.[key]
 const recording = ref('')
 const speed = ref(1)
 const SPEEDS = [1, 2, 4, 8, 16].map((s) => ({ value: s, text: t('common.times', { n: s }) }))
@@ -679,25 +666,6 @@ onMounted(async () => {
             {{ t('settings.notify.test') }}
           </button>
         </SettingRow>
-      </template>
-
-      <template v-else-if="tb.key === 'ext'">
-        <fieldset class="contents" :disabled="remote">
-          <SettingRow :title="t('settings.extensions.load')" :hint="t('settings.extensions.loadHint')" toggle>
-            <Toggle v-model="form.extensions" />
-          </SettingRow>
-          <SettingRow v-if="!remote" :title="t('settings.extensions.folder')">
-            <button type="button" class="btn" @click="openExtensions">{{ t('settings.general.open') }}</button>
-          </SettingRow>
-          <ExtensionSettings
-            v-if="extensions.length"
-            v-model:off="form.extensionsOff"
-            v-model:order="form.extensionOrder"
-            :list="extensions"
-            @removed="(id) => (extensions = extensions.filter((e) => e.id !== id))"
-          />
-          <p v-else-if="app.config?.extensions" class="empty">{{ t('settings.extensions.empty') }}</p>
-        </fieldset>
       </template>
 
       <template v-else-if="tb.key === 'overlay'">
@@ -1082,7 +1050,9 @@ onMounted(async () => {
       <p v-else-if="restartsCapture" role="status" flex-1 min-w-0 text-xs text-muted text-right>
         {{ t('settings.capture.restartsOnSave') }}
       </p>
-      <p v-else role="status" flex-1 min-w-0 text-xs text-good text-right>{{ saved ? t('settings.general.saved') : '' }}</p>
+      <p v-else role="status" flex-1 min-w-0 text-xs text-good text-right>
+        {{ saved ? t('settings.general.saved') : '' }}
+      </p>
     </template>
     <template #actions>
       <button type="submit" class="btn-primary" min-w-20 :disabled="!form || (remote && !app.admin)">

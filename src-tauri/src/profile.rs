@@ -8,7 +8,7 @@
 //!
 //! Until the core says whose game it is, what is made goes to `<region>-pending/`, and moves into the account's
 //! profile once it is known (no earlier profile is taken for it). Still not known when MMK ends, it goes to
-//! `<region>-unknown/`. Settings, the log, the core, extensions, recordings and the game data cache
+//! `<region>-unknown/`. Settings, the log, the core, recordings and the game data cache
 //! (`<cache>/<region>/game`) are shared by all.
 //!
 //! The account's number is never logged.
@@ -907,8 +907,8 @@ mod tests {
         s.identity(0xabc_0001, 3);
         // Not while a fight goes on: it is recorded where it began.
         let mut fighting = tracker();
-        fighting.facts(vec![mmk_proto::v1::Event {
-            kind: Some(mmk_proto::v1::event::Kind::Hit(mmk_proto::v1::Hit {
+        fighting.facts(vec![mmk_proto::wire::Event {
+            kind: Some(mmk_proto::wire::event::Kind::Hit(mmk_proto::wire::Hit {
                 seq: 1,
                 t: 1.0,
                 src: 1,

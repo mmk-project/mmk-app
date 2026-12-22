@@ -8,7 +8,7 @@ use crate::progress::{
     ArbeitStatus, BarterPurchaseState, CharacterProgress, MembershipState, MissionProgress,
     Progress, QuestKind, QuestState, QuestStatus, Records,
 };
-use mmk_proto::v1::QuestWordKind;
+use mmk_proto::wire::QuestWordKind;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
