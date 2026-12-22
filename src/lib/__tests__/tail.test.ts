@@ -22,6 +22,14 @@ const whole = view({
 const tail = (o: Partial<Tail>) => view({ seq: 6, tailFrom: 2, timeline: [3], hitTimeline: hits(1), wholeActors: [], ...o })
 
 describe('joinTail', () => {
+  it('shows the last observation of a frame even when no damage changed', () => {
+    const health = ['100', '80', '90', '0'].map((current) => ({ target: 9, kind: 2, t: 1, current, maximum: null, unreadable: false }))
+    const update = tail({ health: health.slice(-1), healthCount: health.length })
+    const live = joinTail({ ...whole, health: health.slice(0, 1), healthCount: 1 }, update)!
+    expect(live.health?.map((p) => p.current)).toEqual(['0'])
+    expect(live.healthCount).toBe(4)
+  })
+
   it('passes a whole view through', () => {
     const t = view({ timeline: [5] })
     expect(joinTail(null, t)).toBe(t)

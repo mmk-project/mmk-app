@@ -2,6 +2,19 @@
 // it. Plain functions of a fight's hit log (backend `fight_hits`).
 import type { EffectSpan, HitLog, HitView } from '@/types'
 
+/** A saved log uses final ids. Undo later handovers to match the roster at the cursor. */
+export function hitsAt(log: HitLog, at: number): HitLog {
+  const hits = log.hits.filter((h) => h.t <= at)
+  const changes = log.idChanges?.filter(([t]) => t > at).reverse()
+  if (!changes?.length) return { ...log, hits }
+  for (const [i, h] of hits.entries()) {
+    let dst = h.dst
+    for (const [, old, next] of changes) if (dst === next) dst = old
+    if (dst !== h.dst) hits[i] = { ...h, dst }
+  }
+  return { ...log, hits }
+}
+
 /** Seconds before a hit looked at. */
 export const BEFORE_SECS = 5
 /** Most of what came before a hit listed. */

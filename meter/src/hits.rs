@@ -60,6 +60,10 @@ pub struct EffectSpan {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct HitLog {
+    /// (seconds, previous id, next id). Hits use end-of-fight ids, including when played back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub id_changes: Option<Vec<(f64, u64, u64)>>,
     /// Hits by those asked for, in order: the first [`MAX_HITS`].
     pub hits: Vec<HitView>,
     /// Their hits past [`MAX_HITS`], not in `hits`.
@@ -112,6 +116,7 @@ pub fn hit_log(
     let mut spans: Vec<Span> = vec![];
     let mut has_effects = false;
     let mut effects_left_out = 0u32;
+    let mut id_changes = vec![];
     // Effects already on as the fight started (in the snapshot) count from its first event.
     let all = snapshot
         .iter()
@@ -120,6 +125,7 @@ pub fn hit_log(
         .chain(events.iter().enumerate().map(|(i, e)| (i as u32, e, true)));
     for (i, e, counted) in all {
         match &e.kind {
+            Some(Kind::IdChanged(x)) => id_changes.push((x.t, x.old, x.new)),
             Some(Kind::Effect(x)) => {
                 has_effects = true;
                 match open.get(&(x.entity, x.instance)) {
@@ -168,6 +174,9 @@ pub fn hit_log(
     }
     let fight = &f.current;
     let t0 = fight.start.unwrap_or(0.0);
+    for (t, _, _) in &mut id_changes {
+        *t -= t0;
+    }
     let log = fight.hits.as_deref().unwrap_or_default();
     let tables = game.and_then(|g| g.calc.as_ref()).map(CalcData::from);
     let no_slots = BTreeMap::new();
@@ -182,7 +191,8 @@ pub fn hit_log(
         .take(MAX_HITS)
         .map(|((h, &seq), &(attack, defence))| {
             let mut v = HitView {
-                t: round(h.t - t0),
+                // Match the observation clock exactly. Rounding up can select future health.
+                t: h.t - t0,
                 seq,
                 src: h.src,
                 dst: h.dst,
@@ -285,6 +295,7 @@ pub fn hit_log(
         })
         .collect();
     Ok(HitLog {
+        id_changes: (!id_changes.is_empty()).then_some(id_changes),
         hits,
         hits_left_out,
         effects,
@@ -384,6 +395,37 @@ mod tests {
 
     fn bytes(evs: &[Event]) -> Vec<u8> {
         record::encode(evs)
+    }
+
+    #[test]
+    fn saved_hits_keep_the_timing_of_id_changes() {
+        let evs = [
+            hit(1, 10., 1, 5, 50, 0, 0),
+            ev(Kind::IdChanged(wire::IdChanged {
+                t: 15.,
+                old: 9,
+                new: 11,
+            })),
+        ];
+        let log = hit_log(&[], &bytes(&evs), 20., &HashSet::from([1]), None).unwrap();
+        assert_eq!(log.hits[0].dst, 11);
+        assert_eq!(log.id_changes, Some(vec![(5., 9, 11)]));
+    }
+
+    #[test]
+    fn hit_time_does_not_include_a_later_health_change_in_the_same_millisecond() {
+        let evs = [
+            hit(1, 10., 1, 5, 50, 0, 0),
+            hit(2, 11.0006, 1, 5, 30, 0, 0),
+            ev(Kind::TargetHealth(wire::TargetHealth {
+                target: 9,
+                t: 11.0008,
+                current: Some(70),
+                ..Default::default()
+            })),
+        ];
+        let log = hit_log(&[], &bytes(&evs), 20., &HashSet::from([1]), None).unwrap();
+        assert_eq!(log.hits[1].t, 11.0006 - 10.);
     }
 
     #[test]

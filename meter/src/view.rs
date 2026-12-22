@@ -95,7 +95,33 @@ pub struct ActorView {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
+pub struct HealthPoint {
+    /// Seconds since the first hit. A prior observation has a negative time.
+    pub t: f64,
+    pub target: u64,
+    pub kind: Option<u32>,
+    /// Observed integers can exceed JavaScript's safe range.
+    pub current: Option<String>,
+    pub maximum: Option<String>,
+    pub unreadable: bool,
+}
+
+fn zero(n: &usize) -> bool {
+    *n == 0
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
 pub struct MeterView {
+    // shortcut-ok(F24): live views omit this array when there are no observations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<HealthPoint>>", optional))]
+    pub health: Vec<HealthPoint>,
+    // shortcut-ok(F24): an absent count means no observations in this view.
+    #[serde(default, skip_serializing_if = "zero")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<usize>", optional))]
+    pub health_count: usize,
     pub id: u32,
     /// Unix seconds of the first hit (packet time).
     pub start: f64,
@@ -393,6 +419,47 @@ pub fn cap_timelines(v: &mut MeterView, chart: usize) {
     }
 }
 
+/// Filter before either view caps its rankings. Walk backwards so the live view
+/// formats only one reading per target, even when several share a timestamp.
+fn health_points(
+    r: &Roster,
+    m: &Fight,
+    side: &[(u64, Role, &ActorStats)],
+    latest: bool,
+) -> (Vec<HealthPoint>, usize) {
+    if m.health.is_empty() {
+        return (vec![], 0);
+    }
+    let targets: HashSet<_> = side
+        .iter()
+        .flat_map(|(_, _, a)| a.targets.keys().copied())
+        .collect();
+    let mut seen = HashSet::new();
+    let mut count = 0;
+    let mut points = vec![];
+    for h in m
+        .health
+        .iter()
+        .rev()
+        .filter(|h| targets.contains(&h.target))
+    {
+        count += 1;
+        if latest && !seen.insert(h.target) {
+            continue;
+        }
+        points.push(HealthPoint {
+            t: h.t - m.start.unwrap_or(0.),
+            target: h.target,
+            kind: r.npc_kinds.get(&h.target).copied(),
+            current: h.current.map(|v| v.to_string()),
+            maximum: h.maximum.map(|v| v.to_string()),
+            unreadable: h.unreadable,
+        });
+    }
+    points.reverse();
+    (points, count)
+}
+
 /// `step`: seconds per timeline entry (see [`step_ticks`]); `chart`: how many of the top actors get
 /// their timeline (our own character always does).
 pub fn meter_view(fights: &Fights, e: &Fight, step: f64, chart: usize) -> MeterView {
@@ -451,7 +518,10 @@ pub fn meter_view(fights: &Fights, e: &Fight, step: f64, chart: usize) -> MeterV
         .filter(|(t, _)| !ours.contains(t))
         .map(|(_, n)| n)
         .sum();
+    let (health, health_count) = health_points(r, m, &side, true);
     MeterView {
+        health,
+        health_count,
         id,
         start: m.start.unwrap_or(0.0),
         duration: if m.is_empty() { 0.0 } else { dur },
@@ -527,6 +597,10 @@ pub const MAX_DETAIL_ACTORS: usize = 200;
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TimelineDetail {
+    // shortcut-ok(F24): empty detail omits the array on both sides of the same wire format.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<HealthPoint>>", optional))]
+    pub health: Vec<HealthPoint>,
     /// Seconds per point.
     pub step: f64,
     /// Our side by damage, the first [`MAX_DETAIL_ACTORS`].
@@ -590,6 +664,7 @@ pub fn timeline_detail(fights: &Fights, e: &Fight, step: f64) -> TimelineDetail 
         })
         .collect();
     TimelineDetail {
+        health: health_points(r, m, &side, false).0,
         step: (k as f64 * TICK * 10.0).round() / 10.0,
         actors,
         actors_left_out: side.len().saturating_sub(MAX_DETAIL_ACTORS) as u32,
@@ -683,6 +758,125 @@ mod tests {
             flags: 1,
             ..Default::default()
         }))
+    }
+
+    fn health(t: f64, target: u64, current: Option<u64>) -> wire::Event {
+        ev(E::TargetHealth(wire::TargetHealth {
+            t,
+            target,
+            current,
+            maximum: None,
+            unreadable: current.is_none(),
+        }))
+    }
+
+    #[test]
+    fn health_of_engaged_targets() {
+        let mut f = Fights::new(20.);
+        for id in [9, 10] {
+            f.event(&ev(E::Actor(wire::Actor {
+                id,
+                npc: Some(51),
+                ..Default::default()
+            })));
+            f.event(&health(1., id, Some(100)));
+        }
+        f.event(&hit(1, 2., 4, 20));
+        let live = meter_view(&f, &f.current, 1., 6);
+        assert_eq!(live.health.len(), 1);
+        assert_eq!((live.health[0].target, live.health[0].kind), (9, Some(51)));
+        let mut other = hit(2, 3., 4, 10);
+        if let Some(E::Hit(h)) = &mut other.kind {
+            h.dst = 10;
+        }
+        f.event(&other);
+        assert_eq!(meter_view(&f, &f.current, 1., 6).health.len(), 2);
+        assert!(
+            f.event(&ev(E::IdChanged(wire::IdChanged {
+                t: 4.,
+                old: 9,
+                new: 11,
+            })))
+            .updated
+        );
+        let detail = timeline_detail(&f, &f.current, 1.);
+        assert_eq!(
+            detail.health.iter().map(|p| p.target).collect::<Vec<_>>(),
+            [11, 10]
+        );
+        assert_eq!(detail.health[0].kind, Some(51));
+        f.event(&ev(E::Zone(wire::Zone { t: 5., zone: 1 })));
+        f.event(&hit(3, 6., 4, 1));
+        let live = meter_view(&f, &f.current, 1., 6);
+        assert!(live.health.is_empty());
+        let json = serde_json::to_value(live).unwrap();
+        assert!(json.get("health").is_none() && json.get("healthCount").is_none());
+    }
+
+    #[test]
+    fn health_of_unengaged_targets_does_not_extend_the_replay() {
+        let mut f = Fights::new(20.);
+        f.event(&hit(1, 1., 4, 20));
+        assert!(f.event(&health(2., 9, Some(80))).updated);
+        assert!(!f.event(&health(8., 10, Some(90))).updated);
+        assert_eq!(f.current.health.len(), 2);
+    }
+
+    #[test]
+    fn health_late_monster_identity_refreshes_the_target() {
+        let mut f = Fights::new(20.);
+        f.event(&hit(1, 2., 4, 20));
+        f.event(&health(3., 9, Some(80)));
+        assert!(
+            f.event(&ev(E::Actor(wire::Actor {
+                id: 9,
+                npc: Some(51),
+                ..Default::default()
+            })))
+            .updated
+        );
+        assert_eq!(meter_view(&f, &f.current, 1., 6).health[0].kind, Some(51));
+    }
+
+    #[test]
+    fn health_is_not_damage() {
+        let mut f = Fights::new(20.);
+        f.event(&health(1., 9, Some(100)));
+        f.event(&hit(1, 2., 4, 20));
+        let before = meter_view(&f, &f.current, 1., 6);
+        for n in [80, 90, 0] {
+            f.event(&health(4., 9, Some(n)));
+        }
+        let live = meter_view(&f, &f.current, 1., 6);
+        assert_eq!(
+            (live.hits, live.dps, live.total),
+            (before.hits, before.dps, before.total)
+        );
+        assert_eq!(live.health_count, 4);
+        assert_eq!(live.health[0].current.as_deref(), Some("0"));
+        let detail = timeline_detail(&f, &f.current, 1.);
+        assert_eq!(detail.health.len(), 4);
+        assert_eq!(
+            detail
+                .health
+                .iter()
+                .map(|h| (h.t, h.current.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                (-1., Some("100")),
+                (2., Some("80")),
+                (2., Some("90")),
+                (2., Some("0"))
+            ]
+        );
+        f.event(&health(5., 9, None));
+        let unknown = meter_view(&f, &f.current, 1., 6);
+        assert!(unknown.health[0].unreadable && unknown.health[0].current.is_none());
+        f.event(&health(6., 9, Some(u64::MAX)));
+        let restored = meter_view(&f, &f.current, 1., 6);
+        let last = &restored.health[0];
+        assert!(!last.unreadable && last.maximum.is_none());
+        assert_eq!(last.current.as_deref(), Some("18446744073709551615"));
     }
 
     #[test]
@@ -837,6 +1031,7 @@ mod tests {
     #[test]
     fn detail_cut_at_a_point_carries_the_sums_before_it() {
         let mut d = TimelineDetail {
+            health: vec![],
             step: 1.0,
             actors: [1, 2]
                 .map(|id| ActorSeries {
@@ -872,6 +1067,7 @@ mod tests {
         );
         // Uncut: neither is sent.
         let whole = serde_json::to_value(TimelineDetail {
+            health: vec![],
             from: None,
             actors: vec![],
             actors_left_out: 0,

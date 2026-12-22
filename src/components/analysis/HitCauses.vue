@@ -18,13 +18,15 @@ import { calcOf, effectSkills, tagName, tagsOf } from '@/lib/hitCalc'
 import { BEFORE_SECS, biggest, chainBefore, conversionMap, effectsAt } from '@/lib/hits'
 import { alpha, theme } from '@/lib/theme'
 import { useNamesStore } from '@/stores/names'
-import type { HitLog, HitView } from '@/types'
+import { healthAt, healthText } from '@/lib/detail'
+import type { HealthPoint, HitLog, HitView } from '@/types'
 import { lang, N, t } from '@/lib/i18n'
 
 const props = defineProps<{
   fight: Fight
   who: Who
   log: HitLog
+  health: HealthPoint[]
   /** Seconds picked on the DPS chart: hits outside it dimmed. */
   range: [number, number] | null
   /** Name of anyone in the fight (targets too). */
@@ -46,7 +48,14 @@ const canvas = useTemplateRef('canvas')
 const picked = shallowRef<HitView | null>(null)
 /** The hits looked at: of the skill picked, or all. */
 const hits = computed(() => (props.skill ? props.log.hits.filter((h) => props.skill!.ids.includes(h.skill)) : props.log.hits))
-watch(hits, (l) => (picked.value = biggest(l)), { immediate: true })
+watch(hits, (l) => {
+  const seq = picked.value?.seq
+  picked.value = l.find((h) => h.seq === seq) ?? biggest(l)
+}, { immediate: true })
+const pickedHealth = computed(() => {
+  const hit = picked.value
+  return hit ? healthText(healthAt(props.health, hit.dst, hit.t)) : ''
+})
 
 const colorOf = computed(() => new Map((props.who.parts ?? [props.who]).map((w) => [w.id, w.color])))
 /** The player and their pets: whose effects come first. */
@@ -244,7 +253,7 @@ function show(h: HitView) {
         <span font-mono text-strong text-sm :title="fmt(picked.amount)">{{ compact(picked.amount) }}</span>
         <span v-if="picked.crit" rounded px-1 bg-accent text-on-accent font-semibold>{{ t('common.crit') }}</span>
         <span v-for="tag in tagsOf(picked)" :key="tag" rounded px-1 bg-raised text-text>{{ tagName(tag) }}</span>
-        <span text-muted>→ {{ nameOf(picked.dst) }}</span>
+        <span text-muted break-all>→ {{ nameOf(picked.dst) }} {{ pickedHealth }}</span>
         <span v-if="who !== picked.src" text-muted>{{ t('common.parenthetical', { text: nameOf(picked.src) }) }}</span>
         <span text-muted>{{ skill ? t('analysis.biggestForSkill', { n: rank }) : t('analysis.biggestInFight', { n: rank }) }}</span>
       </p>

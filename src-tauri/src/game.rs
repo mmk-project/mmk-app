@@ -346,6 +346,7 @@ pub fn extract_icons(dec: &Core, game: &wire::GameData, dir: &Path) -> Result<us
 pub struct GameNames {
     pub skills: HashMap<u32, String>,
     pub monsters: HashMap<u32, String>,
+    pub boss_monsters: Vec<u32>,
     pub jobs: HashMap<u32, String>,
     pub companions: HashMap<u32, String>,
     pub pets: HashMap<u32, String>,
@@ -901,6 +902,7 @@ impl From<&wire::GameData> for GameNames {
         Self {
             skills: m(&g.skills),
             monsters: m(&g.monsters),
+            boss_monsters: g.boss_monsters.clone(),
             jobs: m(&g.jobs),
             companions: m(&g.companions),
             pets: m(&g.pets),
@@ -1355,6 +1357,19 @@ pub(crate) fn icon_response(path: &str) -> tauri::http::Response<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boss_keys_travel_with_monster_names() {
+        let g = wire::GameData {
+            boss_monsters: vec![9, 10],
+            field_boss_monsters: vec![10],
+            monsters: [(9, "Boss".into()), (10, "Field".into())].into(),
+            ..Default::default()
+        };
+        let names = GameNames::from(&g);
+        assert_eq!(names.boss_monsters, [9, 10]);
+        assert_eq!(names.monsters[&10], "Field");
+    }
 
     #[test]
     fn a_shipped_moon_gate_stays_a_moon_gate_for_the_pages() {

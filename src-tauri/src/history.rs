@@ -1522,6 +1522,208 @@ mod tests {
     }
 
     #[test]
+    fn delayed_hit_keeps_the_last_health_and_rewinds_without_future_values() {
+        let tmp = temp_dir();
+        let h = History::open(tmp.path().into(), 30, "tw", &crate::fs::Found::default());
+        let mut tr = tracker(&h);
+        let start = t(0);
+        feed(&h, &mut tr, &[(start, dmg(5, 20))]);
+        for (ts, current) in [(start + 10., 80), (start + 10.0005, 0)] {
+            tr.apply(
+                [wire::Events {
+                    t: ts,
+                    events: vec![wire::Event {
+                        kind: Some(Kind::TargetHealth(wire::TargetHealth {
+                            t: ts,
+                            target: 9,
+                            current: Some(current),
+                            ..Default::default()
+                        })),
+                    }],
+                    decoded: None,
+                }],
+                &mut Default::default(),
+            )
+            .save(&h);
+        }
+        feed(&h, &mut tr, &[(start + 10., dmg(5, 80))]);
+        tr.finish().save(&h);
+        h.wait();
+        let path = h.path(1).unwrap();
+        let replay = crate::replay::Replays::default();
+        let frame = replay.view(1, &path, 20., 1., 6).unwrap();
+        assert_eq!((frame.view.hits, frame.view.duration), (2, 10.));
+        assert_eq!(frame.view.health[0].current.as_deref(), Some("0"));
+        let before = replay.view(1, &path, 10., 1., 6).unwrap();
+        assert_eq!(before.view.health[0].current.as_deref(), Some("80"));
+    }
+
+    #[test]
+    fn replay_includes_a_monster_identified_after_its_last_hit() {
+        let tmp = temp_dir();
+        let h = History::open(tmp.path().into(), 30, "tw", &crate::fs::Found::default());
+        let mut tr = tracker(&h);
+        let start = t(0);
+        feed(
+            &h,
+            &mut tr,
+            &[(start, dmg(5, 20)), (start + 1., dmg(5, 10))],
+        );
+        let event = |k| wire::Event { kind: Some(k) };
+        tr.apply(
+            [wire::Events {
+                t: start + 5.,
+                events: vec![
+                    event(Kind::TargetHealth(wire::TargetHealth {
+                        t: start + 2.,
+                        target: 9,
+                        current: Some(80),
+                        ..Default::default()
+                    })),
+                    event(Kind::Actor(wire::Actor {
+                        t: start + 5.,
+                        id: 9,
+                        npc: Some(51),
+                        ..Default::default()
+                    })),
+                ],
+                decoded: None,
+            }],
+            &mut Default::default(),
+        )
+        .save(&h);
+        tr.finish().save(&h);
+        h.wait();
+        let path = h.path(1).unwrap();
+        let replay = crate::replay::Replays::default();
+        let frame = replay.view(1, &path, 100., 1., 6).unwrap();
+        assert_eq!(frame.end, 5.);
+        assert_eq!(frame.view.health[0].kind, Some(51));
+        assert_eq!(
+            replay.detail(1, &path, 3., 1.).unwrap().health[0].kind,
+            None
+        );
+    }
+
+    #[test]
+    fn replay_health_stops_at_cursor() {
+        let tmp = temp_dir();
+        let open = || History::open(tmp.path().into(), 30, "tw", &crate::fs::Found::default());
+        let h = open();
+        let mut tr = tracker(&h);
+        let start = t(0);
+        let health = |sec: i64, current| {
+            let ts = start + sec as f64;
+            wire::Events {
+                t: ts,
+                events: vec![wire::Event {
+                    kind: Some(Kind::TargetHealth(wire::TargetHealth {
+                        t: ts,
+                        target: 9,
+                        current: Some(current),
+                        maximum: Some(100),
+                        unreadable: false,
+                    })),
+                }],
+                decoded: None,
+            }
+        };
+        tr.apply([health(-1, 100)], &mut Default::default())
+            .save(&h);
+        for sec in [0, 10, 20, 30] {
+            feed(&h, &mut tr, &[(start + sec as f64, dmg(5, 300))]);
+            if sec == 10 {
+                tr.apply([health(10, 80), health(12, 90)], &mut Default::default())
+                    .save(&h);
+            }
+        }
+        tr.apply([health(32, 0)], &mut Default::default()).save(&h);
+        let live = view::meter_view(&tr.fights, &tr.fights.current, 1., 6);
+        assert_eq!((live.duration, live.dps), (30., 40.));
+        tr.finish().save(&h);
+        h.wait();
+        drop(h);
+        let h = open();
+        check_health_replay(&h, &live);
+    }
+
+    fn check_health_replay(h: &History, live: &MeterView) {
+        let id = live.id;
+        let view = h.load(id, 1., 6).unwrap();
+        let detail = h.load_detail(id, 1.).unwrap();
+        assert_eq!(view.duration, 30.);
+        assert_eq!((view.hits, view.total, view.dps), (4, 1200, 40.));
+        assert_eq!((view.actors[0].id, view.actors[0].total), (5, 1200));
+        assert_eq!(
+            serde_json::to_value(&view).unwrap(),
+            serde_json::to_value(live).unwrap()
+        );
+        assert_eq!(
+            detail
+                .health
+                .iter()
+                .map(|h| (h.t, h.current.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                (-1., Some("100")),
+                (10., Some("80")),
+                (12., Some("90")),
+                (32., Some("0"))
+            ]
+        );
+        let path = h.path(id).unwrap();
+        let replay = crate::replay::Replays::default();
+        for (at, value, count) in [(31., "90", 3), (32., "0", 4), (31., "90", 3)] {
+            let frame = replay.view(id, &path, at, 1., 6).unwrap();
+            let d = replay.detail(id, &path, at, 1.).unwrap();
+            assert_eq!((frame.end, frame.view.duration), (32., 30.));
+            assert_eq!(
+                (frame.view.hits, frame.view.total, frame.view.dps),
+                (4, 1200, 40.)
+            );
+            assert_eq!(frame.view.health[0].current.as_deref(), Some(value));
+            assert_eq!(d.health.len(), count);
+            assert_eq!(d.health.last().unwrap().current.as_deref(), Some(value));
+        }
+    }
+
+    #[test]
+    // shortcut-ok(C10): the paired DLL and capture are local integration inputs.
+    #[ignore] // shortcut-ok(C13): run explicitly with the isolated rebuild, outside the portable suite.
+    fn controlled_combat_matches_rebuild() {
+        use crate::mmk_core::{Core, EndFeed};
+        let input = |key| PathBuf::from(std::env::var_os(key).unwrap());
+        let paths = vec![input("MMK_TEST_COMBAT")];
+        // SAFETY: the caller provides the paired, trusted local build.
+        let dec = unsafe { Core::load(&input("MMK_CORE_DLL")) }.unwrap();
+        let source = crate::pcap::preflight(&paths, 16000, |p| dec.check_source(Some(p))).unwrap();
+        let rx = Tracker::connect(&dec, false).unwrap();
+        let mut files = crate::pcap::Files::new(paths).unwrap();
+        let mut tr = Tracker::new(20.);
+        let mut news = crate::tracker::News::default();
+        tr.fights.number_from(1);
+        while let Some((ts, bytes, start)) = files.next_packet().unwrap() {
+            dec.feed(ts, bytes, start, 16000).unwrap();
+            tr.apply(rx.try_iter(), &mut news);
+        }
+        dec.end_feed().unwrap();
+        tr.apply(rx.try_iter(), &mut news);
+        Tracker::disconnect(&dec);
+        let live = view::meter_view(&tr.fights, &tr.fights.current, 1., 6);
+        let h = History::open(
+            input("MMK_TEST_RECORDS"),
+            100_000,
+            "tw",
+            &crate::fs::Found::default(),
+        );
+        assert_eq!(
+            h.parsed(1).unwrap().meta.source.protocol_version,
+            source.protocol_version
+        );
+        check_health_replay(&h, &live);
+    }
+
+    #[test]
     fn saved_fights_play_again_for_each_viewer() {
         let tmp = temp_dir();
         let dir = tmp.path().to_path_buf();
@@ -1779,9 +1981,9 @@ mod tests {
         std::fs::write(&part, &bad).unwrap();
         let p = parse(&bad).unwrap();
         assert_eq!(p.count, BLOCK_EVENTS);
-        // A damaged header: set aside, not read.
+        // A damaged magic number in our own codec is set aside.
         let mut bad = whole;
-        bad[6] ^= 0xff;
+        bad[0] ^= 0xff;
         std::fs::write(&part, &bad).unwrap();
         drop(again);
         let again = History::open(dir.clone(), 30, "tw", &crate::fs::Found::default());

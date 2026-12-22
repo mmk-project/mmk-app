@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detailActors, detailFrom, joinDetail } from '@/lib/detail'
+import { bossHealth, detailActors, detailFrom, healthAt, healthText, joinDetail } from '@/lib/detail'
 import type { TimelineDetail } from '@/types'
 
 type P = [number, number, number, number]
@@ -20,6 +20,30 @@ const cut = (from: number, skills: Record<number, [P[], [number, number]]>): Tim
 const old = detail({ 7: [[0, 3, 2, 0], [2, 4, 1, 1]], 8: [[1, 5, 1, 0]] })
 
 describe('incremental detail', () => {
+  it('does not show the previous snapshot while seeking backwards', () => {
+    const health = [{ target: 9, kind: 51, current: '0', maximum: null, unreadable: false, t: 32 }]
+    const bosses = new Set([51])
+    expect(bossHealth(health, bosses, 31)).toEqual([])
+    expect(bossHealth(health, bosses, 32)).toEqual(health)
+    expect(bossHealth(health, new Set())).toEqual([])
+    expect(bossHealth(health, bosses)).toEqual(health)
+  })
+
+  it('replaces health in full, preserving order and never looking ahead', () => {
+    const point = { target: 9, kind: 2, current: '100', maximum: null, unreadable: false }
+    const health = [1, 10, 12, 12].map((t, i) => ({ ...point, t, current: ['100', '80', '60', '90'][i]! }))
+    const points = joinDetail(detail({}, { health: health.slice(0, 2) }), { ...cut(1, {}), health })!.health!
+    expect(points).toHaveLength(4)
+    expect(healthAt(points, 9, 0)).toBeUndefined()
+    expect(healthAt(points, 9, 10)?.current).toBe('80')
+    expect(healthAt(points, 9, 12)?.current).toBe('90')
+    expect(healthAt(points, 9, 10)?.current).toBe('80')
+    expect(healthAt(points, 10, 12)).toBeUndefined()
+    expect(healthText({ ...point, t: 0, current: '0', maximum: '18446744073709551615' })).toBe('HP 0/18446744073709551615')
+    expect(healthText({ ...point, t: 0, current: null, unreadable: true })).toBe('HP ?')
+    expect(healthText(undefined)).toBe('')
+  })
+
   it('starts the next fetch at the last point', () => {
     expect(detailFrom(old)).toBe(2)
     expect(detailFrom(null)).toBeUndefined()

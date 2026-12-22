@@ -10,6 +10,7 @@ import { EXTRA_SKILL, type ActorView, type GameNames, type Standing } from '@/ty
 const EMPTY: GameNames = {
   skills: {},
   monsters: {},
+  bossMonsters: [],
   jobs: {},
   companions: {},
   pets: {},
@@ -60,6 +61,7 @@ export const ICON_RETRY_MAX_MS = 30 * 60_000
 
 export const useNamesStore = defineStore('names', () => {
   const names = shallowRef<GameNames>(EMPTY)
+  const bosses = computed(() => new Set(names.value.bossMonsters))
   /** The app has the icons ready to serve. */
   const iconsReady = ref(false)
   /** Item icons drawn in grey with no dye though dyeable (their colours are not known), by icon name. */
@@ -165,6 +167,7 @@ export const useNamesStore = defineStore('names', () => {
     loadSpots,
     standing,
     monsterName,
+    bosses,
     actorName,
     targetName,
     zoneName,

@@ -32,7 +32,7 @@ struct Play {
     id: u32,
     fights: Fights,
     events: Vec<wire::Event>,
-    /// Time of each event (one that tells none: that of the one before).
+    /// Earliest cursor at which the entire prefix is available, in delivery order.
     times: Vec<f64>,
     pos: usize,
     /// Time of the fight's first hit (what comes before is shown from the start).
@@ -57,7 +57,9 @@ impl Play {
         let times: Vec<f64> = events
             .iter()
             .map(|e| {
-                last = record::time(e).unwrap_or(last);
+                // A delayed hit retains its original damage time. It cannot move the
+                // playback clock back past an observation already in this prefix.
+                last = last.max(record::time(e).unwrap_or(last));
                 last
             })
             .collect();
@@ -70,6 +72,7 @@ impl Play {
                 (
                     f.roster.names.get(&a.id),
                     f.roster.jobs.get(&a.id),
+                    f.roster.npc_kinds.get(&a.id),
                     f.roster.self_ids.contains(&a.id)
                 )
             )),

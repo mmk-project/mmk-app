@@ -146,7 +146,13 @@ impl Fights {
                 grades: r.grades.clone(),
             })));
         }
-        v.extend(self.health.values().map(|h| ev(Kind::TargetHealth(*h))));
+        v.extend(
+            self.current
+                .health
+                .iter()
+                .take_while(|h| h.t <= t)
+                .map(|h| ev(Kind::TargetHealth(*h))),
+        );
         // Status effects already on, in the order they came.
         let mut on: Vec<&wire::Effect> = self.effects.values().collect();
         on.sort_by(|a, b| {
@@ -166,15 +172,13 @@ impl Fights {
 
     /// Add `e` (just handled) to the fight being recorded, when it can still change that fight's numbers or
     /// who is who in it. `corrected`: a HitCorrected that named one of its hits.
-    pub(crate) fn record(&mut self, e: &wire::Event, corrected: bool) {
+    pub(crate) fn record(&mut self, e: &wire::Event, corrected: bool, opening: bool) {
         let f = &self.current;
         if !self.rec.as_ref().is_some_and(|r| r.is_open(f.id)) {
             return;
         }
         let live = |t: f64| !f.is_empty() && t - f.active <= self.idle;
-        let in_fight = |id: &u64| {
-            f.actors.contains_key(id) || f.actors.values().any(|a| a.targets.contains_key(id))
-        };
+        let in_fight = |id: &u64| f.actors.contains_key(id) || f.has_target(*id);
         // Also the owners of pets in it (who may have fought through them only).
         let ours = |id: &u64| {
             in_fight(id)
@@ -220,7 +224,16 @@ impl Fights {
             | None => false,
         };
         if keep {
-            self.rec.as_mut().unwrap().event(e);
+            let rec = self.rec.as_mut().unwrap();
+            rec.event(e);
+            // A delayed first hit belongs before changes later than its original time.
+            if opening && let Some(Kind::Hit(hit)) = e.kind.as_ref() {
+                for h in f.health.iter().filter(|h| h.t > hit.t) {
+                    rec.event(&wire::Event {
+                        kind: Some(Kind::TargetHealth(*h)),
+                    });
+                }
+            }
         }
     }
 }
@@ -374,6 +387,62 @@ pub fn trim(snapshot: &[u8], events: &[u8]) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod time_tests {
     use super::*;
+
+    #[test]
+    fn health_before_a_delayed_first_hit_survives_replay() {
+        let mut fights = Fights::new(10.);
+        fights.set_recording(true);
+        for (t, current) in [(0., 100), (1., 80), (1., 75), (1.0005, 70)] {
+            fights.event(&wire::Event {
+                kind: Some(Kind::TargetHealth(wire::TargetHealth {
+                    t,
+                    target: 9,
+                    current: Some(current),
+                    ..Default::default()
+                })),
+            });
+        }
+        assert!(fights.take_records().is_empty());
+        fights.event(&wire::Event {
+            kind: Some(Kind::Hit(wire::Hit {
+                t: 1.,
+                src: 5,
+                dst: 9,
+                amount: 20,
+                ..Default::default()
+            })),
+        });
+        let out = fights.take_records();
+        let [Out::Open { snapshot, .. }, Out::Events { bytes, .. }] = &out[..] else {
+            panic!("{out:?}")
+        };
+        assert!(
+            decode(snapshot)
+                .unwrap()
+                .iter()
+                .all(|e| time(e).is_none_or(|t| t <= 1.))
+        );
+        let events = decode(bytes).unwrap();
+        assert!(matches!(events[0].kind, Some(Kind::Hit(_))));
+        assert_eq!(time(&events[1]), Some(1.0005));
+        let played = replay(snapshot, bytes, 1, 10.).unwrap();
+        for f in [&fights, &played] {
+            assert_eq!(
+                f.current
+                    .health
+                    .iter()
+                    .map(|h| (h.t, h.current))
+                    .collect::<Vec<_>>(),
+                [
+                    (0., Some(100)),
+                    (1., Some(80)),
+                    (1., Some(75)),
+                    (1.0005, Some(70))
+                ]
+            );
+            assert_eq!(f.current.active, 1.);
+        }
+    }
 
     #[test]
     fn health_record_roundtrip() {
