@@ -426,6 +426,12 @@ message GameData {
   map<uint32, EffectKeys> skill_buffs = 66;
   // Status effects the game classifies as debuffs.
   repeated uint32 debuffs = 67;
+  // Available processing slots by AlterStation, restricted to open levels.
+  map<uint32, ProcessingSlots> processing_slots = 68;
+}
+
+message ProcessingSlots {
+  map<uint32, uint32> by_level = 1;
 }
 
 // Status effect keys (GameData.buffs). Since contract 1.22.
@@ -1674,6 +1680,8 @@ message AlteringQueue {
   // In the order they are made: each starts when the one before it ends. One done stays until its result is
   // taken.
   repeated AlteringWork works = 2;
+  // Unlocked slots, absent until the facility level and corresponding table row are known.
+  optional uint32 capacity = 3;
 }
 
 message AlteringWork {

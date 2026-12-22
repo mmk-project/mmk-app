@@ -1889,6 +1889,10 @@ export type AlterStationState = { queues: Array<AlteringQueueState> }
 export type AlteringQueueState = {
   facility: AlterStation
   /**
+   * Unlocked slots. Older snapshots have only the occupied ones.
+   */
+  capacity?: number
+  /**
    * In the order they are made: each starts when the one before it ends. One done stays until its result is taken.
    */
   works: Array<AlterStationWork>

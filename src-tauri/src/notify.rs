@@ -1579,6 +1579,7 @@ mod tests {
         let altering = AlterStationState {
             queues: vec![AlteringQueueState {
                 facility: AlterStation::Metal,
+                capacity: None,
                 works: vec![AlterStationWork {
                     item: 5,
                     start: NOW - 60.0,
@@ -1639,6 +1640,7 @@ mod tests {
                     altering: Some(AlterStationState {
                         queues: vec![AlteringQueueState {
                             facility: AlterStation::Metal,
+                            capacity: None,
                             works: ends
                                 .iter()
                                 .map(|e| AlterStationWork {
@@ -2462,6 +2464,7 @@ mod tests {
         let altering = AlterStationState {
             queues: vec![AlteringQueueState {
                 facility: AlterStation::Metal,
+                capacity: None,
                 works: vec![AlterStationWork {
                     item: 5,
                     start: NOW - 60.0,

@@ -230,6 +230,10 @@ pub struct AlterStationState {
 #[serde(rename_all = "camelCase")]
 pub struct AlteringQueueState {
     pub facility: AlterStation,
+    /// Unlocked slots. Older snapshots have only the occupied ones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub capacity: Option<u32>,
     /// In the order they are made: each starts when the one before it ends. One done stays until its result is taken.
     pub works: Vec<AlterStationWork>,
 }
@@ -596,6 +600,7 @@ impl From<&wire::Records> for Records {
                     .iter()
                     .map(|q| AlteringQueueState {
                         facility: AlterStation::from_proto(q.facility()),
+                        capacity: q.capacity,
                         works: q
                             .works
                             .iter()
@@ -1143,6 +1148,27 @@ mod tests {
     }
 
     #[test]
+    fn processing_capacity_roundtrips_without_filling_legacy_slots() {
+        let old: AlteringQueueState =
+            serde_json::from_str(r#"{"facility":"metal","works":[]}"#).unwrap();
+        assert_eq!(old.capacity, None);
+        let records = Records::from(&wire::Records {
+            altering: Some(wire::AlteringBoard {
+                queues: vec![wire::AlteringQueue {
+                    facility: 1,
+                    capacity: Some(6),
+                    works: vec![],
+                }],
+            }),
+            ..Default::default()
+        });
+        let saved = serde_json::to_string(&records.altering.unwrap()).unwrap();
+        let board: AlterStationState = serde_json::from_str(&saved).unwrap();
+        assert_eq!(board.queues[0].capacity, Some(6));
+        assert!(board.queues[0].works.is_empty());
+    }
+
+    #[test]
     fn processing12_board_keeps_its_own_clock_and_an_explicit_clear() {
         let mut b = Book::default();
         let board = |t: f64, empty: bool| wire::Records {
@@ -1153,6 +1179,7 @@ mod tests {
                 } else {
                     vec![wire::AlteringQueue {
                         facility: 1,
+                        capacity: None,
                         works: vec![wire::AlteringWork {
                             item: 7,
                             start: 1.,
