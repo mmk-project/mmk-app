@@ -418,6 +418,7 @@ mod tests {
             key: 77,
             stacks,
             caster: 1,
+            timer: None,
         }))
     }
 
@@ -503,6 +504,7 @@ mod tests {
                 key: 77,
                 stacks: 1,
                 caster: 1,
+                timer: None,
             })),
         ];
         let log = hit_log(&[], &bytes(&evs), 20.0, &HashSet::from([1]), None).unwrap();
@@ -738,6 +740,7 @@ mod tests {
                     key: 77,
                     stacks: 1,
                     caster: 1,
+                    timer: None,
                 }))
             })
             .collect();

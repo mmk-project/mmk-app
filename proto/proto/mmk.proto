@@ -1532,6 +1532,12 @@ message Effect {
   uint32 stacks = 5;
   // Who put it on (0: not told).
   uint64 caster = 6;
+  // Time left at t. An update may only adjust stacks, preserving the original deadline.
+  // Omitted for untimed effects and snapshots with no known start.
+  oneof timer {
+    float applied_seconds = 7;
+    float updated_seconds = 8;
+  }
 }
 
 message EffectEnd {

@@ -378,6 +378,7 @@ fn in_a_field_what_comes_after_the_idle_time_is_not_the_fights() {
                 key: 5,
                 stacks: 1,
                 caster: 1,
+                timer: None,
             })),
         ],
     );
@@ -630,6 +631,7 @@ mod records {
                 key: 5,
                 stacks: 1,
                 caster: 1,
+                timer: None,
             }))
         };
         vec![
