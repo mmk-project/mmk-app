@@ -1376,7 +1376,6 @@ mod tests {
             zone: None,
             breaks: vec![],
             breaks_left_out: 0,
-            personal_only: false,
         }
     }
 

@@ -211,9 +211,10 @@ impl Replays {
         at: f64,
         step: f64,
         chart: usize,
+        scope: &view::DisplayScope,
     ) -> Result<ReplayFrame, String> {
         self.with(id, path, at, |p| ReplayFrame {
-            view: view::meter_view(&p.fights, &p.fights.current, step, chart),
+            view: view::meter_view_for(&p.fights, &p.fights.current, step, chart, scope),
             at: at.clamp(0.0, p.end()),
             end: p.end(),
         })
@@ -227,9 +228,10 @@ impl Replays {
         at: f64,
         step: f64,
         range: Option<[f64; 2]>,
+        scope: &view::DisplayScope,
     ) -> Result<TimelineDetail, String> {
         self.with(id, path, at, |p| {
-            view::analysis_detail(&p.fights, &p.fights.current, step, range)
+            view::analysis_detail_for(&p.fights, &p.fights.current, step, range, scope)
         })
     }
 
@@ -343,7 +345,7 @@ mod tests {
             let now = elapsed(&mut || q(None));
             let part = elapsed(&mut || q(Some([0.2, mid])));
             eprintln!(
-                "MMK08 {} {} {} {} {} {} {} {} {} {} {}",
+                "MMK08 {} {} {} {} {} {} {} {} {} {}",
                 others[0],
                 others[1],
                 others[2],
@@ -353,8 +355,7 @@ mod tests {
                 hits.capacity() * std::mem::size_of::<mmk_meter::Hit>(),
                 base,
                 now,
-                part,
-                v.personal_only as u8
+                part
             );
         }
     }
@@ -385,8 +386,10 @@ mod tests {
             let id = i as u32;
             let at = |at: f64| {
                 (
-                    r.view(id, path, at, 1.0, 6).unwrap(),
-                    r.detail(id, path, at, 1.0, None).unwrap(),
+                    r.view(id, path, at, 1.0, 6, &view::DisplayScope::All)
+                        .unwrap(),
+                    r.detail(id, path, at, 1.0, None, &view::DisplayScope::All)
+                        .unwrap(),
                 )
             };
             let (mut a, c) = at(p.end);

@@ -15,7 +15,7 @@ export async function recentOwnHits(
   limit = RECENT_FIGHTS,
 ): Promise<{ hits: HitView[]; fights: number; crit: number | null }> {
   const saved = (await api.fights())
-    .filter((f) => !f.current && f.hits > 0)
+    .filter((f) => !f.current)
     .sort((a, b) => b.start - a.start)
     .slice(0, limit)
   const hits: HitView[] = []

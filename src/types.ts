@@ -158,11 +158,6 @@ export type MeterView = {
    * Breaks past what a fight keeps ([`crate::fight::MAX_BREAKS`]), not in `breaks`.
    */
   breaksLeftOut: number
-  /**
-   * The game hid the hit points of a target in this fight, so only our own numbers are known: `actors`
-   * holds only our character and its pets.
-   */
-  personalOnly: boolean
 }
 
 /**
@@ -224,11 +219,6 @@ export type Tail = {
    * Breaks past what a fight keeps ([`crate::fight::MAX_BREAKS`]), not in `breaks`.
    */
   breaksLeftOut: number
-  /**
-   * The game hid the hit points of a target in this fight, so only our own numbers are known: `actors`
-   * holds only our character and its pets.
-   */
-  personalOnly: boolean
 }
 
 /**
@@ -318,10 +308,6 @@ export type FightSummary = {
    */
   player: string | null
   current: boolean
-  /**
-   * See [`MeterView::personal_only`].
-   */
-  personalOnly: boolean
 }
 
 export type HitView = {
@@ -663,6 +649,7 @@ export type Config = {
    * Also record fights in open-world fields.
    */
   recordFields: boolean
+  estimateTeammateDps: boolean
   /**
    * Keep a .pcap of every live capture (for checking results afterwards). Off until turned on: a raw capture holds
    * other players' data. `MMK_SAVE_CAPTURES` holds it ([`Config::saves_captures`]).
@@ -2789,6 +2776,7 @@ export const DEFAULT_CONFIG: Config = {
   gpuAcceleration: false,
   historyDays: 30,
   recordFields: false,
+  estimateTeammateDps: false,
   saveCaptures: false,
   captureLimitBy: 'days',
   captureDays: 7,

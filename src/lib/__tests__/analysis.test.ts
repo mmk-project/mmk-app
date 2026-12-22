@@ -24,7 +24,7 @@ const a1 = actor(1, {
 const a2 = actor(2, { skills: [{ id: 20, total: 70, hits: 1, crits: 0, powerful: 0, rapid: 0, double: 0, max: 70 }] })
 const view: MeterView = {
   id: 1, start: 0, duration: 6, total: 0, hits: 0, crits: 0, dps: 0, actorCount: 2, step: 1,
-  timeline: [], hitTimeline: [], zone: null, breaks: [[2, 5]], breaksLeftOut: 0, personalOnly: false,
+  timeline: [], hitTimeline: [], zone: null, breaks: [[2, 5]], breaksLeftOut: 0,
   actors: [a1, a2],
 }
 it('refreshes a snapshot when a teammate is identified after the last hit', () => {

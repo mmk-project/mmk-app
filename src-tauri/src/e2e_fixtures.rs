@@ -114,11 +114,11 @@ fn write_e2e_fixtures() {
         let id = summary.id;
         let as_id = ids.get(&id).copied().unwrap_or(id);
         let path = h.path(id).unwrap();
-        let end = replays.view(id, &path, f64::MAX, step, chart).unwrap().end;
+        let end = replays.view(id, &path, f64::MAX, step, chart, &mmk_meter::view::DisplayScope::All).unwrap().end;
         let mut frames = vec![];
         let mut at = 0.0;
         loop {
-            frames.push(replays.view(id, &path, at, step, chart).unwrap());
+            frames.push(replays.view(id, &path, at, step, chart, &mmk_meter::view::DisplayScope::All).unwrap());
             if at >= end {
                 break;
             }
@@ -403,7 +403,6 @@ fn record(dir: &std::path::Path, id: u32, region: &str) {
         top_name: None,
         player: None,
         current: false,
-        personal_only: false,
     };
     std::fs::write(
         dir.join(format!("{}_{id}.mmkr", start as u64)),

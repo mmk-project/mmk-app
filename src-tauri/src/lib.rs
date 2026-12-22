@@ -153,6 +153,20 @@ struct App {
 }
 
 impl App {
+    fn combat_scope(&self) -> view::DisplayScope {
+        if self.config.lock().estimate_teammate_dps {
+            view::DisplayScope::All
+        } else {
+            view::DisplayScope::Personal(
+                self.prefs
+                    .lock()
+                    .as_ref()
+                    .map(|p| p.self_names.clone())
+                    .unwrap_or_default(),
+            )
+        }
+    }
+
     /// The folder recordings are saved to now.
     fn captures_dir(&self) -> PathBuf {
         self.config.lock().captures_dir(&self.default_captures_dir)
@@ -286,6 +300,9 @@ fn change_config(
     overlay::apply(app);
     tray::refresh(app);
     // The other pages show the settings as they are now.
+    if before.estimate_teammate_dps != config.estimate_teammate_dps {
+        state.engine.refresh_scope(app);
+    }
     web::emit(app, "config", ());
     saved?;
     let follow = region::resolve(
@@ -342,14 +359,21 @@ fn set_config_remote(app: AppHandle, mut args: commands::Args) -> commands::Answ
 
 #[tauri::command]
 fn set_prefs(app: AppHandle, state: State<'_, App>, prefs: Prefs) -> Result<(), Msg> {
+    let changed;
     {
         let mut p = state.prefs.lock();
         if p.as_ref() == Some(&prefs) {
             return Ok(());
         }
+        changed = p
+            .as_ref()
+            .is_none_or(|old| old.self_names != prefs.self_names);
         *p = Some(prefs.clone());
     }
     state.prefs.save()?;
+    if changed {
+        state.engine.refresh_scope(&app);
+    }
     web::emit(&app, "prefs", prefs);
     Ok(())
 }
@@ -517,8 +541,9 @@ fn status(state: State<'_, App>) -> Status {
 
 #[tauri::command]
 fn fights(state: State<'_, App>) -> Vec<FightSummary> {
-    let live = view::summaries(&state.engine.tracker.lock().fights);
-    state.engine.history().summaries(live)
+    let scope = state.combat_scope();
+    let live = view::summaries_for(&state.engine.tracker.lock().fights, &scope);
+    state.engine.history().summaries_for(live, &scope)
 }
 
 /// A fight's whole view at the chart resolution; the live fight's carries the number of the last
@@ -526,16 +551,17 @@ fn fights(state: State<'_, App>) -> Vec<FightSummary> {
 fn fight_view(app: &AppHandle, id: u32, stream: web::Stream) -> Option<web::Update> {
     let st = app.state::<App>();
     let (step, chart) = st.engine.chart();
+    let scope = st.combat_scope();
     {
         let tracker = st.engine.tracker.lock();
         if let Some(e) = tracker.fights.get(id) {
             let live = e.id == tracker.fights.current.id;
             return Some(web::whole(app, stream, live, || {
-                view::meter_view(&tracker.fights, e, step, chart)
+                view::meter_view_for(&tracker.fights, e, step, chart, &scope)
             }));
         }
     }
-    let v = st.engine.history().load(id, step, chart)?;
+    let v = st.engine.history().load_for(id, step, chart, &scope)?;
     Some(web::whole(app, stream, false, || v))
 }
 
@@ -570,7 +596,7 @@ fn export_fight(app: AppHandle, state: State<'_, App>, id: u32) -> Result<String
     let json = state
         .engine
         .history()
-        .export(id)
+        .export(id, &state.combat_scope())
         .ok_or(Msg::key("err.fight.notFound"))?;
     let dir = app.path().download_dir().map_err(Msg::text)?;
     let start = state
@@ -617,7 +643,7 @@ fn replay_view(state: State<'_, App>, id: u32, at: f64) -> Result<replay::Replay
     let (step, chart) = state.engine.chart();
     state
         .replays
-        .view(id, &path, at, step, chart)
+        .view(id, &path, at, step, chart, &state.combat_scope())
         .map_err(Msg::from)
 }
 
@@ -637,7 +663,7 @@ fn replay_detail(
     let (step, _) = state.engine.chart();
     state
         .replays
-        .detail(id, &path, at, step, range)
+        .detail(id, &path, at, step, range, &state.combat_scope())
         .map_err(Msg::from)
 }
 /// A saved fight's hits by `who` (a player and their pets), and the status effects on them and on whom they hit.
@@ -652,17 +678,19 @@ async fn fight_hits(
         .history()
         .path(id)
         .ok_or(Msg::key("err.fight.noHitData"))?;
+    let scope = state.combat_scope();
     let who: std::collections::HashSet<u64> = who.into_iter().collect();
     // Hits are worked out once the game's tables are read.
     let game = state.game.get().cloned();
     tauri::async_runtime::spawn_blocking(move || {
         let p = history::playable(&path)?;
-        mmk_meter::hits::hit_log(
+        mmk_meter::hits::hit_log_for(
             &p.snapshot,
             &p.events,
             p.idle,
             &who,
             game.as_ref().map(|g| &g.data),
+            &scope,
         )
         .map_err(Msg::from)
     })
@@ -680,10 +708,11 @@ fn fight_detail(
     range: Option<[f64; 2]>,
 ) -> Option<view::TimelineDetail> {
     let (step, _) = state.engine.chart();
+    let scope = state.combat_scope();
     {
         let tracker = state.engine.tracker.lock();
         if let Some(e) = tracker.fights.get(id).filter(|e| e.hits.is_some()) {
-            let mut d = view::analysis_detail(&tracker.fights, e, step, range);
+            let mut d = view::analysis_detail_for(&tracker.fights, e, step, range, &scope);
             drop(tracker);
             // The live fight changes only near its end: a receiver that has it sends where to start,
             // and whose detail it has.
@@ -693,7 +722,10 @@ fn fight_detail(
             return Some(d);
         }
     }
-    state.engine.history().load_detail(id, step, range)
+    state
+        .engine
+        .history()
+        .load_detail_for(id, step, range, &scope)
 }
 
 /// Our characters' daily and weekly missions as last told, the one told of last first.

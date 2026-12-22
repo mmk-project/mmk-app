@@ -1,4 +1,5 @@
 // Backend events → stores. Meter updates are joined as they come and shown once per animation frame.
+import { watch } from 'vue'
 import { api, listen, readOnly } from '@/lib/backend'
 import type { Tail } from '@/lib/tail'
 import { useAppStore } from '@/stores/app'
@@ -43,14 +44,23 @@ export async function connect() {
   function fetchWhole(id: number) {
     if (fetching) return
     fetching = true
+    const scope = meter.scopeVersion
     api
       .fight(id)
       .then((v) => {
+        if (scope !== meter.scopeVersion) return
         const j = v && meter.join(v)
         if (j) show(j)
       })
       .catch(report('fightFetch'))
-      .finally(() => (fetching = false))
+      .finally(() => { if (scope === meter.scopeVersion) fetching = false })
+  }
+
+  let configRequest = 0
+  const loadConfig = async () => {
+    const request = ++configRequest
+    const config = await api.getConfig()
+    if (request === configRequest) app.config = config
   }
 
   await Promise.all([
@@ -79,12 +89,12 @@ export async function connect() {
     listen<Notification>('notify', (n) => notify.hear(n)),
     listen('notices', () => notify.load()),
     // Changed outside the settings page (`MMK.exe --web on|off`).
-    listen('config', async () => (app.config = await api.getConfig())),
+    listen('config', loadConfig),
   ])
 
   // The status bar's problems from the backend: those standing now, and those told or over from now on.
   await watchProblems(listen, () => api.problems())
-  app.config = await api.getConfig()
+  await loadConfig()
   app.admin = (await api.webRole().catch(report('webRole'))) ?? false
   // Saved by the app; on its first run, what this window starts with is saved.
   const kept = await api.getPrefs()
@@ -100,11 +110,25 @@ export async function connect() {
   if (names.iconsReady) loadDyeUnknown()
   app.status = await api.status()
   character.now = (await api.character().catch(report('character'))) ?? null
-  meter.history = await api.fights()
-  const cur = meter.current
-  if (cur) {
+  async function refreshScope() {
+    const scope = meter.scopeVersion
+    const history = await api.fights()
+    if (scope !== meter.scopeVersion) return
+    meter.history = history
+    const cur = meter.current
+    if (!cur) return
     const v = await api.fight(cur.id)
+    if (scope !== meter.scopeVersion) return
     const j = v && meter.join(v)
     if (j) show(j)
   }
+  watch([() => meter.teamEnabled, () => meter.teamEnabled ? null : JSON.stringify(prefs.selfNames)], () => {
+    if (frame) cancelAnimationFrame(frame)
+    frame = 0
+    pending = null
+    fetching = false
+    meter.resetScope()
+    void refreshScope().catch(report('fightFetch'))
+  }, { flush: 'sync' })
+  await refreshScope()
 }

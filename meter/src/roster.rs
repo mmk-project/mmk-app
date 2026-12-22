@@ -22,8 +22,6 @@ pub struct Roster {
     pub attack: HashMap<u64, u64>,
     /// Defence power by monster id, as told when they came into view.
     pub defence: HashMap<u64, u64>,
-    /// Monsters whose hit points the game hides from us: hits by others on them are not known.
-    pub hp_hidden: HashSet<u64>,
     /// Enhancement grade of our own skills, by skill key. Kept across zones (they are the character's).
     pub grades: BTreeMap<u32, u32>,
 }
@@ -67,9 +65,6 @@ impl Roster {
         if let Some(v) = a.defence {
             self.defence.insert(a.id, v);
         }
-        if a.hp_hidden == Some(true) {
-            self.hp_hidden.insert(a.id);
-        }
     }
 
     /// Everything known about entity `id`, as `learn` takes it.
@@ -100,7 +95,7 @@ impl Roster {
             owner: pet.map(|p| p.0),
             attack: self.attack.get(&id).copied(),
             defence: self.defence.get(&id).copied(),
-            hp_hidden: self.hp_hidden.contains(&id).then_some(true),
+            hp_hidden: None,
         }
     }
 

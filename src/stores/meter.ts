@@ -8,11 +8,15 @@ import { liveParty } from '@/lib/party'
 import { useReplayClock } from '@/lib/replayClock'
 import { Receiver, type Tail } from '@/lib/tail'
 import { theme } from '@/lib/theme'
+import { useAppStore } from '@/stores/app'
 import { usePrefsStore } from '@/stores/prefs'
 import type { ActorView, FightSummary, MeterView } from '@/types'
 
 export const useMeterStore = defineStore('meter', () => {
   const prefs = usePrefsStore()
+  const app = useAppStore()
+  const teamEnabled = computed(() => app.config?.estimateTeammateDps === true)
+  const scopeVersion = ref(0)
   const live = shallowRef<MeterView | null>(null)
   const snapshot = shallowRef<MeterView | null>(null)
   /** null = follow live */
@@ -71,7 +75,7 @@ export const useMeterStore = defineStore('meter', () => {
   let pendingEntry: FightSummary | null = null
   function upsertCurrent(v: MeterView) {
     const top = v.actors[0]
-    pendingEntry = { id: v.id, start: v.start, duration: v.duration, total: v.total, hits: v.hits, actors: v.actorCount, zone: v.zone, topActor: top?.id ?? null, topName: top?.name ?? null, player: v.actors.find((a) => a.kind === 'self')?.name ?? null, current: true, personalOnly: v.personalOnly }
+    pendingEntry = { id: v.id, start: v.start, duration: v.duration, total: v.total, hits: v.hits, actors: v.actorCount, zone: v.zone, topActor: top?.id ?? null, topName: top?.name ?? null, player: v.actors.find((a) => a.kind === 'self')?.name ?? null, current: true }
     if (historyTimer) return
     historyTimer = window.setTimeout(() => {
       historyTimer = 0
@@ -90,6 +94,19 @@ export const useMeterStore = defineStore('meter', () => {
   /** Live updates joined onto the ones before them; ahead of `live` while an update waits for the next frame. */
   const receiver = new Receiver()
 
+  function resetScope() {
+    scopeVersion.value++
+    receiver.reset()
+    clearTimeout(historyTimer)
+    historyTimer = 0
+    pendingEntry = null
+    selected.value = null
+    history.value = []
+    live.value = null
+    snapshot.value = null
+    if (replay.value) clock.seek(replay.value.at)
+  }
+
   /** A live update (whole, or the end of its timelines) joined onto the ones before it; null when it
    * cannot be, and the whole fight has to be fetched. */
   const join = (t: Tail): MeterView | null => receiver.take(t)
@@ -104,8 +121,9 @@ export const useMeterStore = defineStore('meter', () => {
     if (replay.value) return clock.frame()
     const id = viewingId.value ?? live.value?.id
     if (id == null) return
+    const scope = scopeVersion.value
     const v = await api.fight(id)
-    if (!v) return
+    if (!v || scope !== scopeVersion.value) return
     if (viewingId.value === id) snapshot.value = v
     else if (viewingId.value === null && live.value?.id === id) {
       const j = join(v)
@@ -113,5 +131,5 @@ export const useMeterStore = defineStore('meter', () => {
     }
   }
 
-  return { live, view, actors, listed, colorOf, me, viewingId, history, current, selected, isSelf, selectedActor, follow, show, join, setLive, refresh, replay, togglePlay: clock.togglePlay, setSpeed, seek: clock.seek }
+  return { teamEnabled, resetScope, scopeVersion, live, view, actors, listed, colorOf, me, viewingId, history, current, selected, isSelf, selectedActor, follow, show, join, setLive, refresh, replay, togglePlay: clock.togglePlay, setSpeed, seek: clock.seek }
 })
