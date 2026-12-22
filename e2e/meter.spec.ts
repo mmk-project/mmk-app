@@ -212,40 +212,104 @@ test('combat rows scale at both short-edge limits and portrait tablet stacks the
   }
 })
 
-test('target11_card follows only live target changes and clears without a fight', async ({ page }) => {
-  await open(page)
-  const send = async (id: number | null, current: string | null = null, maximum: string | null = null) =>
-    page.evaluate(({id,current,maximum}) => {
-      const w=window as unknown as {__fixtureEmit:(event:string,value:unknown)=>void}
-      w.__fixtureEmit('meter',{stream: 3, id: 100, start:0, duration:0, step:1,total:0,hits:0,actors:[],timeline:[],hitTimeline:[],breaks:[],actorCount:0,crits:0,dps:0,breaksLeftOut:0,zone:null,
-        target: id == null ? undefined : {id,npc:null,name:'Target '+id,current,maximum,effects:[12,13]}})
-    }, {id,current,maximum})
+test('target card stays put and floats the active effect above a scrollable list', async ({ page, hasTouch }) => {
+  await open(page, { fights: [DUNGEON] })
+  const send = (id: number | null, current: string | null = null, maximum: string | null = null, count = 2) =>
+    page.evaluate(({ id, current, maximum, count }) => {
+      const w = window as unknown as { __fixtureEmit: (event: string, value: unknown) => void }
+      const effects = Array.from({ length: count }, (_, i) => 12 + i)
+      w.__fixtureEmit('meter', { stream: 3, id: 100, start: 0, duration: 0, step: 1, total: 0, hits: 0, actors: [], timeline: [], hitTimeline: [], breaks: [], actorCount: 0, crits: 0, dps: 0, breaksLeftOut: 0, zone: null,
+        target: id == null ? undefined : { id, npc: null, name: 'Target ' + id, current, maximum, effects } })
+    }, { id, current, maximum, count })
   await page.evaluate(async () => {
     const path = '/src/stores/names.ts'
     const { useNamesStore } = await import(/* @vite-ignore */ path)
     const n = useNamesStore()
-    n.names = { ...n.names, debuffs: [13], buffs: {12:'Shield',13:'Poison'} }
+    n.names = { ...n.names, debuffs: [13], buffs: { 12: 'Shield', 13: 'Poison' } }
   })
-  const card=page.getByTestId('current-target')
-  await expect(card).toHaveCount(0)
-  await send(1,'50','100')
+  const card = page.getByTestId('current-target')
+  const detail = page.locator('section.card:has([data-detail-table])')
+  const tip = page.getByRole('tooltip')
+  const icon = card.getByRole('button').first()
+  await expect(card).toHaveText('未鎖定目標', { timeout: 2000 })
+  await card.scrollIntoViewIfNeeded()
+  await settle(page)
+  const initial = await detail.boundingBox()
+  const frame = await card.boundingBox()
+  await send(1, '50', '100')
   await expect(card).toContainText('Target 1')
   await expect(card).toContainText('50%')
   await expect(card.getByRole('button')).toHaveCount(2)
-  await expect(card.getByRole('button').first()).toHaveAccessibleName('Poison')
-  const layout = await card.evaluate(el => {
-    const detail = el.previousElementSibling!.getBoundingClientRect()
-    const box = el.getBoundingClientRect()
-    return innerWidth < innerHeight ? box.top >= detail.bottom : box.left >= detail.right
-  })
-  expect(layout).toBe(true)
-  await card.getByRole('button').first().click()
-  await expect(card.getByRole('tooltip')).toHaveText('Poison')
-  await send(2,'9007199254740993')
+  await expect(icon).toHaveAccessibleName('Poison')
+  expect(await detail.boundingBox()).toEqual(initial)
+  expect(await card.boundingBox()).toEqual(frame)
+
+  const before = await icon.boundingBox()
+  if (hasTouch) await icon.tap()
+  else await icon.hover()
+  await expect(tip).toHaveText('Poison')
+  await settle(page)
+  expect(await icon.boundingBox()).toEqual(before)
+  await expect(tip).toBeVisible()
+  await expect(card.getByRole('tooltip')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(tip).toHaveCount(0)
+  await card.getByRole('button').last().focus()
+  await expect(tip).toHaveText('Shield')
+  await send(1, '51', '100', 0)
+  await expect(tip).toHaveCount(0)
+  await send(1, '52', '100')
+  if (hasTouch) await icon.tap()
+  else await icon.hover()
+  await expect(tip).toHaveText('Poison')
+  if (hasTouch) await card.getByText('Target 1').tap()
+  else await page.mouse.move(0, 0)
+  await expect(tip).toHaveCount(0)
+  await card.getByRole('button').last().focus()
+  await expect(tip).toHaveText('Shield')
+  await send(2, '9007199254740993')
   await expect(card).toContainText('Target 2')
   await expect(card).not.toContainText('%')
-  await send(2,'0','100')
+  await expect(tip).toHaveCount(0)
+  await send(2, '0', '100', 150)
   await expect(card).toContainText('0%')
+  const list = card.locator('[data-effects]')
+  const fixed = card.getByText('Target 2')
+  const header = await fixed.boundingBox()
+  expect(await list.evaluate(e => e.scrollHeight > e.clientHeight && e.clientHeight > 0)).toBe(true)
+  await list.evaluate(e => { e.scrollTop = e.scrollHeight })
+  await expect(card.getByRole('button').last()).toBeInViewport()
+  expect(await fixed.boundingBox()).toEqual(header)
+  expect(await detail.boundingBox()).toEqual(initial)
+  await send(2, '5', '100')
+  await expect(card.getByRole('button')).toHaveCount(2)
+  expect(await list.evaluate(e => e.scrollHeight <= e.clientHeight)).toBe(true)
   await send(null)
+  await expect(card).toHaveText('未鎖定目標')
+  expect(await detail.boundingBox()).toEqual(initial)
+  await show(page, DUNGEON)
   await expect(card).toHaveCount(0)
+})
+
+test('target follows the available width on desktop, tablet and mobile', async ({ page }) => {
+  test.skip(page.viewportSize()!.width < 1000)
+  await open(page)
+  for (const [width, height] of [[1280,800],[768,1024],[390,844],[844,390]] as const) {
+    await page.setViewportSize({ width, height })
+    await settle(page)
+    const plot = (await page.locator('canvas[aria-label=DPS]').boundingBox())!
+    const target = (await page.getByTestId('current-target').boundingBox())!
+    const skill = (await page.locator('section.card:has([data-detail-table])').boundingBox())!
+    if (width === 768) {
+      expect(target.x).toBeGreaterThan(plot.x + plot.width)
+      expect(Math.abs(target.y - plot.y)).toBeLessThan(3)
+      expect(skill.y).toBeGreaterThan(target.y + target.height)
+    } else if (width === 390) {
+      expect(target.y).toBeGreaterThan(plot.y + plot.height)
+      expect(skill.y).toBeGreaterThan(target.y + target.height)
+    } else {
+      expect(target.x).toBeGreaterThan(skill.x + skill.width)
+      expect(target.y).toBe(skill.y)
+    }
+  }
 })

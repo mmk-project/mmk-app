@@ -480,6 +480,7 @@ export default {
     'DoubleHit フラグで集計。ダブルヒットのポイントとその率は相関するが、画面のダブルヒット数値とは一撃ずつ未照合のため推定。',
   'meter.markSelf': '自分としてマーク',
   'meter.ownerSkills': '{name} のスキル内訳',
+  'meter.noTarget': 'ターゲット未選択',
   'meter.rapidRate': '連打率',
   'meter.resizeHint': 'ドラッグで高さを調整、ダブルクリックで元に戻す',
   'meter.skillsLeftOut': 'ほか {n} スキルは未表示',
