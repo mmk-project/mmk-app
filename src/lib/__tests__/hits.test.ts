@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { biggest, chainBefore, conversionMap, conversionsOf, effectsAt, stacksAt } from '@/lib/hits'
+import { biggest, chainBefore, conversionMap, conversionsOf, effectsAt, hitsAt, stacksAt } from '@/lib/hits'
 import type { HitLog, HitView } from '@/types'
 
 let seq = 0
@@ -28,6 +28,14 @@ const names: Record<number, string> = { 50: '計數', 51: '計數', 52: '新的'
 const nameOf = (k: number) => names[k] ?? String(k)
 
 describe('hit causes', () => {
+  it('uses the target id at the playback cursor across two handovers', () => {
+    const ended: HitLog = { ...log, hits: [hit(1, 10), hit(8, 40)], idChanges: [[5, 7, 8], [7, 8, 9]] }
+    expect(hitsAt(ended, 3).hits.map((h) => h.dst)).toEqual([7])
+    expect(hitsAt(ended, 5).hits.map((h) => h.dst)).toEqual([8])
+    expect(hitsAt(ended, 8).hits.map((h) => h.dst)).toEqual([9, 9])
+    expect(hitsAt(ended, 3).hits.map((h) => h.dst)).toEqual([7])
+  })
+
   it('reads the stacks just before an event', () => {
     const e = log.effects[0]!
     expect([stacksAt(e, 13), stacksAt(e, 35), stacksAt(e, 36), stacksAt(e, 1)]).toEqual([1, 24, 25, 1])

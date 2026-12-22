@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { best, buildFight, folded, gaps, hitKindRates, perSecond, rotation, skillRows, spanOf, spanSecs, stats, type Naming } from '@/lib/analysis'
 import type { ActorView, MeterView, TimelineDetail } from '@/types'
+import { detailStamp, healthRange } from '@/lib/detail'
 
 const actor = (id: number, over: Partial<ActorView> = {}): ActorView => ({
   id, name: null, kind: 'player', job: null, npc: null, companion: null, pet: null,
@@ -23,6 +24,19 @@ const view: MeterView = {
   timeline: [], hitTimeline: [], zone: null, breaks: [[2, 5]], breaksLeftOut: 0, personalOnly: false,
   actors: [a1, a2],
 }
+it('shares boss observations across actors and clips the selection at the replay cursor', () => {
+  const health = [0, 10, 12, 32].map((t, i) => ({ t, target: 9, kind: 1, current: ['100', '80', '90', '0'][i]!, maximum: null, unreadable: false }))
+  const v = { ...view, health: health.slice(-1), healthCount: 4 }
+  expect(detailStamp(v)).not.toBe(detailStamp({ ...v, healthCount: 6 }))
+  expect(detailStamp(v, 12)).not.toBe(detailStamp(v, 10))
+  expect(detailStamp(v)).toBe(detailStamp({ ...v, actors: [a2] }))
+  expect(healthRange(health, [10, 12])).toEqual([[health[1], health[2]]])
+  expect(healthRange(health, null)).toEqual([[health[0], health[3]]])
+  expect(healthRange(health, [10, 12], 11)).toEqual([[health[1], health[1]]])
+  expect(healthRange(health, [10, 12], 8)).toEqual([])
+  expect(healthRange(health.slice(1), [5, 11])).toEqual([[undefined, health[1]]])
+})
+
 const detail: TimelineDetail = {
   step: 1,
   actorsLeftOut: 0,

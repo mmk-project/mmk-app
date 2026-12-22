@@ -106,6 +106,9 @@ impl Roster {
 
     /// Entity `old` goes on as `new` (the core tells what `new` is right after): pets it owned are `new`'s.
     pub(crate) fn rename(&mut self, old: u64, new: u64) {
+        if let Some(kind) = self.npc_kinds.remove(&old) {
+            self.npc_kinds.insert(new, kind);
+        }
         for p in self.pets.values_mut() {
             if p.0 == old {
                 p.0 = new;

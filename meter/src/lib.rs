@@ -15,7 +15,7 @@ pub use fight::{ActorStats, Fight, Hit, SkillStats};
 pub use roster::Roster;
 
 use mmk_proto::wire::{self, event::Kind};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 /// Width of a timeline slot, in seconds. Views add slots up to the resolution they show.
@@ -119,9 +119,9 @@ pub struct Fights {
     named: Vec<(u32, String, Option<u32>)>,
     /// Corrections of hits no longer in the current fight (left as they were).
     pub late: u32,
+    /// Recent observations and one earlier baseline per zone-local entity.
+    health: BTreeMap<u64, VecDeque<wire::TargetHealth>>,
     /// Status effects on now, by (entity, instance), while recording: a record starts with them.
-    /// Most recent observation per zone-local entity, including unreadable values.
-    pub(crate) health: std::collections::BTreeMap<u64, wire::TargetHealth>,
     pub(crate) effects: HashMap<(u64, u64), wire::Effect>,
 }
 
@@ -255,9 +255,10 @@ impl Fights {
 
     pub fn event(&mut self, e: &wire::Event) -> Change {
         let mut corrected = false;
+        let before = self.current.start.map(|_| self.current.id);
         let c = self.handle(e, &mut corrected);
         if self.rec.is_some() {
-            self.record(e, corrected);
+            self.record(e, corrected, before != Some(self.current.id));
         }
         c
     }
@@ -301,24 +302,35 @@ impl Fights {
                 self.unnamed.clear();
             }
             Some(Kind::TargetHealth(h)) => {
-                self.health.insert(h.target, *h);
+                // A delayed first hit can arrive after several health changes at its timestamp.
+                let recent = self.health.entry(h.target).or_default();
+                recent.push_back(*h);
+                while recent.get(1).is_some_and(|v| h.t - v.t > LEAD_IN) {
+                    recent.pop_front();
+                }
                 if !self.current.is_empty() {
                     self.current.health.push(*h);
-                    c.updated = true;
+                    c.updated = self.current.has_target(h.target);
                 }
             }
             Some(Kind::Actor(a)) => {
+                let learned_target = a.npc.is_some()
+                    && self.roster.npc_kinds.get(&a.id).copied() != a.npc
+                    && self.current.has_target(a.id);
                 Arc::make_mut(&mut self.roster).learn(a);
-                c.updated =
-                    self.current.actors.contains_key(&a.id) || self.roster.self_ids.contains(&a.id);
+                c.updated = learned_target
+                    || self.current.actors.contains_key(&a.id)
+                    || self.roster.self_ids.contains(&a.id);
             }
             Some(Kind::IdChanged(x)) => {
                 if x.old != x.new {
                     Arc::make_mut(&mut self.roster).rename(x.old, x.new);
                     self.current.rename(x.old, x.new);
-                    if let Some(mut h) = self.health.remove(&x.old) {
-                        h.target = x.new;
-                        self.health.insert(x.new, h);
+                    if let Some(mut recent) = self.health.remove(&x.old) {
+                        for h in &mut recent {
+                            h.target = x.new;
+                        }
+                        self.health.insert(x.new, recent);
                     }
                     if self.field_bosses_hit.remove(&x.old) {
                         self.field_bosses_hit.insert(x.new);
@@ -339,7 +351,8 @@ impl Fights {
                             l.1 = x.new;
                         }
                     }
-                    c.updated = self.current.actors.contains_key(&x.new);
+                    c.updated =
+                        self.current.actors.contains_key(&x.new) || self.current.has_target(x.new);
                 }
             }
             Some(Kind::SkillGrades(g)) => {
@@ -396,19 +409,21 @@ impl Fights {
                         }
                     }
                 }
-                if self.rec.is_some() && self.current.is_empty() {
-                    let snapshot = self.snapshot(h.t);
-                    let id = self.current.id;
-                    if let Some(rec) = self.rec.as_mut() {
-                        rec.open(id, h.t, &snapshot);
+                let first = self.current.is_empty();
+                if first {
+                    for recent in self.health.values() {
+                        let start = recent.iter().rposition(|v| v.t < h.t).unwrap_or(0);
+                        self.current.health.extend(recent.range(start..).copied());
+                    }
+                    self.current.health.sort_by(|a, b| a.t.total_cmp(&b.t));
+                    if self.rec.is_some() {
+                        let snapshot = self.snapshot(h.t);
+                        if let Some(rec) = self.rec.as_mut() {
+                            rec.open(self.current.id, h.t, &snapshot);
+                        }
                     }
                 }
                 self.take_lead(h.t);
-                let first = self.current.is_empty();
-                if first {
-                    self.current.health.extend(self.health.values().copied());
-                    self.current.health.sort_by(|a, b| a.t.total_cmp(&b.t));
-                }
                 let going = self.keeps_going(h);
                 self.current.hit(h);
                 if first || going {

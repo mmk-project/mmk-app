@@ -20,7 +20,8 @@ import TrendChart from '@/components/analysis/TrendChart.vue'
 import { TEAM_LINES, buildFight, folded, sideText, rotation, skillRows, spanOf, spanSecs, stats, type Span } from '@/lib/analysis'
 import { api } from '@/lib/backend'
 import type { TimeView, ValueView } from '@/lib/chart/view'
-import { detailActors, detailFrom, joinDetail } from '@/lib/detail'
+import { bossHealth, detailActors, detailFrom, detailStamp, healthRange, healthText, joinDetail } from '@/lib/detail'
+import { hitsAt } from '@/lib/hits'
 import { actorColors } from '@/lib/colors'
 import { dur, fmt } from '@/lib/format'
 import { useEscape } from '@/lib/nav'
@@ -38,48 +39,52 @@ const router = useRouter()
 useEscape(() => router.push({ name: 'meter' }))
 
 const detail = shallowRef<TimelineDetail | null>(null)
-/** Hits of the view the detail was loaded for, to reload a live fight only when it changed. */
-let loadedHits = -1
-/** The fight the detail is of. */
-let loadedId: number | null = null
+let loaded = ''
+let generation = 0
 let loading = false
 /** Fetch the detail of the fight in view; with `more`, only what the live fight added since (lib/detail.ts),
  * and the whole of it again when that does not join onto what was fetched before. */
 async function load(more = false) {
   const v = meter.view
-  if (!v) {
-    detail.value = null
-    loadedId = null
-    return
-  }
-  if (loading) return
+  if (!v || loading) return
+  const request = generation
+  const at = meter.replay?.id === v.id ? meter.replay.at : undefined
+  const stamp = detailStamp(v, at)
+  if (stamp === loaded) return
   loading = true
   try {
     let d: TimelineDetail | null
-    const r = meter.replay
-    if (r?.id === v.id) {
+    if (at != null) {
       // A fight played again: as it stood at the time shown.
-      d = await api.replayDetail(v.id, r.at)
+      d = await api.replayDetail(v.id, at)
     } else {
-      const old = more && loadedId === v.id ? detail.value : null
+      const old = more ? detail.value : null
       const from = detailFrom(old)
       d = await api.fightDetail(v.id, from, detailActors(old))
       if (d && from !== undefined) d = joinDetail(old, d) ?? (await api.fightDetail(v.id))
     }
-    if (meter.view?.id === v.id) {
+    if (generation === request && meter.view?.id === v.id) {
       detail.value = d
-      loadedId = v.id
-      loadedHits = v.hits
+      loaded = stamp
     }
   } finally {
-    loading = false
+    if (generation === request) loading = false
   }
 }
-watch(() => [meter.view?.id, meter.view?.step], () => load(), { immediate: true })
+function resetDetail() {
+  generation++
+  loading = false
+  loaded = ''
+  detail.value = null
+  void load()
+}
+watch([() => meter.view?.id, () => meter.view?.step, () => meter.replay?.id], resetDetail, { immediate: true })
+watch(() => meter.replay?.at, (at, before) => {
+  if (at != null && before != null && at < before) resetDetail()
+})
 // A live fight, or one played again, is reloaded about once a second while it changes.
 useIntervalFn(() => {
-  const v = meter.view
-  if (v && (meter.viewingId === null || meter.replay) && v.hits !== loadedHits) void load(true)
+  if (meter.viewingId === null || meter.replay) void load(true)
 }, 1000)
 
 const fight = computed(() => {
@@ -128,6 +133,12 @@ watch(
 
 /** Seconds picked on the DPS chart; null for the whole fight. */
 const range = ref<[number, number] | null>(null)
+const health = computed(() => bossHealth(detail.value?.health, names.bosses))
+const trendHealth = computed(() =>
+  healthRange(health.value, range.value, meter.replay?.at)
+    .map(([first, last]) => `${names.targetName(last.target, last.kind)} ${healthText(first) || '—'} → ${healthText(last)}`)
+    .join(' · '),
+)
 watch(() => meter.view?.id, () => (range.value = null))
 const span = computed<Span>(() => {
   const f = fight.value
@@ -158,7 +169,12 @@ const side = computed(() => (fight.value ? sideText(fight.value) : ''))
 const skills = computed(() => (fight.value && who.value ? skillRows(fight.value, who.value, span.value, whole.value) : []))
 /** Hits one by one of the player in view (with their pets), from the fight's record (saved fights only: the
  * backend says so for others). */
-const hitLog = shallowRef<HitLog | null>(null)
+const savedHits = shallowRef<HitLog | null>(null)
+const hitLog = computed(() => {
+  const log = savedHits.value
+  const at = meter.replay?.at
+  return log && at != null ? hitsAt(log, at) : log
+})
 const hitNote = ref<Msg | ''>('')
 let hitsFor = ''
 watch(
@@ -169,14 +185,14 @@ watch(
     const key = v && w ? `${v.id}:${(w.parts ?? [w]).map((p) => p.id).join(',')}` : ''
     if (key === hitsFor) return
     hitsFor = key
-    hitLog.value = null
+    savedHits.value = null
     hitNote.value = ''
     if (!v || !w) return
     hitNote.value = own('common.loading')
     try {
       const log = await api.fightHits(v.id, (w.parts ?? [w]).map((p) => p.id))
       if (hitsFor !== key) return
-      hitLog.value = log
+      savedHits.value = log
       hitNote.value = log.hits.length ? '' : own('analysis.noHitData')
     } catch (e) {
       // What the backend said (the app's call and a web page's both throw it).
@@ -314,11 +330,11 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
                 <span v-if="compare.length" class="hint" whitespace-nowrap :class="{ 'max-sm:hidden': range }">{{ t('analysis.comparing', { n: compare.length }) }}</span>
                 <span v-else-if="!who && fight.actors.length > TEAM_LINES" class="hint max-sm:hidden" whitespace-nowrap>{{ t('analysis.top', { n: TEAM_LINES }) }}</span>
                 <span v-if="(who || compare.length) && fight.count > 1" flex items-center gap-1 whitespace-nowrap class="hint max-sm:hidden"><i w-3 border-t-2 border-dashed border-muted></i>{{ t('analysis.teamAverage') }}</span>
-                <span flex-1></span>
+                <span class="hint" flex-1 min-w-0 overflow-x-auto whitespace-nowrap :title="trendHealth">{{ trendHealth }}</span>
                 <button v-if="compare.length" type="button" class="btn" py-0.5 text-xs whitespace-nowrap @click="compareIds = []">{{ t('analysis.clearComparison') }}</button>
                 <button v-if="view || trendY" type="button" class="btn" py-0.5 text-xs whitespace-nowrap @click="unzoom">{{ t('analysis.resetZoom') }}</button>
                 <button v-if="range" type="button" class="btn" py-0.5 text-xs whitespace-nowrap @click="range = null">{{ rangeText }}{{ t('common.space') }}{{ t('analysis.clearRange') }}</button>
-                <span v-else-if="!compare.length && !view && !trendY" class="hint max-sm:hidden">{{ t('analysis.chartHint') }}</span>
+                <span v-else-if="!trendHealth && !compare.length && !view && !trendY" class="hint max-sm:hidden">{{ t('analysis.chartHint') }}</span>
               </div>
               <p v-if="leftOut.breaks" class="hint" px-3 data-left-out>{{ t('chart.breaksLeftOut', { n: fmt(leftOut.breaks) }) }}</p>
               <TrendChart
@@ -368,6 +384,7 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
               :fight="fight"
               :who="who"
               :log="hitLog"
+              :health="health"
               :range="range"
               :name-of="nameOf"
               :skill="hitSkill"

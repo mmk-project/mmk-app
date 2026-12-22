@@ -98,7 +98,24 @@ export type ActorView = {
   hitTimeline: Array<[number, number]>
 }
 
+export type HealthPoint = {
+  /**
+   * Seconds since the first hit. A prior observation has a negative time.
+   */
+  t: number
+  target: number
+  kind: number | null
+  /**
+   * Observed integers can exceed JavaScript's safe range.
+   */
+  current: string | null
+  maximum: string | null
+  unreadable: boolean
+}
+
 export type MeterView = {
+  health?: Array<HealthPoint>
+  healthCount?: number
   id: number
   /**
    * Unix seconds of the first hit (packet time).
@@ -163,6 +180,8 @@ export type Tail = {
    * This run of the app's stream ([`stream_id`]).
    */
   stream: number
+  health?: Array<HealthPoint>
+  healthCount?: number
   id: number
   /**
    * Unix seconds of the first hit (packet time).
@@ -236,6 +255,7 @@ export type ActorSeries = {
  * the fight analysis.
  */
 export type TimelineDetail = {
+  health?: Array<HealthPoint>
   /**
    * Seconds per point.
    */
@@ -460,6 +480,10 @@ export type EffectSpan = {
 }
 
 export type HitLog = {
+  /**
+   * (seconds, previous id, next id). Hits use end-of-fight ids, including when played back.
+   */
+  idChanges?: Array<[number, number, number]>
   /**
    * Hits by those asked for, in order: the first [`MAX_HITS`].
    */
@@ -1140,6 +1164,7 @@ export type DeviceInfo = { name: string; description: string }
 export type GameNames = {
   skills: { [key in number]: string }
   monsters: { [key in number]: string }
+  bossMonsters: Array<number>
   jobs: { [key in number]: string }
   companions: { [key in number]: string }
   pets: { [key in number]: string }

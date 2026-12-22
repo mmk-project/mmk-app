@@ -35,6 +35,20 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('replay clock', () => {
+  it('drops a late frame when a paused replay seeks from nine seconds back to three', async () => {
+    const c = clock()
+    c.open(1)
+    await pass(0)
+    delay = 100
+    c.seek(9)
+    c.seek(3)
+    await pass(100)
+    expect(shown.some((v) => v?.duration === 9)).toBe(false)
+    await pass(100)
+    expect(c.replay.value?.at).toBe(3)
+    expect(last()?.duration).toBe(3)
+  })
+
   it('plays from the start at its speed and stops at the end', async () => {
     const c = clock()
     c.play(2, 4)

@@ -331,6 +331,10 @@ impl Fight {
         }
     }
 
+    pub(crate) fn has_target(&self, id: u64) -> bool {
+        self.actors.values().any(|a| a.targets.contains_key(&id))
+    }
+
     pub fn total(&self) -> u64 {
         self.actors.values().map(|a| a.total).sum()
     }

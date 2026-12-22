@@ -1,7 +1,42 @@
 // The live fight's per-skill detail is fetched again as it grows; after the first time, only from the
 // last point on (`fight_detail` with `from`, meter/src/view.rs `cut_detail`), and joined
 // onto what was fetched before.
-import type { TimelineDetail } from '@/types'
+import type { HealthPoint, MeterView, TimelineDetail } from '@/types'
+
+/** The last displayed frame may still be ahead of a seek until the next reply arrives. */
+export function bossHealth(points: readonly HealthPoint[] | undefined, bosses: ReadonlySet<number>, at = Infinity) {
+  return points?.filter((p) => p.t <= at && p.kind != null && bosses.has(p.kind)) ?? []
+}
+
+/** Include the count even if a heal leaves the last reading unchanged. A target may also be renamed. */
+export function detailStamp(v: MeterView, at?: number): string {
+  const targets = v.health?.map((p) => `${p.target}:${p.kind}`).join(',')
+  return `${v.hits}/${v.healthCount ?? 0}/${targets ?? ''}/${at ?? ''}`
+}
+
+/** The last observation at or before this time, in wire order for equal timestamps. */
+export function healthAt(points: readonly HealthPoint[], target: number, at: number): HealthPoint | undefined {
+  for (let i = points.length - 1; i >= 0; i--) {
+    const p = points[i]!
+    if (p.target === target && p.t <= at) return p
+  }
+}
+
+export function healthText(p: HealthPoint | undefined): string {
+  if (!p) return ''
+  if (p.unreadable) return 'HP ?'
+  return `HP ${p.current ?? '—'}${p.maximum == null ? '' : '/' + p.maximum}`
+}
+
+/** The whole fight includes observations after the last hit. A selection ends at its own boundary. */
+export function healthRange(points: readonly HealthPoint[], range: [number, number] | null, at = Infinity) {
+  const [start, end] = range ?? [0, Infinity]
+  const last = new Map<number, HealthPoint>()
+  if (start <= at) {
+    for (const p of points) if (p.t <= end && p.t <= at) last.set(p.target, p)
+  }
+  return [...last.values()].map((p) => [healthAt(points, p.target, start), p] as const)
+}
 
 /** Where to have the next fetch of `d` start: its last point, which may still grow. */
 export function detailFrom(d: TimelineDetail | null): number | undefined {

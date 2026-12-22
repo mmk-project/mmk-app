@@ -5,6 +5,7 @@ import IconOrSlot from '@/components/IconOrSlot.vue'
 import Icon from '@/components/Icon.vue'
 import LabelSwitch from '@/components/LabelSwitch.vue'
 import { compact, fmt, pct } from '@/lib/format'
+import { bossHealth, healthText } from '@/lib/detail'
 import { mix } from '@/lib/theme'
 import { useMeterStore } from '@/stores/meter'
 import { useNamesStore } from '@/stores/names'
@@ -33,6 +34,7 @@ const title = computed(() => {
 interface Row {
   key: string | number
   name: string
+  health?: string
   slot?: string
   /** owner's color (skills; targets of one actor) and name (skills) */
   color?: string
@@ -46,6 +48,9 @@ function rowsOf(kind: Tab): Row[] {
   const list = sources.value
   if (!list.length) return []
   if (kind === 'targets') {
+    const view = meter.view
+    const points = meter.replay && meter.replay.id !== view?.id ? undefined : view?.health
+    const health = new Map(bossHealth(points, names.bosses, meter.replay?.at).map((p) => [p.target, healthText(p)]))
     const t = new Map<number, { total: number; kind: number | null }>()
     for (const a of list)
       for (const [id, total, kind] of a.targets) {
@@ -55,7 +60,7 @@ function rowsOf(kind: Tab): Row[] {
       }
     return [...t]
       .sort((x, y) => y[1].total - x[1].total)
-      .map(([id, g]) => ({ key: id, name: names.targetName(id, g.kind), color: actor.value ? meter.colorOf(actor.value) : undefined, total: g.total, extra: [] }))
+      .map(([id, g]) => ({ key: id, name: names.targetName(id, g.kind), health: health.get(id), color: actor.value ? meter.colorOf(actor.value) : undefined, total: g.total, extra: [] }))
   }
   // Variants of one skill share its name; show them as one row.
   const m = new Map<string, { name: string; color: string; owner: string; total: number; hits: number; crits: number; powerful: number; rapid: number; double: number; max: number; slot?: string; icon?: string }>()
@@ -151,7 +156,10 @@ const views = computed(() => {
                 <i v-else-if="names.iconsReady" :class="ICON"></i>
                 <span :class="WRAP" :title="r.name">{{ r.name }}</span>
               </span>
-              <span v-else block :class="WRAP" :title="r.name">{{ r.name }}</span>
+              <template v-else>
+                <span block :class="WRAP" :title="r.name">{{ r.name }}</span>
+                <span v-if="r.health" block text-muted font-mono text-xs whitespace-normal break-all max-w-36>{{ r.health }}</span>
+              </template>
             </td>
             <td :class="TD" pr-1>
               <div relative flex justify-between h-5 rounded bg-raised overflow-hidden font-mono leading-5 text-shadow-sm>
