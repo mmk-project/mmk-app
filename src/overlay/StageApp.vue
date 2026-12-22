@@ -6,6 +6,7 @@
 // and the ranking set to show only in a fight goes when the fight is over.
 import { type Component, computed, onMounted, onUnmounted, provide, ref, shallowRef, useTemplateRef } from 'vue'
 import { api, listen } from '@/lib/backend'
+import { useNamesStore } from '@/stores/names'
 import type { OverlayConfig, StageView } from '@/types'
 import AlteringApp from './AlteringApp.vue'
 import MeterApp from './MeterApp.vue'
@@ -21,6 +22,7 @@ const PAGES: Record<(typeof PANELS)[number]['widget'], Component> = {
   altering: AlteringApp,
 }
 
+const names = useNamesStore()
 const config = ref<OverlayConfig | null>(null)
 let done = () => {}
 const loaded = new Promise<void>((r) => (done = r))
@@ -94,6 +96,10 @@ onMounted(async () => {
   stops.push(() => window.removeEventListener('resize', resized))
   stops.push(await listen('overlay', () => void read()))
   stops.push(await listen<StageView>('stage', onStage))
+  stops.push(await listen('names', () => names.load()))
+  stops.push(await listen('icons', () => { names.iconsReady = true }))
+  void names.load()
+  void api.iconsReady().then(ready => { if (ready) names.iconsReady = true })
   onStage(await api.overlayStage())
   await read()
   done()

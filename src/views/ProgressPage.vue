@@ -24,7 +24,7 @@ import { usePickedCharacter } from '@/lib/pickedCharacter'
 
 // Tiles, three to a line, every one as tall as the tallest; or, in a card too small for them, lines of a bar each.
 const GRID = 'px-3 pb-3 grid grid-cols-3 auto-rows-fr gap-2'
-const LINES = 'px-3 pb-3 grid grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-1'
+const LINES = 'px-3 pb-3 grid grid-cols-[repeat(auto-fill,minmax(calc(var(--spacing)*44),1fr))] gap-1'
 
 /**
  * The cards whose rings do not fit show lines instead. The cards of a row are as tall as the tallest; the rows

@@ -148,7 +148,7 @@ export const useNamesStore = defineStore('names', () => {
     const i = iconsReady.value ? iconOfEffect(names.value, key, hiddenBuffs.value) : null
     return i ? iconUrl(i.kind, i.name) : undefined
   }
-  const jobIcon = (a: ActorView) => {
+  const jobIcon = (a: Pick<ActorView, 'job'>) => {
     const n = iconsReady.value && a.job != null ? names.value.jobIcons[a.job] : undefined
     return n ? iconUrl('job', n) : undefined
   }

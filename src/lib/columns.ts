@@ -7,7 +7,7 @@ import { computed, onBeforeUnmount, shallowRef, watch, type Ref, type WatchSourc
 
 /** The cell's padding, both sides. It is part of the width, as some browsers (Safari) take a table cell's width with
  * its padding whatever its box-sizing. */
-export const PAD = '0.5rem'
+export const PAD = 'var(--spacing) * 2'
 
 /** Estimated width of the widest of these with the padding: digits and signs are one ch in the monospace cells, a CJK
  * character (萬, 億, the heads) one em; each length of text is a term of a CSS max(). */

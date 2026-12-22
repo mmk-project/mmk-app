@@ -156,10 +156,11 @@ export default defineConfig({
     // The side menu's pages (components/SideNav.vue); the page shown is marked by a bar at the edge.
     'nav-item':
       'relative flex items-center gap-3 rounded-lg text-muted whitespace-nowrap cursor-pointer hover:(bg-raised text-text) focus-visible:(outline-2 outline-accent/60) aria-[current=page]:(bg-raised text-accent) aria-[current=page]:before:(content-empty absolute -left-2 inset-y-2.5 w-0.75 rounded-r-full bg-accent)',
-    // Tabs: one look on every page. A row (`tab-bar`, full width of what holds it) of equal items, the one shown marked by a bar under it.
-    'tab-bar': 'flex gap-0.5 px-2 py-0.5 bg-panel border-b border-line overflow-x-auto',
+    // The same edge-to-edge tabs for native buttons and Reka TabsTrigger.
+    'tab-bar': 'flex bg-panel border-b border-line overflow-x-auto',
     'tab-item':
-      'relative flex-1 rounded-lg px-3 py-1 text-center text-sm whitespace-nowrap text-muted cursor-pointer hover:(bg-raised text-text) focus-visible:(outline-2 outline-accent/60) aria-[selected=true]:(bg-raised text-text font-semibold) aria-[selected=true]:before:(content-empty absolute bottom-0 inset-x-3 h-0.5 rounded-full bg-accent)',
+      'flex items-center justify-center gap-1.5 px-3.5 py-2 max-sm:(flex-1 py-1) short:py-1.5 text-sm font-semibold whitespace-nowrap text-muted cursor-pointer hover:bg-hover focus-visible:(outline-2 -outline-offset-2 outline-accent/60) aria-[selected=true]:(bg-accent/10 text-accent shadow-[inset_0_-2px_currentColor])',
+    'plot-health': 'absolute top-1 left-12 right-2 truncate pointer-events-none text-muted text-xs tabular-nums text-shadow-sm',
     // Text fields.
     field: 'rounded-lg border border-line bg-bg px-2 py-1 text-text min-w-0 focus:(outline-2 outline-accent/40 border-accent) disabled:opacity-50',
     // What a time chart's tip, and the status bar's details, sit on.

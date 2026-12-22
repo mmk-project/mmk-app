@@ -2,6 +2,7 @@
 import {
   BOSS,
   BOSS2,
+  fixture,
   DUNGEON,
   FONTS,
   expect,
@@ -82,7 +83,36 @@ for (const font of FONTS)
 
 test('live six metrics and five lines', async ({ page }) => {
   await withRates(page)
+  await expect(page.locator('main .card-head')).toHaveCount(0)
+  const skills = page.locator('[data-detail-table] tbody tr')
+  const all = await skills.count()
+  const actor = page.locator('[data-actor]').first()
+  await actor.click()
+  await expect.poll(() => skills.count()).toBeLessThan(all)
+  await actor.click()
+  await expect(skills).toHaveCount(all)
   await checkSummary(page)
+})
+
+test('boss HP stays on the live and trend plots without a title row', async ({ page }) => {
+  const fight = fixture(DUNGEON)
+  const boss = { target: 777, kind: 777, maximum: '900', unreadable: false }
+  const last = { ...boss, t: 1, current: '600' }
+  fight.frames.at(-1)!.view.health = [last]
+  fight.detail.health = [{ ...boss, t: 0, current: '900' }, last]
+  await page.route('**/e2e/fixtures/names.json', async (route) => {
+    const names = await (await route.fetch()).json()
+    await route.fulfill({ json: { ...names, bossMonsters: [boss.kind] } })
+  })
+  await page.route('**/e2e/fixtures/3.json', (route) => route.fulfill({ json: fight }))
+  await open(page, { fights: [DUNGEON] })
+  await show(page, DUNGEON)
+  const hp = page.locator('main .plot-health')
+  await expect(hp).toContainText('HP 600/900')
+  await expect(hp).toHaveCSS('position', 'absolute')
+  await toAnalysis(page)
+  await expect(hp).toContainText('HP 900/900 → HP 600/900')
+  await expect(hp).toHaveCSS('position', 'absolute')
 })
 
 test('the number cards stay legible, nothing cut', async ({ page }) => {
@@ -134,14 +164,29 @@ test('the replay bar is one row', async ({ page }) => {
   }
 })
 
-test('combat rows scale at both height limits and portrait tablet stacks the chart', async ({ page }) => {
+test('hovering the top of the DPS plot still shows the same DPS values', async ({ page }) => {
+  test.skip(page.viewportSize()!.width < 1000)
+  await open(page, { fights: [DUNGEON] })
+  await show(page, DUNGEON)
+  const chart = page.locator('main canvas[touch-pan-y]').first()
+  const box = (await chart.boundingBox())!
+  const values = chart.locator('..').locator('.pop em')
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await expect(values.first()).toBeVisible()
+  const dps = await values.allTextContents()
+  await page.mouse.move(box.x + box.width / 2, box.y + 8)
+  await settle(page)
+  await expect(values).toHaveText(dps, { timeout: 1500 })
+})
+
+test('combat rows scale at both short-edge limits and portrait tablet stacks the chart', async ({ page }) => {
   test.skip(page.viewportSize()!.width < 1000)
   await open(page, { fights: [BOSS] })
   await show(page, BOSS)
   for (const view of ['live','trend']) {
     if (view === 'trend') await toAnalysis(page)
-    for (const height of [583,584,812,813]) {
-      await page.setViewportSize({ width:1280, height })
+    for (const [width, height] of [[1280,583],[1280,584],[1280,812],[1280,813],[768,1024],[1024,768]] as const) {
+      await page.setViewportSize({ width, height })
       await settle(page)
       await checkSkills(page, view)
       const first = page.locator('[data-actor]').first()

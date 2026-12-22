@@ -45,11 +45,11 @@ function openList(id: number) {
 <style scoped>
 /* Under the top bar; on a phone, above the status bar and its home indicator. */
 .toasts {
-  top: 3.25rem;
+  @apply top-13;
 }
 :root:not([data-bp~='sm']) .toasts {
   top: auto;
-  bottom: calc(2.25rem + env(safe-area-inset-bottom));
+  bottom: calc(var(--spacing) * 9 + env(safe-area-inset-bottom));
 }
 .toast-enter-active,
 .toast-leave-active {
@@ -60,7 +60,7 @@ function openList(id: number) {
 .toast-enter-from,
 .toast-leave-to {
   opacity: 0;
-  transform: translateY(0.5rem);
+  transform: translateY(calc(var(--spacing) * 2));
 }
 @media (prefers-reduced-motion: reduce) {
   .toast-enter-active,

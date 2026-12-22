@@ -1,6 +1,6 @@
 // What a fight's lists and marks leave out (meter/src/view.rs, fight.rs, hits.rs: each past a limit) is said where
-// they are shown: the meter's skill and target lists and chart, and the analysis page's list, trend, hits and timeline.
-import { EFFECTS, expect, fixture, open, pick, players, settle, show, tab, test, toAnalysis } from './lib'
+// they are shown: the meter's skill list and chart, and the analysis page's list, trend, hits and timeline.
+import { EFFECTS, expect, fixture, open, pick, players, show, tab, test, toAnalysis } from './lib'
 import { L, pattern } from './text'
 
 const N = { breaks: 7, skills: 2, targets: 3, casts: 4, actors: 5, hits: 6, effects: 8 }
@@ -27,11 +27,11 @@ test('what a list leaves out is said where it is shown', async ({ page }, info) 
   // Everyone in the ranking summed: each actor's left out, added up.
   await expect(notes.filter({ hasText: pattern('meter.skillsLeftOut') })).toBeVisible()
   await expect(notes.filter({ hasText: L('chart.breaksLeftOut', { n: N.breaks }) })).toBeVisible()
-  await expect(notes.filter({ hasText: pattern('chart.castsLeftOut') })).toBeVisible()
+  await expect(notes.filter({ hasText: pattern('chart.castsLeftOut') })).toHaveCount(0)
   await info.attach('meter', { body: await page.screenshot(), contentType: 'image/png' })
-  await page.getByRole('switch', { name: L('meter.switchBreakdown') }).click()
-  await settle(page)
-  await expect(notes.filter({ hasText: pattern('meter.targetsLeftOut') })).toBeVisible()
+  const detail = page.locator('section.card:has([data-detail-table])')
+  await expect(detail.getByRole('switch')).toHaveCount(0)
+  await expect(detail.locator('[data-left-out]')).toHaveCount(1)
 
   await toAnalysis(page)
   await expect(notes.filter({ hasText: L('analysis.actorsLeftOut', { n: N.actors }) }).first()).toBeVisible()

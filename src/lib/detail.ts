@@ -61,6 +61,8 @@ export function joinDetail(old: TimelineDetail | null, u: TimelineDetail): Timel
   const actors = []
   for (const a of u.actors) {
     const prev = had.get(a.id)
+    // A newly identified player needs the flags from before the cut too.
+    if (from > 0 && prev && !prev.kinds && a.kinds) return null
     const points = new Map(prev?.skills.map(s => [s.id, s.points]))
     const skills = []
     for (const s of a.skills) {

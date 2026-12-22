@@ -88,6 +88,8 @@ it('joins player hit flags once, replacing the last slot or rewinding with a who
   previous.actors[0]!.kinds = [[0, 2, 1, 0], [1, 0, 1, 0]]
   const more = cut(1, {})
   more.actors[0]!.kinds = [[1, 1, 1, 1]]
+  // An actor identified as a player mid-fight needs the earlier flags too.
+  expect(joinDetail(detail({}), more)).toBeNull()
   const joined = joinDetail(previous, more)!
   expect(joined.actors[0]!.kinds).toEqual([[0, 2, 1, 0], [1, 1, 1, 1]])
   expect(joinDetail(joined, previous)).toEqual(previous)

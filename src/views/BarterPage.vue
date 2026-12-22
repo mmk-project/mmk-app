@@ -2,7 +2,8 @@
 // The stock left in the barter shops the player follows: the products picked in the dialog, by shop, each with what
 // can still be bought this cycle. The shops sit by area or in an order of the player's own (dragged, or moved by the
 // arrows); what is followed and the order are kept by the app, the same on every device.
-import { useIntervalFn, useMediaQuery } from '@vueuse/core'
+import { useIntervalFn } from '@vueuse/core'
+import { useMedium } from '@/lib/media'
 import { storeToRefs } from 'pinia'
 import { computed, onMounted, ref } from 'vue'
 import BarterPicker from '@/components/barter/BarterPicker.vue'
@@ -46,13 +47,13 @@ const groups = computed(() =>
 )
 
 /** Wide: the materials stand as a column at the end; narrow: the page has two tabs, shops and materials. */
-const wide = useMediaQuery('(min-width: 768px)')
+const wide = useMedium()
 const tab = ref<'shops' | 'needs'>('shops')
 const page = ref<HTMLElement | null>(null)
 useTabSwipe(page, ['shops', 'needs'] as const, tab, () => !wide.value)
 
 /** Shops differ in height, so they flow down columns (up to three, each at least 16rem: with the materials' column, four in all) and fill each other's gaps. */
-const FLOW = { columns: '16rem 3', columnGap: '0.5rem' }
+const FLOW = { columns: 'var(--container-3xs) 3', columnGap: 'calc(var(--spacing) * 2)' }
 
 const title = (r: BarterRow) =>
   r.amount > 1 ? t('common.countOf', { name: r.item || t('common.nameUnknown'), n: r.amount }) : r.item || t('common.nameUnknown')

@@ -26,7 +26,7 @@ function focusSelf(e: Event) {
           class="@container"
           flex flex-col gap-3 max-h-full overflow-auto px-6 py-4 max-sm:p-3
           bg-panel text-text border border-line rounded-xl shadow-2xl shadow-black outline-none
-          :class="narrow ? 'w-fit min-w-64 max-w-[min(24rem,100%)]' : 'w-lg max-w-full'"
+          :class="narrow ? 'w-fit min-w-64 max-w-[min(var(--container-sm),100%)]' : 'w-lg max-w-full'"
           @open-auto-focus="focusSelf"
         >
           <DialogTitle text-base font-semibold>{{ title }}</DialogTitle>

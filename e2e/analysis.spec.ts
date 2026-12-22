@@ -1,6 +1,7 @@
 // The fight analysis page on saved fights: the list of who did what, a player's tabs, the number cards and the hits.
 import {
   fixture,
+  DUNGEON,
   CALC,
   checkSkills,
   checkHeight,
@@ -146,7 +147,7 @@ test(`fight ${EFFECTS}: a shatter lists the hits whose stacks it used, and the c
   })
   if (isPhone(page)) await page.touchscreen.tap(p.x, p.y)
   else await page.mouse.click(p.x, p.y)
-  const used = page.locator('main section', { hasText: L('analysis.consumed') }).first()
+  const used = page.locator('[data-hit-detail] section', { hasText: L('analysis.consumed') }).first()
   try {
     await expect(used).toContainText(L('analysis.stacksN', { n: 25 }))
   } catch (e) {
@@ -271,14 +272,34 @@ test(`fight ${CALC}: a hit's damage as a receipt, whole, with the tabs still the
   )
   if (isPhone(page)) await page.touchscreen.tap(x, y)
   else await page.mouse.click(x, y)
-  const receipt = page.locator('main section', { hasText: L('analysis.damageBreakdown') })
+  const receipt = page.locator('[data-hit-detail] section', { hasText: L('analysis.damageBreakdown') })
   await expect(receipt).toContainText(L('analysis.baseDamage'))
   await expect(receipt).toContainText('1,008,425')
+  const detail = page.locator('[data-hit-detail]')
+  await expect(detail.locator('[data-hit-summary] img')).toHaveAttribute('src', /\/skill\//, { timeout: 2000 })
+  await expect(detail.locator('[data-hit-summary]')).toContainText(who.name)
+  await expect(detail.locator('[data-hit-source]').first()).toContainText('↗')
+  const layout = await receipt.evaluate(section => {
+    const detail = section.closest('[data-hit-detail]')!
+    const head = section.querySelector('h3')!
+    const right = section.getBoundingClientRect().right
+    const amount = section.querySelector('ol > li b')!.getBoundingClientRect()
+    return {
+      inset: section.getBoundingClientRect().left - detail.getBoundingClientRect().left,
+      gap: right - amount.right,
+      header: getComputedStyle(head).backgroundColor,
+      overflow: detail.scrollWidth - detail.clientWidth,
+    }
+  })
+  expect(layout.inset).toBeLessThanOrEqual(1)
+  expect(layout.gap).toBeCloseTo(8, 0)
+  expect(layout.header).not.toBe('rgba(0, 0, 0, 0)')
+  expect(layout.overflow).toBe(0)
   await expect(receipt).toContainText(L('analysis.targetDefenceLabel'))
   // The roll it is held to is the tables' (0.05 in the fixture), worded from them.
   const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   await expect(receipt).toContainText(new RegExp(`${esc(L('analysis.rollNote', { n: '5%' }))}|${esc(L('analysis.beyondRoll', { n: '5%' }))}`))
-  await expect(page.locator('main section', { hasText: L('analysis.consumed') }).first()).toContainText(L('analysis.stacksN', { n: 25 }))
+  await expect(page.locator('[data-hit-detail] section', { hasText: L('analysis.consumed') }).first()).toContainText(L('analysis.stacksN', { n: 25 }))
   // Each line starts with its icon: the skill's on the base, an effect's (a rune's own for a rune's) on its sources;
   // a source with none keeps the room, so the column stays straight.
   await expect(receipt.locator('img[data-icon=skill]')).toHaveAttribute('src', /\/skill\//)
@@ -343,6 +364,12 @@ test('trend combines the roster, skills and six metrics with five lines', async 
   await withRates(page)
   await toAnalysis(page)
   await expect(page.getByRole('tab')).toHaveText(['走勢', '逐擊分析', '時間軸'], {timeout: 2000})
+  await expect(page.locator('main .card-head')).toHaveCount(1)
+  await expect(page.locator('main .card-head + [data-skills]')).toBeVisible()
+  await expect(page.locator('[role=tab] svg')).toHaveCount(3)
+  const active = page.getByRole('tab', { selected: true })
+  await expect(active).toHaveCSS('box-shadow', /inset.*-2px|-2px.*inset/)
+  await expect(active).toHaveCSS('border-radius', '0px')
   await checkSummary(page)
   await expect(page.locator('[data-detail-table]')).toBeVisible()
   await expect(page.locator('main [role=checkbox]').first()).toBeVisible()
@@ -370,16 +397,52 @@ test('trend spans both edges and retains comparison, range and zoom across a ski
   const selected = await damage.getAttribute('title')
   const clear = page.getByRole('button', { name: new RegExp(L('analysis.clearRange')) })
   await expect(clear).toContainText('0:00')
-  await page.mouse.move(box.x + 12, y)
-  await page.mouse.wheel(0, -100)
+  if (isPhone(page)) {
+    // Mobile WebKit has no mouse wheel. Spread along both axes from the centre.
+    await canvas.evaluate((el, center) => {
+      const send = (type: string, id: number, d: number) => el.dispatchEvent(new PointerEvent(type, {
+        pointerId: id, pointerType: 'touch', clientX: center.x + d, clientY: center.y + d, bubbles: true,
+      }))
+      for (const [id, sign] of [[1,-1],[2,1]] as const) send('pointerdown', id, sign * 22)
+      for (let d = 24; d <= 42; d += 2) {
+        send('pointermove', 1, -d)
+        send('pointermove', 2, d)
+      }
+      send('pointerup', 1, -42)
+      send('pointerup', 2, 42)
+    }, {x:box.x + box.width / 2, y})
+  } else {
+    await page.mouse.move(box.x + 12, y)
+    await page.mouse.wheel(0, -100)
+    await expect.poll(async () => (await axes()).hi).toBeLessThan(initial.hi)
+    await page.mouse.move(box.x + box.width / 2, y)
+    await page.mouse.wheel(0, -100)
+  }
   await expect.poll(async () => (await axes()).hi).toBeLessThan(initial.hi)
-  await page.mouse.move(box.x + box.width / 2, y)
-  await page.mouse.wheel(0, -100)
   await expect.poll(async () => (await axes()).from).toBeGreaterThan(0)
   await settle(page)
   const zoom = await axes()
   await page.locator('[data-detail-table] tbody tr').first().click()
   await expect(page.getByRole('tab', {name:L('analysis.hitsTab')})).toHaveAttribute('aria-selected', 'true')
+  if (!isPhone(page)) {
+    const detail = page.locator('[data-hit-detail]')
+    await expect(detail).toBeVisible()
+    const prev = page.locator('[data-hit-prev]')
+    await (await prev.isEnabled() ? prev : page.locator('[data-hit-next]')).click()
+    const seq = await detail.getAttribute('data-seq')
+    const player = page.locator('[data-change-player]')
+    const owner = await player.inputValue()
+    const chart = page.locator('main [data-state=active] canvas[data-plot]')
+    for (const [width, height] of [[768, 1024], [1024, 768], [768, 1024]] as const) {
+      await page.setViewportSize({width, height})
+      await settle(page)
+      const c = (await chart.boundingBox())!
+      const d = (await detail.boundingBox())!
+      expect(width < height ? d.y >= c.y + c.height : d.x >= c.x + c.width).toBe(true)
+      await expect(detail).toHaveAttribute('data-seq', seq!)
+      await expect(player).toHaveValue(owner)
+    }
+  }
   await tab(page, L('analysis.trend'))
   await expect(check).toBeChecked()
   await expect(damage).toHaveAttribute('title', selected!)
@@ -413,3 +476,68 @@ test('trend adapts to the content boundary and portrait tablet, with independent
     expect(await skills.evaluate(el => el.scrollTop)).toBe(60)
   }
 })
+
+for (const source of ['pet', 'rewind', 'sparse', 'range', 'minute', 'zero'] as const) {
+  test('skill selection and isolated samples: ' + source, async ({page}) => {
+    test.skip(isPhone(page))
+    const f = fixture(DUNGEON)
+    const {who, log} = f.hits[0]!
+    const actor = f.detail!.actors.find(a => a.id === who[0])!
+    const skill = actor.skills[0]!
+    const hit = log.hits.find(h => h.src === actor.id && h.skill === skill.id)!
+    const other = log.hits.find(h => h.src === actor.id && h.skill !== skill.id)!
+    actor.skills = [skill]
+    skill.points = [[3, 10, 1, 0]]
+    actor.kinds = [[3, 0, 1, 0]]
+    log.hits = [
+      {...hit, t:source === 'minute' ? 59.998 : 3, amount:10},
+      {...other, seq:hit.seq + 1, t:4, amount:20, ...(source === 'range' ? {t:120, skill:hit.skill} : {}), ...(source === 'pet' ? {src:who[1]!, skill:hit.skill} : {})},
+    ]
+    if (source === 'rewind') log.hits.push({...hit, seq:hit.seq + 2, t:120, amount:30})
+    await page.route('**/e2e/fixtures/3.json', r => r.fulfill({json:f}))
+    await open(page, {fights:[DUNGEON]})
+    await show(page, DUNGEON)
+    await toAnalysis(page)
+    if (source === 'sparse') {
+      await expect.poll(() => page.locator('canvas[data-spark="powerful"]').evaluate(el => {
+        const c = el as HTMLCanvasElement
+        return c.getContext('2d')!.getImageData(0,0,c.width,c.height).data.some(n => n !== 0)
+      }), {timeout:2000}).toBe(true)
+      return
+    }
+    if (source === 'zero') {
+      const {at} = await plotOf(page.locator('[data-trend]'))
+      const start = at(24.1, 0)
+      const end = at(26.8, 0)
+      await page.mouse.move(start.x, start.y - 5)
+      await page.mouse.down()
+      await page.mouse.move(end.x, start.y - 5, {steps: 5})
+      await page.mouse.up()
+      await expect(page.locator('[data-stat] [data-fitnum]').first()).toHaveAttribute('title','0')
+      await expect(page.locator('[data-ranking] tbody tr').first().locator('td').nth(1).locator('div > span[font-mono]')).toHaveText('0', {timeout:2000})
+      return
+    }
+    if (source === 'range') {
+      const {box} = await plotOf(page.locator('[data-trend]'))
+      const y = box.y + box.height / 2
+      await page.mouse.move(box.x + 1, y)
+      await page.mouse.down()
+      await page.mouse.move(box.x + box.width / 2, y, {steps:6})
+      await page.mouse.up()
+      await expect(page.getByRole('button', {name: new RegExp(L('analysis.clearRange'))})).toBeVisible()
+    }
+    await page.locator('[data-detail-table] tr[data-owner="' + actor.id + '"]').first().click()
+    if (source === 'rewind') {
+      await expect(page.locator('[data-hit-detail]')).toHaveAttribute('data-seq', String(hit.seq + 2))
+      await page.evaluate(async () => {
+        const path = '/src/stores/meter.ts'
+        const {useMeterStore} = await import(/* @vite-ignore */ path) as typeof import('../src/stores/meter')
+        useMeterStore().seek(100)
+      })
+      await settle(page)
+    }
+    await expect(page.locator('[data-hit-detail]')).toHaveAttribute('data-seq', String(hit.seq), {timeout:2000})
+    if (source === 'minute') await expect(page.locator('[data-hit-detail]')).toContainText('1:00.0', {timeout:2000})
+    if (source !== 'range') await expect(page.locator('[data-hit-next]')).toBeDisabled()
+  })
+}

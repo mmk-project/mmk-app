@@ -1,6 +1,6 @@
 // Page zoom in the side menu: "− 100% +" (a magnifier with a slider in the icons-only column), steps from 50% to 250%, kept on the
 // device, and the page still fits at both ends.
-import { expect, measurePage, open, test } from './lib'
+import { BOSS, expect, measureCards, measurePage, open, settle, show, test, toAnalysis } from './lib'
 import { L, pattern } from './text'
 
 test('page zoom steps, resets, is kept, and the page still fits @smoke', async ({ page }) => {
@@ -54,9 +54,21 @@ test('page zoom steps, resets, is kept, and the page still fits @smoke', async (
   // The bottom: 50%.
   for (let i = 0; i < 4; i++) await step(false)
   expect(await zoomNow()).toBe(50)
-  // WebKit keeps text from going below 9 px, the root's too: its 50% is a little more.
-  expect(await size()).toBeGreaterThanOrEqual(8)
-  expect(await size()).toBeLessThanOrEqual(9)
+  // Browser minimums vary (including CJK system fonts). Check the requested scale and
+  // independently measure what this browser draws at 8px.
+  expect(await page.evaluate(() => document.documentElement.style.fontSize)).toBe('50%')
+  const minimum = await page.evaluate(() => {
+    const probe = document.createElement('iframe')
+    probe.hidden = true
+    document.body.append(probe)
+    const root = probe.contentDocument!.documentElement
+    root.lang = document.documentElement.lang
+    root.style.fontSize = '50%'
+    const px = parseFloat(probe.contentWindow!.getComputedStyle(root).fontSize)
+    probe.remove()
+    return px
+  })
+  expect(await size()).toBe(minimum)
   expect((await page.evaluate(measurePage)).over).toBeLessThanOrEqual(0)
 
   // The top: what the window takes (its width over 320 px, down to a step); nothing goes beyond it.
@@ -154,4 +166,25 @@ test('the character page takes its one column at the window over the zoom', asyn
   await page.reload()
   await page.locator('[data-slot]').first().waitFor()
   await expect.poll(profileFirst).toBe(true)
+})
+
+test('combat and barter follow the effective viewport at high zoom', async ({page}) => {
+  test.skip(page.viewportSize()!.width < 1000)
+  await page.addInitScript(() => {
+    localStorage.setItem('mmk.zoom','200')
+    localStorage.setItem('barter.tracked',JSON.stringify([1001,1002,1003]))
+  })
+  await open(page,{fights:[BOSS],viewer:true})
+  await show(page,BOSS)
+  for (const route of ['', '#/analysis']) {
+    if (route) await toAnalysis(page)
+    await settle(page)
+    expect((await page.evaluate(measureCards))[0]!.clipped).toEqual([])
+    const rowHeights = await page.locator('main .combat-row').evaluateAll(rows => [...new Set(rows.map(r => Math.round(r.getBoundingClientRect().height)))])
+    expect(rowHeights).toHaveLength(1)
+    expect(await page.locator('main').evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+    expect(await page.locator('main [data-fit] > span:first-child').first().evaluate(el => getComputedStyle(el).fontSize)).toBe('24px')
+  }
+  await page.evaluate(() => location.hash = '#/shops')
+  await expect(page.locator('main [data-tabs]')).toBeVisible()
 })

@@ -698,7 +698,8 @@ export async function checkSummary(page: Page) {
 
 export function checkHeight(page: Page, heights: number[]) {
   expect(heights).toHaveLength(1)
-  expect(heights[0]!).toBeCloseTo(Math.max(25.2, Math.min(35.1, page.viewportSize()!.height * 0.0432)), 0)
+  const { width, height } = page.viewportSize()!
+  expect(heights[0]!).toBeCloseTo(Math.max(25.2, Math.min(35.1, Math.min(width, height) * 0.0432)), 0)
 }
 
 export async function checkBars(page: Page) {

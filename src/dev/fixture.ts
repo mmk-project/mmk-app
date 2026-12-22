@@ -333,7 +333,7 @@ export async function createFixture(): Promise<Backend> {
     },
     guild_chat_guilds: () => LOCAL_CHAT?.guilds ?? sampleGuilds(),
     character: () => LOCAL_CHARACTER ?? sampleCharacter(),
-    icons_ready: () => true,
+    icons_ready: () => !params.has('lateIcons'),
     // Problems standing before the page started (kept files found not to read, ...); the e2e tests set them
     // (__fixtureProblems).
     problems: () => (window as unknown as { __fixtureProblems?: unknown[] }).__fixtureProblems ?? [],

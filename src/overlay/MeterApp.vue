@@ -1,28 +1,16 @@
 <script setup lang="ts">
-// The damage ranking's panel over the game (on StageApp.vue's page): the fight going
-// on, best first, a bar for each as long as its share of the best one's. Ours (our own character, and those marked by
-// hand) are in blue. Not pinned: a handle and a pin button; pinned: only the ranking, and the mouse goes
-// through it.
+// Ranking above the game. Keep room for the icon while the stage loads its own names.
+import Icon from '@/components/Icon.vue'
+import IconOrSlot from '@/components/IconOrSlot.vue'
+import { vFit } from '@/lib/fit'
+import { useNamesStore } from '@/stores/names'
 import { computed, ref } from 'vue'
 import { compact, dur, rate } from '@/lib/format'
 import type { Ranking } from '@/types'
 import OverlayHandle from './OverlayHandle.vue'
 import { useOverlay } from './useOverlay'
 
-/** Bar colors by rank (the app's series colors, uno.config.ts). */
-const BARS = [
-  'bg-series-1/50',
-  'bg-series-2/50',
-  'bg-series-3/50',
-  'bg-series-4/50',
-  'bg-series-5/50',
-  'bg-series-6/50',
-  'bg-series-7/50',
-  'bg-series-8/50',
-  'bg-series-9/50',
-  'bg-series-10/50',
-]
-
+const names = useNamesStore()
 const view = ref<Ranking | null>(null)
 const { cfg, pinned, pin } = useOverlay({
   pick: (o) => o.meter,
@@ -34,28 +22,28 @@ const top = computed(() => Math.max(1, ...(view.value?.rows ?? []).map((r) => r.
 </script>
 
 <template>
-  <div data-meter w-65 flex flex-col gap-1 p-1 :style="cfg ? { opacity: cfg.opacity / 100 } : undefined">
+  <div data-meter w-65 flex flex-col gap-1 px-1 :style="cfg ? { opacity: cfg.opacity / 100 } : undefined">
     <div v-if="view" class="bg-bg/90" rounded-lg border border-line px-2 py-1.5 grid gap-1 shadow-xl>
       <div flex items-baseline justify-between text-xs text-muted font-mono>
         <span>{{ dur(view.duration) }}</span>
         <span>{{ rate(view.dps) }}/s</span>
       </div>
-      <div v-for="(r, i) in view.rows" :key="i" data-meter-row relative h-5 rounded overflow-hidden>
-        <div
-          absolute
-          inset-y-0
-          left-0
-          rounded
-          :class="r.mine ? 'bg-self/60' : BARS[i % BARS.length]"
-          :style="{ width: `${(r.total / top) * 100}%` }"
-        />
-        <div relative h-full flex items-center justify-between gap-2 px-1.5 text-xs>
-          <span min-w-0 truncate :class="r.pet ? 'text-muted' : 'text-text'">{{ r.name || '?' }}</span>
-          <span shrink-0 font-mono text-strong>{{ compact(r.total) }}</span>
-        </div>
+      <div
+        v-for="(r, i) in view.rows" :key="i" data-meter-row
+        class="damage-line" h-5 flex items-center gap-1 text-sm leading-4 pb-0.5
+        :style="{
+          '--bar': r.mine ? 'var(--colors-self)' : 'var(--colors-series-' + ((i % 10) + 1) + ')',
+          '--fraction': (r.total / top) * 100 + '%',
+        }"
+      >
+        <span data-job shrink-0 size-4>
+          <Icon v-if="r.pet" name="pet" :size="16" text-chip />
+          <IconOrSlot v-else :src="names.jobIcon(r)" size-4 />
+        </span>
+        <span v-fit data-label min-w-0 flex-1 truncate :class="r.mine ? 'text-self' : r.pet ? 'text-muted' : 'text-text'">{{ r.name || '?' }}</span>
+        <span shrink-0 font-mono text-strong>{{ compact(r.total) }}</span>
       </div>
     </div>
-    <!-- Below what it shows: pinning takes it away without moving what is shown (the panel keeps its top). -->
     <OverlayHandle v-if="!pinned" @pin="pin()" />
   </div>
 </template>

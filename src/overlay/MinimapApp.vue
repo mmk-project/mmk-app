@@ -172,7 +172,7 @@ onUnmounted(() => clearTimeout(timer))
             :x="m.x"
             :y="m.y - 7"
             text-anchor="middle"
-            style="font-size: 10px"
+            text-xs
             class="fill-white stroke-black"
             stroke-width="2.5"
             paint-order="stroke"
@@ -182,7 +182,6 @@ onUnmounted(() => clearTimeout(timer))
         </g>
       </template>
     </svg>
-    <!-- Below what it shows: pinning takes it away without moving what is shown (the panel keeps its top). -->
     <OverlayHandle v-if="!pinned" @pin="pin()" />
   </div>
 </template>

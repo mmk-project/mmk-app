@@ -28,6 +28,7 @@ const { schedule } = useCanvas(canvas, ({ w, h, begin }) => {
   ctx.strokeStyle = alpha(theme().accent, 0.3)
   ctx.lineWidth = 1.5
   ctx.lineJoin = 'round'
+  ctx.lineCap = 'round'
   ctx.beginPath()
   let pen = false
   for (let i = Math.max(0, Math.floor(from / step) - 1); i < end; i++) {
@@ -39,7 +40,11 @@ const { schedule } = useCanvas(canvas, ({ w, h, begin }) => {
     const x = (((i + 0.5) * step - from) / (to - from)) * w
     const y = h - 2 - (value / peak.value) * (h - 4)
     if (pen) ctx.lineTo(x, y)
-    else ctx.moveTo(x, y)
+    else {
+      // Give isolated values a visible tick without joining across a gap.
+      ctx.moveTo(x - 0.5, y)
+      ctx.lineTo(x + 0.5, y)
+    }
     pen = true
   }
   ctx.stroke()

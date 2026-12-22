@@ -146,11 +146,16 @@ test('a notice goes after the seconds the settings say', async ({ page }) => {
   await expect(page.locator('[data-overlay-toast]')).toHaveCount(0)
 })
 
+const sendRanking = (page: Page) => page.evaluate(() => (window as unknown as W).__fixtureEmit('ranking', {
+  id:1, duration:8, dps:75, total:600, rows:[{name:'甲',job:null,total:600,mine:true,pet:false}],
+}))
+
 test('the ranking set to show only in a fight goes while none is going on', async ({ page }) => {
   // Not the altering panel: on a small window its corner overlaps the ranking's pin.
   await page.goto('/?fixture=102&overlayOn=meter,minimap#/overlay/stage')
   await ready(page)
   const meter = page.locator('[data-panel="meter"]')
+  await sendRanking(page)
   await meter.locator('[data-overlay-pin]').click()
   await page.evaluate(() => (window as unknown as W).__fixtureEmit('stage', { front: true, combat: false, height: 0 }))
   await expect(meter).toBeVisible()
@@ -166,7 +171,63 @@ test('the ranking set to show only in a fight goes while none is going on', asyn
   await expect(meter).toHaveCount(0)
   await expect(page.locator('[data-panel="minimap"]')).toBeVisible()
   await page.evaluate(() => (window as unknown as W).__fixtureEmit('stage', { front: true, combat: true, height: 0 }))
+  await expect(meter).toBeAttached()
+  await sendRanking(page)
   await expect(meter).toBeVisible()
   await page.evaluate(() => (window as unknown as W).__fixtureEmit('stage', { front: true, combat: false, height: 0 }))
   await expect(meter).toHaveCount(0)
 })
+
+for (const widget of ['notice', 'meter', 'minimap', 'altering'] as const) {
+  test(widget + ' reaches both edges without releasing, keeps its position when pinned and reopened', async ({page}) => {
+    test.skip(page.viewportSize()!.width < 1000)
+    await page.goto('/?fixture=102&overlayOn=' + widget + '#/overlay/stage')
+    await ready(page)
+    if (widget === 'notice') await send(page, '製作完成')
+    if (widget === 'meter') await sendRanking(page)
+    const panel = page.locator('[data-panel="' + widget + '"]')
+    const handle = panel.locator('[data-overlay-handle]')
+    const content = panel.locator(':scope > div > :not([data-overlay-handle])')
+    await expect(content.first()).toBeVisible()
+    const y = async () => (await content.first().boundingBox())!.y
+    const bottom = async () => {
+      const r = (await content.last().boundingBox())!
+      return r.y + r.height
+    }
+    const h = page.viewportSize()!.height
+    const grip = (await handle.boundingBox())!
+    await page.mouse.move(grip.x+10, grip.y+12)
+    await page.mouse.down()
+    for (const target of [h-1, 0, h-1]) {
+      await page.mouse.move(320, target, {steps:7})
+      if (target) {
+        await expect.poll(bottom, {timeout:2000}).toBeCloseTo(h,0)
+        expect((await handle.boundingBox())!.y).toBeLessThan(await y())
+      } else {
+        await expect.poll(y).toBeCloseTo(0,0)
+        expect((await handle.boundingBox())!.y).toBeGreaterThanOrEqual(await bottom())
+      }
+      expect((await hits(page))[1]).toBe(true)
+    }
+    await page.mouse.up()
+    const before = await y()
+    await panel.locator('[data-overlay-pin]').click()
+    await expect(handle).toHaveCount(0)
+    await expect.poll(y).toBeCloseTo(before,0)
+    await page.evaluate(async w => {
+      const path = '/src/lib/backend.ts'
+      const { api } = (await import(/* @vite-ignore */ path)) as typeof import('../src/lib/backend')
+      const c = structuredClone(await api.getConfig())
+      const saved = (window as unknown as W).__overlayPlaced!.at(-1)!
+      const frame = w === 'notice' ? c.overlay.notice : c.overlay[w].frame
+      Object.assign(frame, { relX:saved.relX, relY:saved.relY, refH:saved.refH, pinned:false })
+      await api.setConfig({overlay:c.overlay})
+      ;(window as unknown as W).__fixtureEmit('overlay',null)
+    }, widget)
+    await expect(handle).toBeVisible()
+    await expect.poll(y).toBeCloseTo(before,0)
+    await page.setViewportSize({width:1024,height:600})
+    await expect.poll(bottom).toBeCloseTo(600,0)
+    await expect.poll(async () => (await hits(page))[0].some(([x,y,w,h]) => y!+h! > 599 && y! >= 0)).toBe(true)
+  })
+}

@@ -13,7 +13,7 @@ import SkillBars from '@/components/analysis/SkillBars.vue'
 import StatTiles from '@/components/analysis/StatTiles.vue'
 import PersonalOnlyNote from '@/components/PersonalOnlyNote.vue'
 import TrendChart from '@/components/analysis/TrendChart.vue'
-import { TEAM_LINES, buildFight, folded, sideText, rotation, skillRows, spanOf, spanSecs, statLines, stats, type SkillRow, type Span } from '@/lib/analysis'
+import { buildFight, folded, sideText, rotation, skillRows, spanOf, spanSecs, statLines, stats, type SkillRow, type Span } from '@/lib/analysis'
 import { api } from '@/lib/backend'
 import type { TimeView, ValueView } from '@/lib/chart/view'
 import { bossHealth, detailActors, detailFrom, detailStamp, healthRange, healthText, joinDetail } from '@/lib/detail'
@@ -223,12 +223,12 @@ const tab = ref<Tab>('trend')
 const TABS: [Tab, Key][] = [['trend', N('analysis.trend')], ['hits', N('analysis.hitsTab')], ['rotation', N('analysis.timeline')]]
 useTabSwipe(page, () => TABS.map(([key]) => key), tab, narrow, pane)
 
-const hitSkill = ref<{ name: string; ids: number[] } | null>(null)
-watch(() => who.value?.id, () => (hitSkill.value = null), { flush: 'sync' })
+const hitSkill = shallowRef<SkillRow | null>(null)
+watch([whoId, () => meter.view?.id, fold], () => (hitSkill.value = null), { flush: 'sync' })
 function pickSkill(r: SkillRow) {
   // A folded pet stays in its owner's hit log.
   whoId.value = list.value.find(w => w.id === r.ownerId || w.parts?.some(p => p.id === r.ownerId))?.id ?? r.ownerId
-  hitSkill.value = { name: r.name, ids: r.ids }
+  hitSkill.value = r
   tab.value = 'hits'
 }
 
@@ -240,10 +240,18 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
   <main ref="page" class="page @container" min-h-0 overflow-auto p-2>
     <p v-if="!fight" class="empty" h-full grid place-items-center>{{ empty }}</p>
     <TabsRoot v-else v-model="tab" h-full min-w-0 gap-2 :class="tab === 'trend' ? 'analysis-trend' : 'flex flex-col'">
-      <section class="analysis-main card" flex flex-col flex-1 min-w-0 overflow-hidden>
-        <header flex items-center flex-wrap gap-x-1 border-b border-line shrink-0 px-1>
+      <section class="analysis-main card @container" flex flex-col flex-1 min-w-0 overflow-hidden>
+        <header flex items-center flex-wrap gap-x-1 border-b border-line shrink-0>
           <TabsList :aria-label="t('analysis.analysis')" flex items-center min-w-0 overflow-x-auto>
-            <TabsTrigger v-for="[key, label] in TABS" :key="key" :value="key" class="tab-item px-2!">
+            <TabsTrigger v-for="[key, label] in TABS" :key="key" :value="key" class="tab-item @max-2xl:(gap-1 px-2)">
+              <svg aria-hidden="true" viewBox="0 0 20 20" size-4 shrink-0 fill-none stroke-current stroke-width="1.6">
+                <path v-if="key === 'trend'" d="M1 12h4l3-8 4 13 3-9 2 4h2" />
+                <g v-else-if="key === 'hits'">
+                  <circle cx="4" cy="13" r="2" /><circle cx="11" cy="5" r="2" /><circle cx="16" cy="12" r="2" />
+                  <path d="m5 11 5-4m2 0 3 3" />
+                </g>
+                <path v-else d="M2 4h9M7 10h11M3 16h12" />
+              </svg>
               {{ t(label) }}
             </TabsTrigger>
           </TabsList>
@@ -262,23 +270,10 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
         <div ref="pane" flex flex-col min-w-0 min-h-0 flex-1>
           <TabsContent value="trend" flex flex-col min-h-0 flex-1>
             <StatTiles v-if="numbers" :stats="numbers" :lines="lines" :one="!!who" :team="side" />
-            <div flex flex-col flex-1 min-h-0 class="@container">
-              <div class="card-head" justify-start shrink-0 overflow-x-auto>
-                <h2 class="card-title">{{ t('analysis.dpsTrend') }}</h2>
-                <span class="hint @max-lg:hidden">{{ t('analysis.secondsAverage', { n: prefs.smoothSecs }) }}</span>
-                <!-- The legend gives way to the span's button on a phone, so the row stays one line. -->
-                <span flex items-center gap-1 whitespace-nowrap class="hint" :class="{ '@max-lg:hidden': range }"><i size-2.5 rounded-xs bg-bad opacity-40></i>{{ who ? t('analysis.idle') : t('analysis.teamIdle') }}</span>
-                <span v-if="compare.length" class="hint" whitespace-nowrap :class="{ '@max-lg:hidden': range }">{{ t('analysis.comparing', { n: compare.length }) }}</span>
-                <span v-else-if="!who && fight.actors.length > TEAM_LINES" class="hint @max-lg:hidden" whitespace-nowrap>{{ t('analysis.top', { n: TEAM_LINES }) }}</span>
-                <span v-if="(who || compare.length) && fight.count > 1" flex items-center gap-1 whitespace-nowrap class="hint @max-lg:hidden"><i w-3 border-t-2 border-dashed border-muted></i>{{ t('analysis.teamAverage') }}</span>
-                <span class="hint" flex-1 min-w-0 overflow-x-auto whitespace-nowrap :title="trendHealth">{{ trendHealth }}</span>
-                <button v-if="compare.length" type="button" class="btn" py-0.5 text-xs whitespace-nowrap @click="compareIds = []">{{ t('analysis.clearComparison') }}</button>
-                <button v-if="view || trendY" type="button" class="btn" py-0.5 text-xs whitespace-nowrap @click="unzoom">{{ t('analysis.resetZoom') }}</button>
-                <button v-if="range" type="button" class="btn" py-0.5 text-xs whitespace-nowrap @click="range = null">{{ rangeText }}{{ t('common.space') }}{{ t('analysis.clearRange') }}</button>
-                <span v-else-if="!trendHealth && !compare.length && !view && !trendY" class="hint @max-lg:hidden">{{ t('analysis.chartHint') }}</span>
-              </div>
+            <div flex flex-col flex-1 min-h-0 relative>
               <p v-if="leftOut.breaks" class="hint" px-3 data-left-out>{{ t('chart.breaksLeftOut', { n: fmt(leftOut.breaks) }) }}</p>
               <TrendChart
+                :aria-label="t('analysis.dpsTrend')"
                 flex-1
                 :fight="fight"
                 :who="who"
@@ -292,6 +287,12 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
                 @view="(v) => (view = v)"
                 @y-view="(v) => (trendY = v)"
               />
+              <span v-if="trendHealth" class="plot-health">{{ trendHealth }}</span>
+              <div v-if="compare.length || view || trendY || range" absolute bottom-6 right-1 left-1 pointer-events-none flex flex-wrap gap-1 justify-end>
+                <button v-if="compare.length" type="button" class="btn pointer-events-auto" py-0.5 text-xs whitespace-nowrap @click="compareIds = []">{{ t('analysis.clearComparison') }}</button>
+                <button v-if="view || trendY" type="button" class="btn pointer-events-auto" py-0.5 text-xs whitespace-nowrap @click="unzoom">{{ t('analysis.resetZoom') }}</button>
+                <button v-if="range" type="button" class="btn pointer-events-auto" py-0.5 text-xs whitespace-nowrap @click="range = null">{{ rangeText }}{{ t('common.space') }}{{ t('analysis.clearRange') }}</button>
+              </div>
             </div>
           </TabsContent>
 
@@ -344,11 +345,7 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
       </section>
 
       <section v-if="tab === 'trend'" class="card" flex flex-col min-w-0 overflow-hidden>
-        <div class="card-head" shrink-0>
-          <h2 class="card-title">{{ t('meter.damageRanking') }}</h2>
-          <span class="hint" truncate>{{ t('analysis.rosterHint') }}</span>
-        </div>
-        <div data-ranking overflow-auto min-h-0 flex-1>
+        <div data-ranking :aria-label="t('meter.damageRanking')" overflow-auto min-h-0 flex-1>
           <RosterTable v-model:focus="whoId" v-model:compare="compareIds" :fight="fight" :list="list" :side="side" :span="span" :secs="spanSecs(fight, span)" />
           <p v-if="leftOut.actors" class="hint" px-2 py-1 data-left-out>{{ t('analysis.actorsLeftOut', { n: fmt(leftOut.actors) }) }}</p>
         </div>

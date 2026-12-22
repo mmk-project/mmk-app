@@ -11,8 +11,9 @@ import { drawBreaks, drawXLabels, drawYGrid } from '@/lib/chart/axes'
 import { useCanvas } from '@/lib/chart/canvas'
 import { useTimeGestures, type Point } from '@/lib/chart/timeGestures'
 import { panValues, panView, timeAxis, useLocalView, valueAxis, zoomValues, zoomView, type TimeView, type ValueView } from '@/lib/chart/view'
-import type { Fight, Who } from '@/lib/analysis'
+import type { Fight, SkillRow, Who } from '@/lib/analysis'
 import { compact, fmt, units } from '@/lib/format'
+import IconOrSlot from '@/components/IconOrSlot.vue'
 import HitReceipt from '@/components/analysis/HitReceipt.vue'
 import { calcOf, effectSkills, tagName, tagsOf } from '@/lib/hitCalc'
 import { BEFORE_SECS, biggest, chainBefore, conversionMap, effectsAt } from '@/lib/hits'
@@ -32,7 +33,7 @@ const props = defineProps<{
   /** Name of anyone in the fight (targets too). */
   nameOf: (id: number) => string
   /** One skill's hits only (its ids), the others faint; null for all. */
-  skill: { name: string; ids: number[] } | null
+  skill: SkillRow | null
   /** Seconds shown (zoomed into), or null for all. */
   view: TimeView | null
   /** Damage shown (zoomed into), or null for the scale of what is in view. */
@@ -47,10 +48,20 @@ const PAD = { l: 48, r: 10, t: 10, b: 22 }
 const canvas = useTemplateRef('canvas')
 const picked = shallowRef<HitView | null>(null)
 /** The hits looked at: of the skill picked, or all. */
-const hits = computed(() => (props.skill ? props.log.hits.filter((h) => props.skill!.ids.includes(h.skill)) : props.log.hits))
+function matches(hit: HitView) {
+  const skill = props.skill
+  return !skill || (hit.src === skill.ownerId && skill.ids.includes(hit.skill))
+}
+const hits = computed(() => (props.skill ? props.log.hits.filter(matches) : props.log.hits))
+function initialHit(list: HitView[]) {
+  const { view, range } = props
+  const visible = view ? list.filter(h => h.t >= view[0] && h.t <= view[1]) : list
+  const selected = range && biggest(visible.filter(h => h.t >= range[0] && h.t <= range[1]))
+  return selected ?? biggest(visible) ?? biggest(list)
+}
 watch(hits, (l) => {
   const seq = picked.value?.seq
-  picked.value = l.find((h) => h.seq === seq) ?? biggest(l)
+  picked.value = l.find((h) => h.seq === seq) ?? initialHit(l)
 }, { immediate: true })
 const index = computed(() => hits.value.findIndex(h => h.seq === picked.value?.seq))
 const detail = useTemplateRef('detail')
@@ -128,7 +139,7 @@ const { schedule } = useCanvas(canvas, ({ w, h, begin }) => {
     for (const hit of props.log.hits) {
       const lead = src.has(hit.seq) || destinations.value.has(hit.seq)
       if ((lead ? 2 : hit.crit ? 1 : 0) !== layer || hit.t < ax.from - 1 || hit.t > ax.to + 1) continue
-      const out = (r && (hit.t < r[0] || hit.t > r[1])) || (props.skill && !props.skill.ids.includes(hit.skill))
+      const out = (r && (hit.t < r[0] || hit.t > r[1])) || !matches(hit)
       const color = src.has(hit.seq) ? t.hitSource : destinations.value.has(hit.seq) ? t.hitTarget : hit.crit ? t.accent : (colorOf.value.get(hit.src) ?? t.other)
       ctx.fillStyle = alpha(color, lead ? 1 : out ? 0.15 : hit.crit ? 0.9 : 0.55)
       dot(ctx, X(hit.t), Y(hit.amount), lead ? 3 : hit.crit ? 2.5 : 2, of.has(hit.seq))
@@ -230,7 +241,10 @@ const gestures = useTimeGestures(canvas, {
   },
 })
 
-const clock = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`
+function clock(s: number) {
+  const tenths = Math.round(s * 10)
+  return `${Math.floor(tenths / 600)}:${((tenths % 600) / 10).toFixed(1).padStart(4, '0')}`
+}
 const rank = computed(() => (picked.value ? 1 + hits.value.filter((h) => h.amount > picked.value!.amount).length : 0))
 const onTarget = computed(() => (picked.value ? effectsAt(props.log, picked.value.dst, picked.value, mine.value, names.buffName) : []))
 const onSelf = computed(() => (picked.value ? effectsAt(props.log, picked.value.src, picked.value, mine.value, names.buffName) : []))
@@ -239,27 +253,14 @@ const FEW = 6
 const all = ref(false)
 watch(picked, () => (all.value = false))
 const chain = computed(() => (picked.value ? chainBefore(props.log, picked.value, props.who.uses) : []))
-const who = computed(() => props.who.id)
 const calc = computed(() => (picked.value ? calcOf(picked.value) : null))
 /** Whether the record has receipts at all (older ones do not). */
 const hasCalc = computed(() => props.log.hits.some((h) => calcOf(h)))
 /** The skill behind each effect, where a receipt names it. */
 const skillOf = computed(() => effectSkills(props.log.hits))
-/** The hits that led to the one picked, by skill: how many hits and stacks each. */
-const usedBySkill = (c: (typeof used.value)[number]) => {
-  const by = new Map<string, { hits: number; stacks: number }>()
-  for (const f of c.from) {
-    const n = names.skillName(f.hit.skill)
-    const g = by.get(n) ?? { hits: 0, stacks: 0 }
-    g.hits++
-    g.stacks += f.stacks
-    by.set(n, g)
-  }
-  return [...by].sort((a, b) => b[1].stacks - a[1].stacks)
-}
 /** Show a hit: pick it, and bring it into view when zoomed in away from it. */
 function show(h: HitView) {
-  if (props.skill && !props.skill.ids.includes(h.skill)) emit('clearSkill')
+  if (!matches(h)) emit('clearSkill')
   picked.value = h
   const v = props.view
   if (v && (h.t < v[0] || h.t > v[1])) emit('view', panView(v, end(), h.t - (v[0] + v[1]) / 2))
@@ -277,98 +278,101 @@ function show(h: HitView) {
       </p>
       <div relative flex-1 min-h-0>
         <!-- Up and down swipes scroll the page; the rest is the chart's. -->
-        <canvas ref="canvas" absolute inset-0 size-full block cursor-pointer touch-pan-y select-none></canvas>
+        <canvas ref="canvas" :aria-label="t('analysis.hitDotsHint')" absolute inset-0 size-full block cursor-pointer touch-pan-y select-none></canvas>
       </div>
     </div>
     <div v-if="picked" ref="detail" class="hit-detail" data-hit-detail :data-seq="picked.seq" min-w-0 min-h-0 overflow-auto border border-line rounded-lg>
-      <div sticky top-0 z-1 bg-panel border-b border-line flex items-center gap-1 px-2 py-1>
+      <header sticky top-0 z-1 bg-panel border-b border-line flex items-center gap-1 px-2 min-h-8>
         <b text-sm text-strong>{{ t('analysis.hitDetails') }}</b>
         <button type="button" data-hit-prev class="btn-ghost" :aria-label="t('analysis.hitPrev')" :disabled="index <= 0" @click="show(hits[index - 1]!)">‹</button>
-        <span font-mono text-xs text-accent>{{ clock(picked.t) }}</span>
+        <span font-mono text-xs text-strong>{{ clock(picked.t) }}</span>
         <button type="button" data-hit-next class="btn-ghost" :aria-label="t('analysis.hitNext')" :disabled="index < 0 || index + 1 >= hits.length" @click="show(hits[index + 1]!)">›</button>
-        <b ml-auto text-accent font-mono :title="fmt(picked.amount)">{{ compact(picked.amount) }}</b>
-      </div>
-      <div flex flex-col gap-1.5 p-2>
-        <p flex flex-wrap items-baseline gap-x-2 gap-y-0.5>
-          <b text-strong text-sm>{{ names.skillName(picked.skill) }}</b>
-          <span v-if="picked.crit" rounded px-1 bg-accent text-on-accent font-semibold>{{ t('common.crit') }}</span>
-          <span v-for="tag in tagsOf(picked)" :key="tag" rounded px-1 bg-raised text-text>{{ tagName(tag) }}</span>
-          <span text-muted break-all>→ {{ nameOf(picked.dst) }} {{ pickedHealth }}</span>
-          <span v-if="who !== picked.src" text-muted>{{ t('common.parenthetical', { text: nameOf(picked.src) }) }}</span>
-          <span text-muted>{{ skill ? t('analysis.biggestForSkill', { n: rank }) : t('analysis.biggestInFight', { n: rank }) }}</span>
-        </p>
-        <section v-for="c in used" :key="c.key" rounded-lg border border-hit-source border-opacity-40 px-2 py-1.5 flex flex-col gap-1>
-          <h3 flex flex-wrap items-baseline gap-x-1.5>
-            <span text-hit-source>● {{ t('analysis.hitSource') }}</span><span text-muted>{{ t('analysis.consumed') }}</span><b text-hit-source font-mono>{{ t('analysis.stacksN', { n: c.stacks }) }}</b><b text-strong>{{ names.buffName(c.key) }}</b>
-            <span text-muted>{{ t('analysis.fromHits', { n: c.from.length }) }}</span>
-          </h3>
-          <p flex flex-wrap gap-x-3 gap-y-0.5>
-            <span v-for="[n, g] in usedBySkill(c)" :key="n" whitespace-nowrap>
-              {{ n }}<span ml-1 text-muted font-mono>{{ t('common.times', { n: g.hits }) }}{{ t('common.sep') }}{{ t('analysis.stacksN', { n: g.stacks }) }}</span>
-            </span>
+        <b ml-auto text-accent text-lg font-mono>{{ fmt(picked.amount) }}</b>
+      </header>
+      <div data-hit-summary flex items-center gap-2 p-2>
+        <IconOrSlot :src="names.skillIcon(picked.skill)" size-9 shrink-0 rounded bg-raised object-contain>
+          <span grid place-items-center size-9 shrink-0 rounded bg-raised text-hit-source font-bold>{{ names.skillName(picked.skill).slice(0, 1) }}</span>
+        </IconOrSlot>
+        <div flex-1 min-w-0>
+          <div flex items-baseline gap-x-2 flex-wrap>
+            <strong text-hit-source break-all>{{ names.skillName(picked.skill) }}</strong>
+            <span text-xs text-strong break-all>{{ picked.src === who.id ? who.name : nameOf(picked.src) }}</span>
+          </div>
+          <p text-xs text-muted break-words>
+            {{ skill ? t('analysis.biggestForSkill', { n: rank }) : t('analysis.biggestInFight', { n: rank }) }}
+            → {{ nameOf(picked.dst) }} {{ pickedHealth }}
           </p>
-          <ol>
-            <li v-for="f in c.from" :key="f.hit.seq">
-              <button type="button" :data-hit-source="f.hit.seq" flex items-center gap-1.5 w-full min-w-0 whitespace-nowrap text-left cursor-pointer class="hover:text-strong" @click="show(f.hit)">
-                <span w-12 shrink-0 text-right font-mono text-muted>{{ (f.hit.t - picked.t).toFixed(1) }}s</span>
-                <span min-w-0 truncate text-text>{{ names.skillName(f.hit.skill) }}</span>
-                <span shrink-0 font-mono :class="f.hit.crit ? 'text-accent' : 'text-muted'">{{ compact(f.hit.amount) }}</span>
-                <b ml-auto shrink-0 font-mono text-hit-source>+{{ t('analysis.stacksN', { n: f.stacks }) }}</b>
-              </button>
-            </li>
-          </ol>
-        </section>
-        <section v-if="into.length">
-          <h3 text-hit-target text-sm>● {{ t('analysis.hitTarget') }}</h3>
-          <button v-for="(x, i) in into" :key="i" type="button" :data-hit-target="x.hit.seq" flex w-full gap-2 cursor-pointer text-left @click="show(x.hit)">
-            <span shrink-0 font-mono text-hit-target>{{ clock(x.hit.t) }}</span>
-            <span min-w-0 truncate :title="names.buffName(x.key)">{{ names.skillName(x.hit.skill) }}</span>
-            <span ml-auto truncate text-xs text-muted>{{ names.buffName(x.key) }}</span>
-            <b shrink-0 text-hit-target>{{ t('analysis.stacksN', { n: x.stacks }) }} ↗</b>
-          </button>
-        </section>
-        <HitReceipt v-if="calc" :calc="calc" :skill="picked.skill" :amount="picked.amount" :absorbed="picked.absorbed ?? 0" :target="nameOf(picked.dst)" />
-        <p v-else-if="hasCalc" text-muted>{{ t('analysis.noBreakdown') }}</p>
-          <div flex flex-col gap-2>
-          <section v-for="[title, list, none] in [[N('analysis.target'), onTarget, N('analysis.noEffects')], [N('analysis.yourself'), onSelf, N('analysis.noEffects')]] as const" :key="title" min-w-0 max-w-full>
-            <h3 text-muted font-medium mb-0.5>{{ t(title) }}</h3>
-            <p v-if="!log.hasEffects" text-muted>{{ t('analysis.noEffectData') }}</p>
-            <p v-else-if="!list.length" text-muted>{{ t(none) }}</p>
-            <ul v-else flex flex-col gap-0.5>
-              <li v-for="e in all ? list : list.slice(0, FEW)" :key="e.name" flex items-baseline gap-1.5 min-w-0>
-                <span min-w-0 truncate :class="e.mine ? 'text-text' : 'text-muted'" :title="e.name">{{ e.name }}</span>
-                <b v-if="e.stacks > 1" shrink-0 font-mono text-strong whitespace-nowrap>{{ t('analysis.stacksN', { n: e.stacks }) }}</b>
-                <span v-if="skillOf.has(e.key)" shrink-0 text-muted whitespace-nowrap>← {{ names.skillName(skillOf.get(e.key)!) }}</span>
-                <span v-if="e.count > 1" shrink-0 font-mono text-muted whitespace-nowrap :title="t('analysis.sameNameEffects', { n: e.count })">{{ t('common.times', { n: e.count }) }}</span>
-                <span v-if="!e.mine" shrink-0 text-muted whitespace-nowrap>{{ t('analysis.others') }}</span>
-                <span v-if="e.endedBy" shrink-0 text-accent whitespace-nowrap>{{ t('analysis.goneAfterHit') }}</span>
-              </li>
-              <li v-if="!all && list.length > FEW">
-                <button type="button" class="btn-ghost" @click="all = true">{{ t('analysis.more', { n: list.length - FEW }) }}</button>
-              </li>
-            </ul>
-          </section>
-          <section min-w-0 data-before>
-            <h3 text-muted font-medium mb-0.5>{{ t('analysis.secondsBefore', { n: BEFORE_SECS }) }}</h3>
-            <p v-if="!chain.length" text-muted>{{ t('analysis.noOtherActions') }}</p>
-            <ol v-else flex flex-col gap-0.5>
-              <!-- One line each: the skill and the damage whole; only the target is cut short, when nothing else is left. -->
-              <li v-for="(c, i) in chain" :key="i" flex items-baseline gap-1.5 min-w-0 whitespace-nowrap>
-                <span min-w-13 shrink-0 text-right font-mono text-muted>{{ c.dt.toFixed(1) }}s</span>
-                <template v-if="c.use">
-                  <span shrink-0 text-muted>{{ t('analysis.cast') }}</span>
-                  <span min-w-0 truncate text-text :title="c.use">{{ c.use }}</span>
-                </template>
-                <template v-else-if="c.hit">
-                  <span shrink-0 :class="sources.has(c.hit.seq) ? 'text-good' : 'text-text'">{{ names.skillName(c.hit.skill) }}</span>
-                  <span shrink-0 font-mono :class="c.hit.crit ? 'text-accent' : 'text-muted'" :title="fmt(c.hit.amount)">{{ compact(c.hit.amount) }}</span>
-                  <span v-if="c.hit.dst !== picked.dst" min-w-0 text-muted truncate :title="nameOf(c.hit.dst)">→ {{ nameOf(c.hit.dst) }}</span>
-                </template>
-              </li>
-            </ol>
-          </section>
+        </div>
+        <div flex flex-wrap justify-end gap-x-1 text-xs text-muted class="max-w-1/3">
+          <span v-if="picked.crit">{{ t('common.crit') }}</span>
+          <span v-for="tag in tagsOf(picked)" :key="tag">{{ tagName(tag) }}</span>
         </div>
       </div>
+      <section v-for="c in used" :key="c.key">
+        <h3 class="hit-head" text-hit-source>
+          <span shrink-0>● {{ t('analysis.stackSource') }}</span>
+          <span ml-auto text-right>{{ t('analysis.consumed') }} {{ names.buffName(c.key) }} {{ t('analysis.stacksN', { n: c.stacks }) }}{{ t('analysis.fromHits', { n: c.from.length }) }}</span>
+        </h3>
+        <button v-for="f in c.from" :key="f.hit.seq" type="button" :data-hit-source="f.hit.seq" class="hit-row" @click="show(f.hit)">
+          <b text-hit-source font-mono>{{ clock(f.hit.t) }}</b>
+          <span truncate :title="names.skillName(f.hit.skill)">{{ names.skillName(f.hit.skill) }}</span>
+          <small ml-auto text-muted>{{ compact(f.hit.amount) }}</small>
+          <small text-muted>{{ t('analysis.provided') }} {{ t('analysis.stacksN', { n: f.stacks }) }}</small>
+          <span text-hit-source>↗</span>
+        </button>
+      </section>
+      <section v-if="into.length">
+        <h3 class="hit-head" text-hit-target>
+          <span>● {{ t('analysis.stackTarget') }}</span>
+          <span ml-auto>{{ t('analysis.stacksN', { n: into.reduce((total, x) => total + x.stacks, 0) }) }}</span>
+        </h3>
+        <button v-for="(x, i) in into" :key="i" type="button" :data-hit-target="x.hit.seq" class="hit-row" @click="show(x.hit)">
+          <b text-hit-target font-mono>{{ clock(x.hit.t) }}</b>
+          <span truncate :title="names.skillName(x.hit.skill)">{{ names.skillName(x.hit.skill) }}</span>
+          <small ml-auto truncate text-muted>{{ names.buffName(x.key) }}</small>
+          <small text-muted>{{ t('analysis.consumed') }} {{ t('analysis.stacksN', { n: x.stacks }) }}</small>
+          <span text-hit-target>↗</span>
+        </button>
+      </section>
+      <HitReceipt v-if="calc" :calc="calc" :skill="picked.skill" :amount="picked.amount" :absorbed="picked.absorbed ?? 0" :target="nameOf(picked.dst)" />
+      <p v-else-if="hasCalc" text-muted class="hit-row">{{ t('analysis.noBreakdown') }}</p>
+      <div grid grid-cols-2>
+        <section v-for="[title, list] in [[N('analysis.target'), onTarget], [N('analysis.yourself'), onSelf]] as const" :key="title" min-w-0>
+          <h3 class="hit-head">{{ t(title) }}</h3>
+          <p v-if="!log.hasEffects || !list.length" class="hit-row" text-xs text-muted>{{ t(!log.hasEffects ? 'analysis.noEffectData' : 'analysis.noEffects') }}</p>
+          <ul v-else>
+            <li v-for="e in all ? list : list.slice(0, FEW)" :key="e.name" class="hit-row" whitespace-nowrap text-xs>
+              <span truncate :class="e.mine ? 'text-text' : 'text-muted'" :title="e.name">{{ e.name }}</span>
+              <b v-if="e.stacks > 1" shrink-0 font-mono text-strong>{{ t('analysis.stacksN', { n: e.stacks }) }}</b>
+              <span v-if="skillOf.has(e.key)" text-muted truncate :title="names.skillName(skillOf.get(e.key)!)">← {{ names.skillName(skillOf.get(e.key)!) }}</span>
+              <span v-if="e.count > 1" font-mono text-muted :title="t('analysis.sameNameEffects', { n: e.count })">{{ t('common.times', { n: e.count }) }}</span>
+              <span v-if="!e.mine" text-muted>{{ t('analysis.others') }}</span>
+              <span v-if="e.endedBy" text-accent>{{ t('analysis.goneAfterHit') }}</span>
+            </li>
+            <li v-if="!all && list.length > FEW" class="hit-row">
+              <button type="button" class="btn-ghost" @click="all = true">{{ t('analysis.more', { n: list.length - FEW }) }}</button>
+            </li>
+          </ul>
+        </section>
+      </div>
+      <section data-before>
+        <h3 class="hit-head">{{ t('analysis.secondsBefore', { n: BEFORE_SECS }) }}</h3>
+        <p v-if="!chain.length" class="hit-row" text-muted>{{ t('analysis.noOtherActions') }}</p>
+        <ol v-else>
+          <li v-for="(c, i) in chain" :key="i" class="hit-row" whitespace-nowrap>
+            <span shrink-0 font-mono text-muted :title="c.dt.toFixed(1) + 's'">{{ clock(picked.t + c.dt) }}</span>
+            <template v-if="c.use">
+              <span truncate :title="c.use">{{ c.use }}</span>
+              <small ml-auto text-muted>{{ t('analysis.cast') }}</small>
+            </template>
+            <template v-else-if="c.hit">
+              <span shrink-0 :class="sources.has(c.hit.seq) ? 'text-hit-source' : 'text-text'">{{ names.skillName(c.hit.skill) }}</span>
+              <small v-if="c.hit.dst !== picked.dst" truncate text-muted>→ {{ nameOf(c.hit.dst) }}</small>
+              <b ml-auto font-mono :class="c.hit.crit ? 'text-accent' : 'text-strong'" :title="fmt(c.hit.amount)">{{ compact(c.hit.amount) }}</b>
+            </template>
+          </li>
+        </ol>
+      </section>
     </div>
   </div>
 </template>

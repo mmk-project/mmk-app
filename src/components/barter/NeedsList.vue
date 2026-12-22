@@ -135,11 +135,6 @@ function up() {
 <style scoped>
 /* The tag beside an item to make: one line, so the row is as tall as the others. */
 .tag {
-  margin-left: 0.25rem;
-  padding: 0 0.25rem;
-  border: 1px solid currentColor;
-  border-radius: 0.25rem;
-  font-size: 0.75rem;
-  white-space: nowrap;
+  @apply ml-1 px-1 border border-current rounded-sm text-xs whitespace-nowrap;
 }
 </style>

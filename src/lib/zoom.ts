@@ -27,13 +27,14 @@ export function effective(width: number, height: number, pct = current) {
 
 /** What the CSS asks of the window's size (data-bp: the breakpoints reached; data-short): media queries would not follow the zoom. */
 function sync() {
-  const { w, short } = effective(innerWidth, innerHeight)
+  const { w, h, short } = effective(innerWidth, innerHeight)
   const root = document.documentElement
   root.dataset.bp = Object.entries(BREAKPOINTS)
     .filter(([, px]) => w >= px)
     .map(([name]) => name)
     .join(' ')
   root.toggleAttribute('data-short', short)
+  root.dataset.height = h <= SHORT ? 'compact' : h >= 736 ? 'tall' : 'normal'
 }
 
 /** The most this window takes: one 320 px wide at that zoom, so a phone stays usable. The step at or below (50 at least). */
