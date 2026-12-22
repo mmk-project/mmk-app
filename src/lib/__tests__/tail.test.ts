@@ -156,3 +156,10 @@ describe('Receiver', () => {
     expect(r.latest!.id).toBe(2)
   })
 })
+
+it('pads a returning player with all six hit counters', () => {
+  const a = actor(7, [4])
+  a.hitTimeline = [[1, 0, 1, 1, 0, 1]]
+  const joined = joinTail({ ...whole, actors: [a] }, tail({ actors: [a] }))!
+  expect(joined.actors[0]!.hitTimeline).toEqual([[1,0,1,1,0,1],[0,0,0,0,0,0],[1,0,1,1,0,1]])
+})

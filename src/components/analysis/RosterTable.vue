@@ -27,12 +27,8 @@ const props = defineProps<{
 /** Whom the page shows (null: our whole side), and whom the DPS chart compares. */
 const focus = defineModel<number | null>('focus', { required: true })
 const compare = defineModel<number[]>('compare', { required: true })
-/** Pets in their owners' rows. */
-/** A name tapped (after `focus` is set). */
-const emit = defineEmits<{ pick: [] }>()
 function choose(id: number | null) {
   focus.value = id
-  emit('pick')
 }
 
 const names = useNamesStore()
@@ -65,13 +61,12 @@ interface Row {
   dps: number
   crit: number
   hits: number
-  width: string
 }
 const teamDmg = computed(() => total(props.fight.team, props.span) || 1)
-function row(w: Who, top: number): Row {
+function row(w: Who): Row {
   const dmg = total(w.dmg, props.span)
   const hits = total(w.hits, props.span)
-  return { w, dmg, share: dmg / teamDmg.value, dps: dmg / props.secs, crit: hits ? total(w.crits, props.span) / hits : 0, hits, width: (dmg / top) * 100 + '%' }
+  return { w, dmg, share: dmg / teamDmg.value, dps: dmg / props.secs, crit: hits ? total(w.crits, props.span) / hits : 0, hits }
 }
 
 const ownerName = (w: Who) => (w.owner !== null ? (props.fight.actors.find((o) => o.id === w.owner)?.name ?? '') : '')
@@ -95,12 +90,11 @@ const jobs = computed(() => {
   return [{ value: '', text: t('analysis.jobAll') }, ...s.map((j) => ({ value: j, text: j }))]
 })
 
-const top = computed(() => Math.max(1, ...pool(kind.value).map((w) => total(w.dmg, props.span))))
 /** Never hidden as small: ourselves and whoever is picked or ticked. */
 const kept = (w: Who) => w.self || w.id === focus.value || ticked(w)
 const passed = computed(() =>
   pool(kind.value)
-    .map((w) => row(w, top.value))
+    .map(row)
     .filter((r) => (matches(r.w) && ofJob(r.w)) || ticked(r.w))
     .sort((a, b) => b.dmg - a.dmg),
 )
@@ -108,9 +102,11 @@ const passed = computed(() =>
 const small = computed(() => (hideSmall.value && !q.value && kind.value !== 'others' ? passed.value.filter((r) => r.share < SMALL && !kept(r.w)) : []))
 const rows = computed(() => passed.value.filter((r) => !small.value.includes(r)))
 
+const line = (r: Row) => ({ '--fraction': (r.dmg / (rows.value[0]?.dmg || 1)) * 100 + '%', '--bar': r.w.color })
+
 /** What a row with pets is made of: the player alone first, then the pets (scaled like the others). */
 function partRows(w: Who): Row[] {
-  const [own, ...pets] = (w.parts ?? []).map((p) => row(p, top.value))
+  const [own, ...pets] = (w.parts ?? []).map(row)
   return own ? [own, ...pets.sort((a, b) => b.dmg - a.dmg)] : []
 }
 function toggleOpen(id: number) {
@@ -125,12 +121,11 @@ function tick(id: number) {
 const teamDps = computed(() => teamDmg.value / props.secs)
 
 /** What ActorBar shows of an actor: its icon, its star (players), its damage. */
-function barOf(w: Who, r: { dmg: number; width: string }, label = w.name) {
+function barOf(w: Who, r: Row, label = w.name) {
   const player = isPlayer(w)
   return {
     label,
     color: w.color,
-    width: r.width,
     amount: exact.value ? fmt(r.dmg) : compact(r.dmg),
     amountTitle: fmt(r.dmg),
     jobIcon: player ? names.jobIcon(w.actor) : undefined,
@@ -159,7 +154,7 @@ const { widths } = useColumnWidths(
     crit: [t('common.crit'), ...shown.value.map(critText)],
   }),
 )
-// As the meter's ranking's cells: rows 25 px (a 20 px bar and its line), 1 unit of padding a side.
+// Same padding and responsive row height as the live ranking.
 const TH = `${RANK_TH} sticky top-0 z-1 bg-panel text-left whitespace-nowrap`
 const TD = RANK_TD
 const NUM = 'text-right'
@@ -175,8 +170,8 @@ const BOX = 'shrink-0 size-4 grid place-items-center rounded-sm border-2 border-
 <template>
   <div flex flex-col min-h-0 class="@container">
     <!-- Sideways on a phone, the search and the filters share a line to leave room for rows. -->
-    <div flex flex-col gap-1.5 px-2 pb-1.5 text-xs class="short:(flex-row flex-wrap items-center pt-1.5)">
-      <div flex items-center gap-1.5 class="short:(flex-1 min-w-48)">
+    <div flex flex-row flex-wrap items-center gap-1 px-2 pb-1 text-xs>
+      <div flex items-center gap-1 flex-1 min-w-24>
         <input v-model="query" type="search" class="field" flex-1 min-w-0 py-0.5 :placeholder="t('analysis.searchPlaceholder')" :aria-label="t('analysis.searchPlaceholder')" />
         <Select v-if="jobs.length > 2" v-model="job" :options="jobs" :label="t('analysis.job')" shrink-0 py-0.5 text-xs />
       </div>
@@ -199,11 +194,11 @@ const BOX = 'shrink-0 size-4 grid place-items-center rounded-sm border-2 border-
         </tr>
       </thead>
       <tbody>
-        <tr :class="[ROW, { 'bg-white/8': focus === null }]" tabindex="0" @click="choose(null)" @keydown.enter="choose(null)">
+        <tr class="combat-row" :class="[ROW, { 'bg-white/8': focus === null }]" tabindex="0" @click="choose(null)" @keydown.enter="choose(null)">
           <td :class="[TD, COL.box]"></td>
           <td :class="TD">
-            <div flex items-center justify-between gap-1.5 h-5 px-1 rounded bg-raised text-shadow-sm>
-              <span flex items-center gap-1.5 min-w-0><b shrink-0 text-sm font-semibold text-strong>{{ t('analysis.team') }}</b><span truncate text-muted>{{ side }}</span></span>
+            <div flex items-center justify-between gap-1.5>
+              <span flex items-center gap-1.5 min-w-0><b shrink-0 text-sm font-semibold text-strong>{{ t('analysis.team') }}</b><span truncate text-muted text-xs :title="side" class="@max-sm:hidden">{{ side }}</span></span>
               <span shrink-0 font-mono text-strong cursor-pointer @click.stop="exact = !exact">{{ exact ? fmt(teamDmg) : compact(teamDmg) }}</span>
             </div>
           </td>
@@ -212,7 +207,7 @@ const BOX = 'shrink-0 size-4 grid place-items-center rounded-sm border-2 border-
           <td :class="[TD, NUM, COL.crit]"></td>
         </tr>
         <template v-for="r in rows" :key="r.w.id">
-          <tr :class="[ROW, { 'bg-white/8': focus === r.w.id }]" tabindex="0" @click="choose(r.w.id)" @keydown.enter="choose(r.w.id)">
+          <tr class="combat-row damage-line" :style="line(r)" :data-amount="r.dmg" :class="[ROW, { 'bg-white/8': focus === r.w.id }]" tabindex="0" @click="choose(r.w.id)" @keydown.enter="choose(r.w.id)">
             <td :class="TD" @click.stop>
               <button
                 type="button"
@@ -250,6 +245,7 @@ const BOX = 'shrink-0 size-4 grid place-items-center rounded-sm border-2 border-
             <tr
               v-for="(p, i) in partRows(r.w)"
               :key="p.w.id + ':' + i"
+              class="combat-row damage-line" :style="line(p)" :data-amount="p.dmg"
               :class="i ? [ROW, { 'bg-white/8': focus === p.w.id }] : ''"
               :tabindex="i ? 0 : undefined"
               @click="i && choose(p.w.id)"

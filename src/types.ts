@@ -22,6 +22,12 @@ export type SkillView = {
  */
 export type ActorKind = 'self' | 'player' | 'companion' | 'pet' | 'unknown'
 
+/**
+ * Hits, criticals, eligible player hits, rapid, powerful and double. Old recorded
+ * views have only the first two counts and cannot give the other rates.
+ */
+export type HitPoint = [number, number, number, number, number, number] | [number, number]
+
 export type ActorView = {
   id: number
   /**
@@ -95,7 +101,7 @@ export type ActorView = {
   /**
    * (hits, critical hits) per `MeterView::step`; our own character only.
    */
-  hitTimeline: Array<[number, number]>
+  hitTimeline: Array<HitPoint>
 }
 
 export type HealthPoint = {
@@ -138,7 +144,7 @@ export type MeterView = {
   /**
    * Our side's (hits, critical hits) per `step`.
    */
-  hitTimeline: Array<[number, number]>
+  hitTimeline: Array<HitPoint>
   actors: Array<ActorView>
   /**
    * Zone key of the zone.
@@ -204,7 +210,7 @@ export type Tail = {
   /**
    * Our side's (hits, critical hits) per `step`.
    */
-  hitTimeline: Array<[number, number]>
+  hitTimeline: Array<HitPoint>
   actors: Array<ActorView>
   /**
    * Zone key of the zone.
@@ -243,6 +249,10 @@ export type SkillSeries = {
 
 export type ActorSeries = {
   id: number
+  /**
+   * Sparse (slot, rapid, powerful, double). Absent if unavailable.
+   */
+  kinds?: Array<[number, number, number, number]>
   skills: Array<SkillSeries>
   /**
    * Who it is, with its numbers (no timelines): also for those past the view's [`MAX_ACTORS`].

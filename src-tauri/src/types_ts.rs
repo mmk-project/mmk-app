@@ -51,7 +51,7 @@ use crate::{
 use mmk_meter::calc::{CalcGap, CalcNote, CalcSource, CalcStep, HitCalc, StepKind};
 use mmk_meter::hits::{EffectSpan, HitLog, HitView};
 use mmk_meter::view::{
-    ActorSeries, ActorView, FightSummary, HealthPoint, MeterView, Role, SkillSeries, SkillView,
+    ActorSeries, ActorView, FightSummary, HealthPoint, HitPoint, MeterView, Role, SkillSeries, SkillView,
     TimelineDetail,
 };
 
@@ -76,6 +76,7 @@ fn generate() -> String {
         crate::msg::Msg,
         SkillView,
         Role,
+        HitPoint,
         ActorView,
         HealthPoint,
         MeterView,

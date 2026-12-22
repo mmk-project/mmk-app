@@ -41,7 +41,7 @@ const lv = useLocalView(() => props.view, (v) => emit('view', v))
 const ly = useLocalView<ValueView>(() => props.yView, (v) => emit('yView', v))
 const names = useNamesStore()
 
-const PAD = { l: 48, r: 10, t: 16, b: 22 }
+const PAD = { l: 0, r: 0, t: 16, b: 22 }
 const canvas = useTemplateRef('canvas')
 
 interface Line {
@@ -108,6 +108,7 @@ const { schedule } = useCanvas(canvas, ({ w, h, begin }) => {
   const ph = h - PAD.t - PAD.b
   const plot = { left: PAD.l, right: w - PAD.r, top: PAD.t, height: ph }
   const ya = yaxis(h)
+  canvas.value!.dataset.plot = JSON.stringify({ w, h, ...plot, from: ax.from, to: ax.to, lo: ya.lo, hi: ya.hi })
   const Y = ya.Y
   /** Point i at its middle; the first and last at the axis's ends, so the line spans it. */
   const xs = (i: number) => X(i === 0 ? 0 : i === f.n - 1 ? end() : (i + 0.5) * f.S)
@@ -141,11 +142,10 @@ const { schedule } = useCanvas(canvas, ({ w, h, begin }) => {
   }
   ctx.restore()
 
-  drawYGrid(ctx, plot, ya.hi, 4, t, ya.lo)
-  drawXLabels(ctx, ax.from, ax.to, X, h - PAD.b + 6, t)
+  drawYGrid(ctx, plot, ya.hi, 4, t, ya.lo, true)
+  drawXLabels(ctx, ax.from, ax.to, X, h - PAD.b + 6, t, true)
 
-  // Lines; the first over the area it fills (one player). Zoomed into the values, what is past the plot's top or
-  // bottom is cut off too.
+  // Clip the lines vertically as well when zoomed into the values.
   ctx.save()
   ctx.beginPath()
   if (ly.get()) ctx.rect(PAD.l, PAD.t, w - PAD.l - PAD.r, ph)
@@ -158,15 +158,6 @@ const { schedule } = useCanvas(canvas, ({ w, h, begin }) => {
       else ctx.lineTo(xs(i), Y(pts[i]!))
     }
   }
-  if (props.who && !props.compare.some((w) => w.id !== props.who?.id) && lines.value[0]) {
-    const l = lines.value[0]
-    path(l.pts)
-    ctx.lineTo(xs(f.n - 1), Math.max(PAD.t + ph, Y(0)))
-    ctx.lineTo(xs(0), Math.max(PAD.t + ph, Y(0)))
-    ctx.closePath()
-    ctx.fillStyle = alpha(l.color, 0.15)
-    ctx.fill()
-  }
   ctx.lineJoin = 'round'
   for (const l of [...lines.value].reverse()) {
     path(l.pts)
@@ -178,12 +169,11 @@ const { schedule } = useCanvas(canvas, ({ w, h, begin }) => {
   ctx.setLineDash([])
   drawBreaks(ctx, f.breaks, ax.from, ax.to, X, plot, t)
 
-  // The span picked (or being dragged): the rest dimmed.
+  // The span picked (or being dragged).
   const r = drag ? ([Tof(Math.min(drag.x0, drag.x1)), Tof(Math.max(drag.x0, drag.x1))] as const) : props.range
   if (r) {
-    ctx.fillStyle = alpha(t.bg, 0.6)
-    ctx.fillRect(PAD.l, PAD.t, X(r[0]) - PAD.l, ph)
-    ctx.fillRect(X(r[1]), PAD.t, w - PAD.r - X(r[1]), ph)
+    ctx.fillStyle = alpha(t.accent, 0.13)
+    ctx.fillRect(X(r[0]), PAD.t, X(r[1]) - X(r[0]), ph)
     ctx.strokeStyle = t.accent
     ctx.lineWidth = 1
     for (const s of r) {
@@ -243,7 +233,7 @@ useTimeGestures(canvas, {
     const v = ly.get()
     if (v) ly.set(panValues(v, ytop.value, dy * yaxis().perPx))
   },
-  yAxis: PAD.l,
+  yAxis: 48,
   // Zoomed out first; then the span dropped.
   reset: () => {
     if (!lv.get() && !ly.get()) return emit('range', null)
@@ -286,7 +276,7 @@ watch(() => [props.fight, props.who, props.compare, props.range, props.view, pro
 <template>
   <div relative min-h-0>
     <!-- Vertical swipes still scroll the page; sideways ones pick a span, two fingers zoom. -->
-    <canvas ref="canvas" absolute inset-0 size-full block touch-pan-y cursor-crosshair select-none></canvas>
+    <canvas ref="canvas" data-trend absolute inset-0 size-full block touch-pan-y cursor-crosshair select-none></canvas>
     <ChartTip v-if="tip" :tip="tip" :width="width" />
   </div>
 </template>

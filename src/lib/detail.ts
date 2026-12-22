@@ -57,12 +57,14 @@ export function joinDetail(old: TimelineDetail | null, u: TimelineDetail): Timel
   if (u.from == null) return u
   if (!old || old.step !== u.step) return null
   const from = u.from
-  const had = new Map(old.actors.map((a) => [a.id, new Map(a.skills.map((s) => [s.id, s.points.filter((p) => p[0] < from)]))]))
+  const had = new Map(old.actors.map((a) => [a.id, a]))
   const actors = []
   for (const a of u.actors) {
+    const prev = had.get(a.id)
+    const points = new Map(prev?.skills.map(s => [s.id, s.points]))
     const skills = []
     for (const s of a.skills) {
-      const kept = had.get(a.id)?.get(s.id) ?? []
+      const kept = points.get(s.id)?.filter(p => p[0] < from) ?? []
       const [dmg, hits] = s.before ?? [0, 0]
       let d = 0
       let h = 0
@@ -74,7 +76,8 @@ export function joinDetail(old: TimelineDetail | null, u: TimelineDetail): Timel
       const { before: _, ...rest } = s
       skills.push({ ...rest, points: kept.concat(s.points) })
     }
-    actors.push({ ...a, skills })
+    const kinds = prev?.kinds && a.kinds ? prev.kinds.filter(p => p[0] < from).concat(a.kinds) : a.kinds
+    actors.push({ ...a, skills, kinds })
   }
   const { from: _, ...rest } = u
   return { ...rest, actors }

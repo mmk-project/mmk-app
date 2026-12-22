@@ -9,6 +9,8 @@ export interface Theme {
   muted: string
   grid: string
   knob: string
+  hitSource: string
+  hitTarget: string
   accent: string
   self: string
   bad: string
@@ -50,6 +52,8 @@ export function theme(): Theme {
     muted: color('muted'),
     grid: color('grid'),
     knob: color('knob'),
+    hitSource: color('hit-source'),
+    hitTarget: color('hit-target'),
     accent: color('accent'),
     self: color('self'),
     bad: color('bad'),

@@ -49,7 +49,7 @@ const iconColumn = computed(() => props.calc.steps.some((s) => s.sources.some((x
       <span flex-1></span>
       <button type="button" class="btn-ghost" text-xs @click="open = !open">{{ open ? t('analysis.hideSources') : t('analysis.showSources') }}</button>
     </h3>
-    <ol flex flex-col gap-0.5>
+    <ol flex flex-col>
       <li flex flex-wrap items-baseline gap-x-2>
         <span w-24 shrink-0 font-sans text-text>
           <IconOrSlot :src="skillIcon" data-icon="skill" inline-block size-4 mr-1 align-text-bottom rounded-full><i v-if="skillIcon" inline-block size-4 mr-1></i></IconOrSlot>{{ t('analysis.baseDamage') }}
@@ -65,13 +65,13 @@ const iconColumn = computed(() => props.calc.steps.some((s) => s.sources.some((x
           <span v-if="STEP_NOTE[s.kind] && s.sources.length > 1" font-sans text-xs text-muted>{{ t(STEP_NOTE[s.kind]!) }}</span>
           <span v-if="s.kind === 'defence' && calc.defence !== null" font-sans text-xs text-muted>{{ t('analysis.targetDefenceValue', { n: fmt(calc.defence) }) }}</span>
         </p>
-        <ul v-if="open && s.sources.length" flex flex-col pl-26 class="max-sm:pl-4" text-xs>
+        <ul v-if="open && s.sources.length" flex flex-col pl-4 text-xs>
           <li v-for="(x, j) in s.sources" :key="j" flex items-baseline gap-1.5 min-w-0>
             <!-- min-w: Safari leaves an image out of the line's width otherwise. -->
             <IconOrSlot v-if="names.iconShown(sourceIcon(x))" data-icon="source" shrink-0 size-4 min-w-4 self-center object-contain :src="sourceIcon(x)" />
             <i v-else-if="iconColumn" data-icon="none" shrink-0 size-4 min-w-4 self-center></i>
             <span shrink-0 :class="helps(s.kind, x.value) ? 'text-good' : 'text-bad'">{{ multiplies(s.kind) ? times(1 + x.value) : pct(x.value) }}</span>
-            <span font-sans min-w-0 truncate text-text>{{ sourceName(s.kind, x.key) }}</span>
+            <span font-sans min-w-0 truncate text-text :title="sourceName(s.kind, x.key)">{{ sourceName(s.kind, x.key) }}</span>
             <span v-if="x.stacks > 1" shrink-0 text-muted>{{ t('analysis.stacksN', { n: x.stacks }) }}</span>
             <span v-if="triggerOf(s.kind, x)" font-sans shrink-0 text-muted truncate>← {{ triggerOf(s.kind, x) }}</span>
             <span v-if="x.onTarget" font-sans shrink-0 text-muted>{{ t('analysis.onTargetParen') }}</span>

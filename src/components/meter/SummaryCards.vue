@@ -1,50 +1,41 @@
 <script setup lang="ts">
-// The fight in eight numbers, for our whole side or our own character (drawn by StatCards, as the fight
-// analysis's six): the totals in one row, and under it the rates of the hit kinds (暴擊, 強擊, 連擊, 追擊).
-import { computed } from 'vue'
-import { t } from '@/lib/i18n'
-import { compact, dur, fmt, pct } from '@/lib/format'
-import { hitKindRates } from '@/lib/analysis'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
+import { hitKindRates, spanRates } from '@/lib/analysis'
+import { rateLines, smooth, smoothPoints } from '@/lib/series'
+import { useChartViewStore } from '@/stores/chartView'
 import { useMeterStore } from '@/stores/meter'
 import { usePrefsStore } from '@/stores/prefs'
-import StatCards, { type StatCard } from './StatCards.vue'
+import StatCards from './StatCards.vue'
 
 const meter = useMeterStore()
 const prefs = usePrefsStore()
+const cv = useChartViewStore()
+let release = () => {}
+onMounted(() => (release = cv.use()))
+onBeforeUnmount(() => release())
 
-const cards = computed(() => {
-  const v = meter.view
-  // Our whole side, or our own character.
-  const me = prefs.personal ? meter.me : null
-  const s = prefs.personal ? me : v
-  const has = !!v && v.hits > 0 && !!s && s.hits > 0
-  let max = 0
-  if (has) for (const a of me ? [me] : v.actors) max = Math.max(max, a.maxHit)
-  const kinds = has ? hitKindRates(me ? [me] : v.actors) : null
-  const rate = (k: 'powerful' | 'rapid' | 'double') => (kinds ? pct(kinds[k]) : '—')
-  const immune = t('meter.immuneHitsNote')
-  const big = (n: number) => (has ? { text: compact(n), full: fmt(n) } : { text: '—' })
+// Selecting a row filters the skill table only. The summary follows the team / personal switch.
+const src = computed(() => prefs.personal ? meter.me : meter.view)
+const step = computed(() => meter.view?.step || 1)
+const numbers = computed(() => {
+  const s = src.value
+  if (!s?.hits || !meter.view?.hits) return null
+  const kinds = s.hitTimeline?.[0]?.length === 6
+    ? spanRates(s.hitTimeline)
+    : hitKindRates(prefs.personal && meter.me ? [meter.me] : meter.view.actors)
   return {
-    totals: [
-      { label: t('common.totalDamage'), ...big(s?.total ?? 0) },
-      { label: t('common.topHit'), ...big(max) },
-      { label: t('meter.fightTime'), text: has ? dur(v.duration) : '—' },
-      { label: 'DPS', ...big(s?.dps ?? 0), accent: true, spark: 'dps' },
-    ] as StatCard[],
-    rates: [
-      { label: t('common.critRate'), text: has ? pct(s.crits / s.hits) : '—', spark: 'crit', note: immune },
-      { label: t('meter.strongRate'), text: rate('powerful'), note: immune },
-      { label: t('meter.rapidRate'), text: rate('rapid'), note: immune },
-      { label: t('meter.doubleRate'), text: rate('double'), sub: t('analysis.inferred'), note: `${t('meter.doubleRateNote')} ${immune}` },
-    ] as StatCard[],
+    dmg: s.total, dps: s.dps, hits: s.hits, crit: s.crits / s.hits,
+    rapid: kinds?.rapid ?? null, powerful: kinds?.powerful ?? null, double: kinds?.double ?? null,
   }
 })
-
+const lines = computed(() => {
+  const s = src.value
+  if (!s?.timeline.length) return null
+  const k = smoothPoints(prefs.smoothSecs, step.value)
+  return { dps: smooth(s.timeline, k, 1 / step.value), ...rateLines(s.hitTimeline ?? [], k) }
+})
 </script>
 
 <template>
-  <div class="grid gap-2 max-sm:gap-1">
-    <StatCards :cards="cards.totals" />
-    <StatCards :cards="cards.rates" />
-  </div>
+  <StatCards class="card" :stats="numbers" :lines="lines" :step="step" :win="cv.win" />
 </template>

@@ -129,7 +129,7 @@ pub struct ActorStats {
     /// Damage per `TICK` since the fight start.
     pub timeline: Vec<u64>,
     /// (hits, critical hits) per `TICK`, like `timeline`.
-    pub hit_timeline: Vec<(u16, u16)>,
+    pub hit_timeline: Vec<[u16; 5]>,
 }
 
 fn bump(tl: &mut Vec<u64>, slot: usize, amount: u64) {
@@ -160,10 +160,12 @@ impl ActorStats {
             bump(&mut self.timeline, i, v);
         }
         if self.hit_timeline.len() < o.hit_timeline.len() {
-            self.hit_timeline.resize(o.hit_timeline.len(), (0, 0));
+            self.hit_timeline.resize(o.hit_timeline.len(), [0; 5]);
         }
         for (h, x) in self.hit_timeline.iter_mut().zip(o.hit_timeline) {
-            *h = (h.0.saturating_add(x.0), h.1.saturating_add(x.1));
+            for (n, v) in h.iter_mut().zip(x) {
+                *n = n.saturating_add(v);
+            }
         }
     }
 }
@@ -292,10 +294,18 @@ impl Fight {
         *a.targets.entry(h.dst).or_default() += h.amount;
         bump(&mut a.timeline, slot, h.amount);
         if a.hit_timeline.len() <= slot {
-            a.hit_timeline.resize(slot + 1, (0, 0));
+            a.hit_timeline.resize(slot + 1, [0; 5]);
         }
-        let x = &mut a.hit_timeline[slot];
-        *x = (x.0.saturating_add(1), x.1.saturating_add(crit as u16));
+        let flags = [
+            true,
+            crit,
+            h.flags & RAPID != 0,
+            h.flags & POWERFUL != 0,
+            h.flags & DOUBLE != 0,
+        ];
+        for (n, set) in a.hit_timeline[slot].iter_mut().zip(flags) {
+            *n = n.saturating_add(set as u16);
+        }
         a.skills
             .entry(skill)
             .or_default()

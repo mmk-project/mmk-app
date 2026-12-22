@@ -13,7 +13,7 @@ import { N, t, type Key } from '@/lib/i18n'
 
 type Tab = 'skills' | 'targets'
 const HEADS: Record<Tab, Key[]> = {
-  skills: [N('common.skill'), N('common.damage'), N('meter.uses'), N('common.crit'), N('analysis.strongHit'), N('analysis.rapid'), N('analysis.doubleHit'), N('common.avg'), N('common.max')],
+  skills: [N('common.skill'), N('common.damage'), N('common.share'), N('meter.uses'), N('common.crit'), N('analysis.strongHit'), N('analysis.rapid'), N('analysis.doubleHit'), N('common.avg'), N('common.max')],
   targets: [N('common.target'), N('common.damage')],
 }
 
@@ -100,16 +100,16 @@ function rowsOf(kind: Tab): Row[] {
 /** A bar in its owner's color, darker at its start (as the accent bars of rows with no one owner). */
 const bar = (c: string) => ({ background: `linear-gradient(to right, ${mix(c, '#000000', 0.3)}, ${c})` })
 
-const TH = 'sticky top-0 z-1 bg-panel font-medium text-left whitespace-nowrap px-2 py-1 short:py-0.5 after:(content-empty absolute inset-x-0 bottom-0 h-px bg-line) @max-xl:px-1'
-const TD = 'px-2 py-0.5 border-b border-line/60 whitespace-nowrap overflow-hidden text-ellipsis @max-xl:px-1'
+const TH = 'sticky top-0 z-1 bg-panel font-medium text-left whitespace-nowrap px-2 py-1 short:py-0.5 after:(content-empty absolute inset-x-0 bottom-0 h-px bg-line) @max-4xl:px-1'
+const TD = 'px-2 py-0.5 border-b border-line/60 whitespace-nowrap overflow-hidden text-ellipsis @max-4xl:px-1'
 // Names on one line, as wide as they are (so the damage bar never squeezes the column below them), up to a cap;
 // one longer is cut short with …, whole in its tooltip.
-const WRAP = 'w-max max-w-32 truncate @md:max-w-40'
+const WRAP = 'w-max max-w-24 truncate @xs:max-w-32 @md:max-w-40 @2xl:max-w-24 @3xl:max-w-40'
 // The skill icon's width is a minimum too: Safari leaves an image out of the column's width (as if it could shrink
 // to nothing), and the name was cut by as much.
 const ICON = 'shrink-0 size-5 min-w-5'
 /** Name, damage and share stay; the rest only where the panel is wide enough (by its own width: a phone, or a small or split window). */
-const EXTRA = 'w-px text-right font-mono @max-xl:hidden'
+const EXTRA = 'w-px text-right font-mono @max-2xl:hidden'
 
 const views = computed(() => {
   const total = sources.value.reduce((s, a) => s + a.total, 0) || 1
@@ -133,17 +133,22 @@ const views = computed(() => {
       <LabelSwitch v-model="targets" :off-text="t('common.skill')" :on-text="t('common.target')" :label="t('meter.switchBreakdown')" :title="t('meter.breakdownToggle')" />
     </div>
     <div v-for="v in views" :key="v.kind" overflow-auto min-h-0 class="max-sm:max-h-96 short:max-h-60">
-      <!-- Columns fit their content; the damage bar takes the rest. Header cells stick on their own (a sticky
+      <!-- Header cells stick on their own (a sticky
            header row leaves a gap on iOS); the line under them is drawn inside, so it moves with them. -->
       <table w-full text-xs class="border-separate border-spacing-0" data-detail-table>
         <thead>
           <tr text-muted>
-            <th v-for="(h, i) in HEADS[v.kind]" :key="h" :class="[TH, i === 0 ? 'w-px' : i === 1 ? '' : EXTRA]">{{ t(h) }}</th>
+            <th v-for="(h, i) in HEADS[v.kind]" :key="h" :class="[TH, v.kind === 'targets' ? (i ? '' : 'w-px') : i === 0 ? '' : i < 3 ? 'w-px text-right' : EXTRA]">{{ t(h) }}</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="r in v.rows" :key="r.key">
-            <td :class="[TD, 'w-px']">
+          <tr
+            v-for="r in v.rows" :key="r.key"
+            :class="{ 'combat-row damage-line': v.kind === 'skills' }"
+            :data-amount="r.total"
+            :style="{ '--bar': r.color, '--fraction': r.width }"
+          >
+            <td :class="[TD, { 'w-px': v.kind === 'targets' }]">
               <span v-if="v.kind === 'skills'" flex items-center gap-1 min-w-0>
                 <b
                   v-if="r.slot"
@@ -161,7 +166,11 @@ const views = computed(() => {
                 <span v-if="r.health" block text-muted font-mono text-xs whitespace-normal break-all max-w-36>{{ r.health }}</span>
               </template>
             </td>
-            <td :class="TD" pr-1>
+            <template v-if="v.kind === 'skills'">
+              <td :class="TD" text-right font-mono text-strong>{{ r.amount }}</td>
+              <td :class="TD" text-right font-mono>{{ r.share }}</td>
+            </template>
+            <td v-else :class="TD" pr-1>
               <div relative flex justify-between h-5 rounded bg-raised overflow-hidden font-mono leading-5 text-shadow-sm>
                 <i absolute inset-y-0 left-0 rounded transition-all duration-100 ease-linear :class="{ 'bg-gradient-to-r from-accent-2 to-accent': !r.color }" :style="[{ width: r.width }, r.color ? bar(r.color) : {}]"></i>
                 <span relative px-1 text-strong>{{ r.amount }}</span>

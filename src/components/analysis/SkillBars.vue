@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Each skill's damage over the span in view, biggest first, one row each as on the meter's skill table: the
-// name on one line, a bar in its player's color with the damage and share on it, then uses, hits, critical
+// name on one line, damage and share, then uses, hits, critical
 // rate, average and biggest hit, as many as the panel is wide enough for. A name too long ends in an
 // ellipsis (all of it in the title), so the table never grows past the panel. Skills that did damage without
 // being used are marked in the uses column as set off by something else (passives, effects over time).
@@ -10,7 +10,6 @@ import IconOrSlot from '@/components/IconOrSlot.vue'
 import type { SkillRow } from '@/lib/analysis'
 import { compact, fmt, pct } from '@/lib/format'
 import SkillMark from './SkillMark.vue'
-import { mix } from '@/lib/theme'
 import { useNamesStore } from '@/stores/names'
 import { N, t } from '@/lib/i18n'
 
@@ -24,15 +23,12 @@ const TD = 'px-2 py-0.5 border-b border-line/60 whitespace-nowrap @max-xl:px-1'
 const NUM = 'w-px text-right font-mono'
 /** Columns after the bar, and from what panel width each shows. */
 const COLS = [
-  { head: N('analysis.cast'), hide: '' },
-  { head: N('common.crit'), hide: '' },
+  { head: N('analysis.cast'), hide: '@max-sm:hidden' },
+  { head: N('common.crit'), hide: '@max-sm:hidden' },
   { head: N('common.max'), hide: '@max-md:hidden' },
   { head: N('common.hits'), hide: '@max-lg:hidden' },
   { head: N('common.avg'), hide: '@max-lg:hidden' },
 ]
-
-/** A bar in its owner's color, darker at its start (as on the meter's skill table). */
-const bar = (c: string) => ({ background: `linear-gradient(to right, ${mix(c, '#000000', 0.3)}, ${c})` })
 
 const items = computed(() => {
   const top = Math.max(1, ...props.rows.map((r) => r.dmg))
@@ -52,14 +48,16 @@ const items = computed(() => {
     <table w-full text-xs class="border-separate border-spacing-0" data-detail-table>
       <thead>
         <tr text-muted>
-          <th :class="[TH, 'w-px']">{{ t('common.skill') }}</th>
-          <th :class="TH">{{ t('common.damage') }}</th>
+          <th :class="TH">{{ t('common.skill') }}</th>
+          <th :class="[TH, NUM]">{{ t('common.damage') }}</th>
+          <th :class="[TH, NUM]">{{ t('common.share') }}</th>
           <th v-for="c in COLS" :key="c.head" :class="[TH, NUM, c.hide]">{{ t(c.head) }}</th>
         </tr>
       </thead>
       <tbody>
-        <tr v-for="r in items" :key="r.key" :title="owners ? t('analysis.ownerTapSeeEach', { owner: r.owner }) : t('analysis.tapSeeEach')" tabindex="0" cursor-pointer hover:bg-hover @click="emit('pick', r)" @keydown.enter="emit('pick', r)">
-          <td :class="[TD, 'w-px']">
+        <tr v-for="r in items" :key="r.key" :data-owner="r.ownerId" :data-amount="r.dmg"
+          class="combat-row damage-line" :style="{ '--fraction': r.width, '--bar': r.color }" :title="owners ? t('analysis.ownerTapSeeEach', { owner: r.owner }) : t('analysis.tapSeeEach')" tabindex="0" cursor-pointer hover:bg-hover @click="emit('pick', r)" @keydown.enter="emit('pick', r)">
+          <td :class="TD">
             <span flex items-center gap-1>
               <PopoverRoot v-if="owners">
                 <PopoverTrigger as-child>
@@ -75,13 +73,8 @@ const items = computed(() => {
               <span max-w-28 truncate text-text class="@max-xs:max-w-20 @md:max-w-48" :title="r.name">{{ r.name }}</span>
             </span>
           </td>
-          <td :class="TD" pr-1>
-            <div relative flex justify-between min-w-20 h-5 rounded bg-raised overflow-hidden font-mono leading-5 text-shadow-sm>
-              <i absolute inset-y-0 left-0 rounded :style="[{ width: r.width }, bar(r.color)]"></i>
-              <span relative px-1 text-strong>{{ compact(r.dmg) }}</span>
-              <em relative px-1 not-italic text-strong opacity-80>{{ pct(r.share) }}</em>
-            </div>
-          </td>
+          <td :class="[TD, NUM]" text-strong :title="fmt(r.dmg)">{{ compact(r.dmg) }}</td>
+          <td :class="[TD, NUM]">{{ pct(r.share) }}</td>
           <td v-for="(x, i) in r.cells" :key="i" :class="[TD, NUM, COLS[i]!.hide]">
             <!-- Damage without uses: set off by something else. -->
             <span v-if="i === 0 && r.auto" font-sans text-muted :title="t('analysis.noCastRecord')">{{ t('settings.general.auto') }}</span>

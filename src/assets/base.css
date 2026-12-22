@@ -1,7 +1,54 @@
 /* The page frame, and what utilities cannot say: the scrollbars, number fields without spinners, and the
    insets of a phone's screen. Everything else is UnoCSS utilities in the components (uno.config.ts). */
 
-:root { color-scheme: dark; }
+:root {
+  color-scheme: dark;
+  --combat-row: clamp(25.2px, 4.32vh, 35.1px);
+}
+.hit-layout {
+  display: grid;
+  grid-template-rows: minmax(0, 52fr) minmax(0, 48fr);
+}
+.analysis-trend {
+  display: grid;
+  grid-template-rows: minmax(15rem, 2fr) minmax(10rem, 1fr) minmax(7rem, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (orientation: landscape) {
+  @container (min-width: 44rem) {
+    .analysis-trend {
+      grid-template-rows: minmax(9rem, 1fr) minmax(7rem, 1fr);
+      grid-template-columns: minmax(21.5rem, 2fr) minmax(0, 3fr);
+    }
+    .analysis-trend > .analysis-main {
+      grid-row: 1 / -1;
+      grid-column: 2;
+    }
+    .hit-layout {
+      grid-template-rows: minmax(0, 1fr);
+      grid-template-columns: minmax(0, 2fr) minmax(21.5rem, 1fr);
+    }
+  }
+}
+.hit-detail :is([data-hit-source], [data-hit-target], li:not(:has(> p, > ul)), ol > li > p, .hit-row) {
+  min-height: var(--combat-row);
+  align-items: center;
+}
+.hit-detail :is([data-hit-source], [data-hit-target], .hit-row) { @apply border-b border-line; }
+.combat-row, .hit-detail { @apply text-sm leading-5; }
+.combat-row > td { padding-block: 0; border-bottom: 0; }
+@container (width < 21rem) {
+  .combat-row { @apply text-xs; }
+}
+@media (min-height: 46rem) {
+  .hit-detail { @apply text-base leading-6; }
+  @container (min-width: 40rem) {
+    table:not([data-detail-table]) .combat-row { @apply text-base leading-6; }
+  }
+  @container (min-width: 48rem) {
+    [data-detail-table] .combat-row { @apply text-base leading-6; }
+  }
+}
 html, body { height: 100%; }
 body {
   @apply bg-bg text-text text-sm font-sans select-none overflow-hidden;

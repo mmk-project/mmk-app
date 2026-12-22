@@ -12,12 +12,13 @@ export interface Plot {
 }
 
 /** Horizontal grid lines with the values at the left, from `max` at the top to `min` (0 unless zoomed in). */
-export function drawYGrid(ctx: CanvasRenderingContext2D, p: Plot, max: number, rows: number, t: Theme, min = 0) {
+export function drawYGrid(ctx: CanvasRenderingContext2D, p: Plot, max: number, rows: number, t: Theme, min = 0, inside = false) {
   ctx.font = t.numFont
   ctx.fillStyle = t.muted
   ctx.strokeStyle = t.grid
   ctx.lineWidth = 1
-  ctx.textAlign = 'right'
+  ctx.textAlign = inside ? 'left' : 'right'
+  if (inside) ctx.setLineDash([3, 4])
   ctx.textBaseline = 'middle'
   for (let k = 0; k <= rows; k++) {
     const y = p.top + (p.height * k) / rows
@@ -25,8 +26,9 @@ export function drawYGrid(ctx: CanvasRenderingContext2D, p: Plot, max: number, r
     ctx.moveTo(p.left, Math.round(y) + 0.5)
     ctx.lineTo(p.right, Math.round(y) + 0.5)
     ctx.stroke()
-    ctx.fillText(compact(min + (max - min) * (1 - k / rows)), p.left - 6, y)
+    ctx.fillText(compact(min + (max - min) * (1 - k / rows)), p.left + (inside ? 6 : -6), y)
   }
+  if (inside) ctx.setLineDash([])
 }
 
 /** Round label intervals, seconds. Past the last, whole multiples of it. */
@@ -46,7 +48,7 @@ export function labelEvery(pxPerSec: number, labelW: number, gap: number) {
  * Times along the bottom (at `y`) within `from`..`to`, a round number of seconds apart: as close as the widest label
  * allows with a label's width free between neighbours, so how many fit follows the plot's width and zoom.
  */
-export function drawXLabels(ctx: CanvasRenderingContext2D, from: number, to: number, X: (t: number) => number, y: number, t: Theme) {
+export function drawXLabels(ctx: CanvasRenderingContext2D, from: number, to: number, X: (t: number) => number, y: number, t: Theme, inside = false) {
   ctx.font = t.numFont
   ctx.fillStyle = t.muted
   ctx.textAlign = 'center'
@@ -54,7 +56,11 @@ export function drawXLabels(ctx: CanvasRenderingContext2D, from: number, to: num
   // Labels only get longer with time, so the last is the widest.
   const w = ctx.measureText(dur(to)).width
   const every = labelEvery(X(1) - X(0), w, w)
-  for (let s = Math.ceil(from / every) * every; s <= to; s += every) ctx.fillText(dur(s), X(s), y)
+  for (let s = Math.ceil(from / every) * every; s <= to; s += every) {
+    const x = X(s)
+    if (inside) ctx.textAlign = x < w / 2 ? 'left' : x + w / 2 > X(to) ? 'right' : 'center'
+    ctx.fillText(dur(s), x, y)
+  }
 }
 
 /** A dashed line at each target broken within `from`..`to`, and 破 by it (one for lines too close together). */

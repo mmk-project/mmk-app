@@ -4,7 +4,7 @@
 //! whole. The receiving end is the UI's src/lib/tail.ts; src/lib/__tests__/replay.test.ts plays recorded
 //! views through this (replay/feed.rs) into it.
 
-use crate::view::MeterView;
+use crate::view::{HitPoint, MeterView};
 use serde::Serialize;
 use std::collections::HashMap;
 
@@ -14,7 +14,7 @@ pub const TAIL_SECS: f64 = 3.0;
 pub const FULL_EVERY: u32 = 40;
 
 /// Damage and (hits, critical hits) per point.
-type Lines = (Vec<u64>, Vec<(u32, u32)>);
+type Lines = (Vec<u64>, Vec<HitPoint>);
 
 /// An actor as the last update had it.
 type Sent = (Lines, Vec<(f64, u32)>);
@@ -156,7 +156,9 @@ mod tests {
 
     fn view(id: u32, step: f64, points: u64) -> MeterView {
         let tl: Vec<u64> = (1..=points).collect();
-        let hits: Vec<(u32, u32)> = (1..=points).map(|i| (i as u32, 0)).collect();
+        let hits: Vec<_> = (1..=points)
+            .map(|i| [i as u32, 0, i as u32, 0, 0, 0])
+            .collect();
         // Apart from the view's own: the macro stops at the depth of one literal this size.
         let actor = serde_json::json!({
             "id": 7, "name": null, "kind": "player", "job": null, "npc": null, "companion": null, "pet": null,
@@ -306,7 +308,7 @@ mod tests {
         let mut v = view(1, 0.5, 8);
         v.timeline[1] = 0;
         f.pack(v.clone());
-        v.hit_timeline[0] = (0, 0);
+        v.hit_timeline[0] = HitPoint::default();
         assert!(f.pack(v).tail_from.is_none());
     }
 
@@ -355,7 +357,7 @@ mod tests {
         let mut v = view(1, 0.5, 12);
         for i in 3..11 {
             v.actors[0].timeline[i] = 0;
-            v.actors[0].hit_timeline[i] = (0, 0);
+            v.actors[0].hit_timeline[i] = HitPoint::default();
         }
         let u = f.pack(v);
         assert!(whole_ids(&u).is_empty());

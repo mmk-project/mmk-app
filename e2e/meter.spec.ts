@@ -6,7 +6,11 @@ import {
   FONTS,
   expect,
   measureCards,
+  withRates,
+  checkSummary,
   checkSkills,
+  checkHeight,
+  toAnalysis,
   measureRanking,
   measureReplayBar,
   open,
@@ -19,15 +23,15 @@ import {
 } from './lib'
 import { L } from './text'
 
-const RANK = { head: [L('common.share'), L('common.character')], who: 'td div[h-5] > span' }
+const RANK = { head: [L('common.share'), L('common.character')], who: '[data-actor] > span' }
 
-/** The rules for a table of rows (e2e/README.md): every row 25 px; number columns as wide as their widest
+/** The rules for a table of rows (e2e/README.md): responsive rows; number columns as wide as their widest
  * text, never cut, 8 px of padding; a name on one line, cut only when its row has no room left. */
 async function checkRanking(page: import('@playwright/test').Page, what: string) {
   const m = await page.evaluate(measureRanking, RANK)
   expect(m, `${what}: ranking`).not.toBeNull()
   expect(m!.rows, `${what}: rows`).toBeGreaterThan(0)
-  expect(m!.heights, `${what}: row heights`).toEqual([25])
+  checkHeight(page, m!.heights)
   for (const c of m!.cols) {
     expect(c.cut, `${what}: ${c.head} cut`).toEqual([])
     expect(c.pad, `${what}: ${c.head} padding`).toBe(8)
@@ -35,7 +39,7 @@ async function checkRanking(page: import('@playwright/test').Page, what: string)
     expect(c.slack, `${what}: ${c.head} wider than its text`).toBeLessThanOrEqual(3)
   }
   for (const n of m!.names) {
-    expect(n.lines, `${what}: ${n.name} on one line`).toBeLessThanOrEqual(22)
+    expect(n.lines, `${what}: ${n.name} on one line`).toBeLessThanOrEqual(24)
     if (n.cut) expect(n.gap, `${what}: ${n.name} cut with ${n.gap}px left in its row`).toBeLessThanOrEqual(1)
   }
   expect(m!.hscroll, `${what}: ranking scrolls sideways`).toBe(false)
@@ -76,13 +80,18 @@ for (const font of FONTS)
     }
   })
 
-test('the number cards stay in one row, nothing cut', async ({ page }) => {
+test('live six metrics and five lines', async ({ page }) => {
+  await withRates(page)
+  await checkSummary(page)
+})
+
+test('the number cards stay legible, nothing cut', async ({ page }) => {
   await open(page, { fights: [BOSS] })
   await show(page, BOSS)
   const groups = await page.evaluate(measureCards)
   expect(groups.length, 'card groups').toBeGreaterThan(0)
   for (const g of groups) {
-    expect(g.perRow.length, `cards in rows ${g.perRow}`).toBe(1)
+    expect(g.perRow).toEqual(g.width < 672 ? [3, 3] : [6])
     expect(g.clipped).toEqual([])
     expect(g.fit, 'numbers in full exactly where they fit').toEqual([])
   }
@@ -122,5 +131,32 @@ test('the replay bar is one row', async ({ page }) => {
     expect(b!.rows, `replay bar rows at ${speed}`).toBe(1)
     expect(b!.over, 'replay bar overflow').toBeLessThanOrEqual(0)
     expect(b!.height, 'replay bar height').toBeLessThanOrEqual(44)
+  }
+})
+
+test('combat rows scale at both height limits and portrait tablet stacks the chart', async ({ page }) => {
+  test.skip(page.viewportSize()!.width < 1000)
+  await open(page, { fights: [BOSS] })
+  await show(page, BOSS)
+  for (const view of ['live','trend']) {
+    if (view === 'trend') await toAnalysis(page)
+    for (const height of [583,584,812,813]) {
+      await page.setViewportSize({ width:1280, height })
+      await settle(page)
+      await checkSkills(page, view)
+      const first = page.locator('[data-actor]').first()
+      checkHeight(page, [await first.evaluate(el => el.closest('tr')!.getBoundingClientRect().height)])
+    }
+    if (view === 'live') {
+      for (const [width,height] of [[768,1024],[1024,768]] as const) {
+        await page.setViewportSize({width,height})
+        await settle(page)
+        const table = page.locator('main [data-detail-table]')
+        expect(await table.evaluate(el => el.parentElement!.scrollWidth - el.parentElement!.clientWidth)).toBe(0)
+        const chart = (await page.locator('canvas[touch-pan-y]').first().boundingBox())!
+        const rank = (await page.locator('main table').first().boundingBox())!
+        expect(width < height ? chart.y >= rank.y + rank.height : chart.x >= rank.x + rank.width).toBe(true)
+      }
+    }
   }
 })

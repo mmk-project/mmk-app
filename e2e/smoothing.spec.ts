@@ -1,7 +1,8 @@
 // The chart's curve smoothing: windows under a second (0.25 and 0.5) draw curves of their own, from a fight whose
 // chart points are a quarter second wide (the saved fights' are a second, which no window under it can tell apart).
-import { BOSS, expect, fixture, open, settle, show, test, type WithE2e } from './lib'
+import { BOSS, expect, fixture, open, settle, show, toAnalysis, test, type WithE2e } from './lib'
 import { L } from './text'
+import type { HitPoint } from '../src/types'
 
 const WIN = [0.25, 0.5, 1] as const
 /** One point split in four, unevenly, so the shorter the window the more the curve shows of it. */
@@ -11,8 +12,8 @@ const SPLIT = [0.55, 0.05, 0.3, 0.1]
 function quarter() {
   const f = fixture(BOSS)
   const cut = (tl: number[]) => tl.flatMap((x) => SPLIT.map((w) => Math.round(x * w)))
-  const cutHits = (tl: [number, number][]) =>
-    tl.flatMap(([h, c]) => SPLIT.map((w): [number, number] => [Math.round(h * w), Math.round(c * w)]))
+  const cutHits = (tl: HitPoint[]) =>
+    tl.flatMap(point => SPLIT.map(w => point.map(n => Math.round(n * w)) as HitPoint))
   for (const fr of f.frames) {
     const v = fr.view
     v.step = 0.25
@@ -58,4 +59,18 @@ test('the viewer offers 0.25 and 0.5 seconds and keeps the choice', async ({ pag
     await expect(page.getByRole('option', { name: n, exact: true })).toBeVisible()
   await page.getByRole('option', { name: L('common.secondsN', { n: 0.25 }), exact: true }).click()
   expect(await page.evaluate(() => localStorage.getItem('mmk.smoothSecs'))).toBe('0.25')
+})
+
+test('analysis uses the selected smoothing even below three seconds', async ({ page }) => {
+  await open(page, { fights: [BOSS], viewer: true })
+  await show(page, BOSS)
+  await toAnalysis(page)
+  const chart = page.locator('main canvas[touch-pan-y]').first()
+  const pictures = []
+  for (const secs of [1, 3]) {
+    await page.evaluate(s => (window as unknown as WithE2e).__e2e.prefs.setPrefs({ smoothSecs: s }), secs)
+    await settle(page)
+    pictures.push(await chart.evaluate(c => (c as HTMLCanvasElement).toDataURL()))
+  }
+  expect(pictures[0] === pictures[1]).toBe(false)
 })

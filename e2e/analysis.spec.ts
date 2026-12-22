@@ -3,12 +3,15 @@ import {
   fixture,
   CALC,
   checkSkills,
+  checkHeight,
   BOSS,
   EFFECTS,
   expect,
   isPhone,
   measureBefore,
   measureCards,
+  withRates,
+  checkSummary,
   measurePage,
   measureRanking,
   open,
@@ -16,6 +19,7 @@ import {
   plotOf,
   players,
   show,
+  settle,
   sweep,
   tab,
   test,
@@ -24,7 +28,7 @@ import {
 } from './lib'
 import { L } from './text'
 
-const ROSTER = { head: [L('common.character')], who: 'td div[h-5] > span' }
+const ROSTER = { head: [L('common.character')], who: '[data-actor] > span' }
 
 async function checkPage(page: import('@playwright/test').Page, what: string) {
   const p = await page.evaluate(measurePage)
@@ -48,7 +52,7 @@ for (const id of [BOSS, EFFECTS]) {
 
     const r = await page.evaluate(measureRanking, ROSTER)
     expect(r, 'list').not.toBeNull()
-    expect(r!.heights, 'list row heights').toEqual([25])
+    checkHeight(page, r!.heights)
     for (const c of r!.cols) {
       expect(c.cut, `list ${c.head} cut`).toEqual([])
       expect(c.pad, `list ${c.head} padding`).toBe(8)
@@ -69,16 +73,14 @@ for (const id of [BOSS, EFFECTS]) {
       expect(g.clipped, 'number cards cut').toEqual([])
       expect(g.fit, 'numbers in full exactly where they fit').toEqual([])
       // One row where they fit; an upright phone has two rows of three.
-      if (g.width < 600) expect(g.perRow, `cards at ${g.width}px`).toEqual([3, 3])
+      if (g.width < 672) expect(g.perRow, `cards at ${g.width}px`).toEqual([3, 3])
       else expect(g.perRow.length, `cards at ${g.width}px in rows ${g.perRow}`).toBe(1)
     }
     await checkPage(page, 'trend')
 
-    for (const t of [L('common.skill'), L('analysis.timeline')]) {
-      await tab(page, t)
-      await checkPage(page, t)
-      if (t === L('common.skill')) await checkSkills(page, t)
-    }
+    await checkSkills(page, 'skills on trend')
+    await tab(page, L('analysis.timeline'))
+    await checkPage(page, 'timeline')
     await tab(page, L('analysis.hitsTab'))
     await checkPage(page, L('analysis.hitsTab'))
     // The biggest hit is picked at first, and what came before it listed.
@@ -86,34 +88,29 @@ for (const id of [BOSS, EFFECTS]) {
     const before = await page.evaluate(measureBefore)
     expect(before?.rows, '「前 N 秒」rows').toBeGreaterThan(0)
     if (before) {
-      expect(before.heights.length, `「前 N 秒」rows of one height: ${before.heights}`).toBe(1)
-      expect(before.heights[0]!, '「前 N 秒」one line').toBeLessThanOrEqual(20)
+      checkHeight(page, before.heights)
       expect(before.bad, '「前 N 秒」wrapped or cut').toEqual([])
     }
 
     // A skill row opens its hits.
-    await tab(page, L('common.skill'))
-    const skill = page.locator('main [role=tabpanel][data-state=active] table tbody tr').first()
+    await tab(page, L('analysis.trend'))
+    const skill = page.locator('main [data-detail-table] tbody tr').first()
     if (await skill.count()) {
       await skill.click()
       await expect(page.getByRole('tab', { name: L('analysis.hitsTab') })).toHaveAttribute('data-state', 'active')
     }
 
-    // On a phone the name in the title opens the list; the one picked there comes back to the tab.
-    if (isPhone(page) && (await page.locator('main h2 button[data-change-player]').count())) {
-      await tab(page, L('common.skill'))
-      await page.locator('main h2 button[data-change-player]').click()
-      await expect(page.getByRole('tab', { name: L('analysis.roster') })).toHaveAttribute('data-state', 'active')
-      const other = players(id).find((p) => p.id !== who.id) ?? who
-      await pick(page, other.name)
-      await expect(page.getByRole('tab', { name: L('common.skill') })).toHaveAttribute('data-state', 'active')
-    }
-
+    const other = players(id).find(p => p.id !== who.id) ?? who
+    await page.locator('[data-change-player]').selectOption(String(other.id))
+    await expect(page.locator('[data-change-player]')).toHaveValue(String(other.id))
     await page.getByRole('button', { name: L('analysis.clearTeam') }).click()
-    for (const t of [L('analysis.trend'), L('common.skill')]) {
-      await tab(page, t)
-      await checkPage(page, `party ${t}`)
-    }
+    await tab(page, L('analysis.trend'))
+    await checkPage(page, 'party trend')
+    const first = page.locator('[data-detail-table] tbody tr').first()
+    const owner = await first.getAttribute('data-owner')
+    await first.click()
+    await expect(page.locator('[data-change-player]')).toHaveValue(owner!)
+    await expect(page.getByRole('tab', { name: L('analysis.hitsTab') })).toHaveAttribute('data-state', 'active')
   })
 }
 
@@ -162,6 +159,24 @@ test(`fight ${EFFECTS}: a shatter lists the hits whose stacks it used, and the c
   }
   await expect(used).toContainText(L('analysis.fromHits', { n: 14 }).replace(/^\P{L}+/u, ''))
   await checkPage(page, 'shatter')
+
+  const detail = page.locator('[data-hit-detail]')
+  await expect(detail).toHaveAttribute('data-seq', String(boom.seq))
+  const prev = detail.locator('[data-hit-prev]')
+  const next = detail.locator('[data-hit-next]')
+  await next.click()
+  await expect(detail).not.toHaveAttribute('data-seq', String(boom.seq))
+  await prev.click()
+  await expect(detail).toHaveAttribute('data-seq', String(boom.seq))
+  const graph = (await c.boundingBox())!
+  const box = (await detail.boundingBox())!
+  const side = await page.locator('main').evaluate(el => matchMedia('(orientation: landscape)').matches &&
+    el.clientWidth - parseFloat(getComputedStyle(el).paddingInlineStart) * 2 >= 44 * parseFloat(getComputedStyle(document.documentElement).fontSize))
+  expect(side ? graph.x + graph.width <= box.x : graph.y + graph.height <= box.y).toBe(true)
+  await detail.locator('[data-hit-source]').first().click()
+  await expect(detail).not.toHaveAttribute('data-seq', String(boom.seq))
+  await detail.locator('[data-hit-target="' + boom.seq + '"]').first().click()
+  await expect(detail).toHaveAttribute('data-seq', String(boom.seq))
 
   // Zoom: two fingers apart on a phone, the wheel with a mouse; then the button zooms back out.
   if (isPhone(page))
@@ -299,4 +314,102 @@ test(`fight ${CALC}: a hit's damage as a receipt, whole, with the tabs still the
   const tabs = (await page.getByRole('tablist').boundingBox())!
   expect(tabs.height, 'tabs squeezed').toBeGreaterThan(20)
   await checkPage(page, 'receipt')
+})
+
+test('hit navigation uses sequence for equal times and stops at both ends', async ({ page }) => {
+  const data = fixture(EFFECTS)
+  const player = players(EFFECTS).find(p => p.hits)!
+  const log = data.hits.find(h => h.who[0] === player.id)!.log
+  const [first, second] = log.hits
+  log.hits = [{ ...first!, amount: 10 }, { ...second!, t: first!.t, amount: 5 }]
+  await page.route(`**/e2e/fixtures/${EFFECTS}.json`, r => r.fulfill({ json: data }))
+  await open(page, { fights: [EFFECTS] })
+  await show(page, EFFECTS)
+  await toAnalysis(page)
+  await pick(page, player.name)
+  await tab(page, L('analysis.hitsTab'))
+  const detail = page.locator('[data-hit-detail]')
+  const prev = detail.locator('[data-hit-prev]')
+  const next = detail.locator('[data-hit-next]')
+  await expect(prev).toBeDisabled()
+  await next.click()
+  await expect(next).toBeDisabled()
+  await expect(detail).toHaveAttribute('data-seq', String(second!.seq))
+  await prev.click()
+  await expect(detail).toHaveAttribute('data-seq', String(first!.seq))
+})
+
+test('trend combines the roster, skills and six metrics with five lines', async ({page}) => {
+  await withRates(page)
+  await toAnalysis(page)
+  await expect(page.getByRole('tab')).toHaveText(['走勢', '逐擊分析', '時間軸'], {timeout: 2000})
+  await checkSummary(page)
+  await expect(page.locator('[data-detail-table]')).toBeVisible()
+  await expect(page.locator('main [role=checkbox]').first()).toBeVisible()
+})
+
+test('trend spans both edges and retains comparison, range and zoom across a skill pick', async ({page}) => {
+  await withRates(page)
+  await toAnalysis(page)
+  const canvas = page.locator('[data-trend]')
+  const { box, at } = await plotOf(canvas)
+  const axes = async () => JSON.parse((await canvas.getAttribute('data-plot'))!)
+  const initial = await axes()
+  expect(at(0,0).x).toBeCloseTo(box.x, 0)
+  expect(Math.abs(at(initial.to,0).x - box.x - box.width)).toBeLessThan(1)
+  const check = page.getByRole('checkbox').first()
+  await check.click()
+  const damage = page.locator('[data-stat] [data-fitnum]').first()
+  const total = await damage.getAttribute('title')
+  const y = box.y + box.height / 2
+  await page.mouse.move(box.x + 1, y)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, y, {steps: 6})
+  await page.mouse.up()
+  await expect(damage).not.toHaveAttribute('title', total!)
+  const selected = await damage.getAttribute('title')
+  const clear = page.getByRole('button', { name: new RegExp(L('analysis.clearRange')) })
+  await expect(clear).toContainText('0:00')
+  await page.mouse.move(box.x + 12, y)
+  await page.mouse.wheel(0, -100)
+  await expect.poll(async () => (await axes()).hi).toBeLessThan(initial.hi)
+  await page.mouse.move(box.x + box.width / 2, y)
+  await page.mouse.wheel(0, -100)
+  await expect.poll(async () => (await axes()).from).toBeGreaterThan(0)
+  await settle(page)
+  const zoom = await axes()
+  await page.locator('[data-detail-table] tbody tr').first().click()
+  await expect(page.getByRole('tab', {name:L('analysis.hitsTab')})).toHaveAttribute('aria-selected', 'true')
+  await tab(page, L('analysis.trend'))
+  await expect(check).toBeChecked()
+  await expect(damage).toHaveAttribute('title', selected!)
+  await expect.poll(axes).toMatchObject({from:zoom.from, to:zoom.to, hi:zoom.hi})
+  await clear.click()
+  await expect(damage).toHaveAttribute('title', total!)
+  await page.getByRole('button', {name:L('analysis.resetZoom')}).click()
+  await expect.poll(axes).toMatchObject({from:0, to:initial.to, hi:initial.hi})
+})
+
+test('trend adapts to the content boundary and portrait tablet, with independent scrolling', async ({page}) => {
+  test.skip(isPhone(page))
+  await open(page, { fights:[BOSS] })
+  await show(page, BOSS)
+  await toAnalysis(page)
+  const extra = await page.locator('main').evaluate(el => innerWidth - el.clientWidth + parseFloat(getComputedStyle(el).paddingInlineStart) * 2)
+  for(const [width,height,side] of [[extra+703,600,false],[extra+704,600,true],[768,1024,false],[1024,768,true]] as const) {
+    await page.setViewportSize({width,height})
+    await settle(page)
+    const plot = (await page.locator('[data-trend]').boundingBox())!
+    const rank = page.locator('[data-ranking]')
+    const skills = page.locator('[data-skills]')
+    const r = (await rank.boundingBox())!
+    const s = (await skills.boundingBox())!
+    expect(side ? plot.x >= r.x + r.width : plot.y + plot.height <= r.y).toBe(true)
+    expect(s.y).toBeGreaterThanOrEqual(r.y + r.height)
+    expect(Math.min(plot.height, r.height, s.height)).toBeGreaterThan(45)
+    await rank.evaluate(el => el.scrollTop = 30)
+    await skills.evaluate(el => el.scrollTop = 60)
+    expect(await rank.evaluate(el => el.scrollTop)).toBe(30)
+    expect(await skills.evaluate(el => el.scrollTop)).toBe(60)
+  }
 })

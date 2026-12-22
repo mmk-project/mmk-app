@@ -1,7 +1,7 @@
 // Meter updates mostly carry only the end of their timelines (from point `tailFrom` on), to the app's
 // window and to other devices alike; the receiver joins each onto the view it has. The sender says which
 // actors go whole (`wholeActors`); the others carry the end of their timelines. See src-tauri/src/web.rs.
-import type { Tail } from '@/types'
+import type { HitPoint, Tail } from '@/types'
 
 export type { Tail }
 
@@ -21,10 +21,11 @@ export function joinTail(w: Tail | null, t: Tail): Tail | null {
     return old.concat(Array.from({ length: from - old.length }, empty), tail)
   }
   const zero = () => 0
-  const noHits = (): [number, number] => [0, 0]
+  const hitsPart = (old: HitPoint[], tail: HitPoint[]) =>
+    part(old, tail, (): HitPoint => tail[0]?.length === 6 ? [0, 0, 0, 0, 0, 0] : [0, 0])
   if (w.timeline.length < from) return null
   const timeline = part(w.timeline, t.timeline, zero)
-  const hitTimeline = part(w.hitTimeline, t.hitTimeline, noHits)
+  const hitTimeline = hitsPart(w.hitTimeline, t.hitTimeline)
   const whole = new Set(t.wholeActors ?? [])
   const before = new Map(w.actors.map((a) => [a.id, a]))
   const actors = []
@@ -37,7 +38,7 @@ export function joinTail(w: Tail | null, t: Tail): Tail | null {
     const o = before.get(a.id)
     if (!o?.timeline.length) return null
     const tl = part(o.timeline, a.timeline, zero)
-    const hits = part(o.hitTimeline ?? [], a.hitTimeline ?? [], noHits)
+    const hits = hitsPart(o.hitTimeline ?? [], a.hitTimeline ?? [])
     const casts = (o.casts ?? []).filter((c) => c[0] < cut).concat(a.casts ?? [])
     actors.push({ ...a, timeline: tl, hitTimeline: hits, casts })
   }
