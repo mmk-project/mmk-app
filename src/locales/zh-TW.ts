@@ -825,7 +825,7 @@ const zhTW = {
   'status.latencyTip': '接收到解碼完成 (Avg/Max)',
   'status.lossTip': '擷取驅動丟掉的封包 / 因漏包而跳過的資料段',
   'status.memory': '主程式 {app} MB + 介面 {ui} MB',
-  'status.noCharacterWarning': '警告：無法取得角色資料，請重新進出地區或重新登入角色。',
+  'status.noCharacterWarning': '正在接收遊戲資料，等待確認角色身分。',
   'status.notStarted': '未啟動',
   'status.packetLoss': '漏包',
   'status.regionJpRunning': '執行中的是日版遊戲，MMK 目前跟隨台版',

@@ -407,13 +407,15 @@ fn resume_of(root: &Path, region: &str, found: &crate::fs::Found) -> Option<wire
     let worlds = crate::profile::worlds(root, region);
     let (first, rest) = worlds.split_first().filter(|(f, _)| recent(&f.0))?;
     let mut resume = read(&first.1)?;
-    if resume.self_identity.is_none() {
-        resume.self_identity = rest
+    if resume.self_identity.is_none()
+        && let Some(known) = rest
             .iter()
             .filter(|(t, p)| recent(t) && p.parent().is_some_and(crate::profile::is_account))
             .filter_map(|(_, p)| read(p))
             .find(|w| w.self_identity.is_some() && w.flows.iter().any(|f| resume.flows.contains(f)))
-            .and_then(|w| w.self_identity);
+    {
+        resume.flows.retain(|f| known.flows.contains(f));
+        resume.self_identity = known.self_identity;
     }
     Some(resume)
 }
@@ -1068,17 +1070,18 @@ impl Ctx {
             let mut news = Default::default();
             // Live, a fight over closes when the idle time is up, not only when the next hit comes.
             let now = matches!(&*src, Packets::Live(_)).then(unix_now);
-            let mut applied = crate::tracker::apply_at(&self.tracker, got, &mut news, now);
+            let mut applied =
+                crate::tracker::apply_at(&self.tracker, got, &mut news, now, |tracker| {
+                    crate::profile::told(&mut self.store.lock(), tracker)
+                });
             // Written once the tracker is unlocked: a slow disk does not hold up capturing.
             applied.save(&self.store.lock().history());
             // Whose game it is, told: the profile in use follows (once no fight is being recorded). A move first waits
             // for the saves asked so far: waited for here, with nothing locked, not inside the move under the locks
             // capturing needs.
             let due = {
-                let mut tracker = self.tracker.lock();
-                let mut store = self.store.lock();
-                crate::profile::told(&mut store, &mut tracker);
-                store.due(&tracker)
+                let tracker = self.tracker.lock();
+                self.store.lock().due(&tracker)
             };
             if let Some(history) = due {
                 history.wait();
@@ -1280,7 +1283,7 @@ impl Ctx {
                 s.usage = usage;
                 let store = self.store.lock();
                 s.profile = store.info();
-                s.unidentified = !store.known() && core.flows > 0;
+                s.unidentified = !store.identified() && core.flows > 0;
                 drop(store);
 
                 crate::web::emit(&self.app, "status", s.clone());
@@ -2004,6 +2007,28 @@ mod tests {
                 .self_identity,
             None
         );
+    }
+
+    #[test]
+    fn a_borrowed_identity_only_applies_on_the_common_connection() {
+        let t = tempfile::tempdir().unwrap();
+        keep(
+            t.path(),
+            "tw-pending",
+            10,
+            vec![flow(50001), flow(50002)],
+            None,
+        );
+        keep(
+            t.path(),
+            "tw-abc",
+            1000,
+            vec![flow(50001)],
+            Some(0xabc_0001),
+        );
+        let resumed = super::resume_of(t.path(), "tw", &Default::default()).unwrap();
+        assert_eq!(resumed.flows, [flow(50001)]);
+        assert!(resumed.self_identity.is_some());
     }
 
     #[test]

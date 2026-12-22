@@ -336,7 +336,7 @@ fn run(a: &Args, say: &mut dyn FnMut(&str)) -> Result<usize, String> {
                 // the game's connection shows it is the same one; until then, as live, the zone is not known.
                 // The packets fed end first, as capturing stops when the app quits: the core hands over what it
                 // held back.
-                let got = hand_over(&dec, &rx, &tracker, &mut news)?;
+                let got = hand_over(&dec, &rx, &tracker, &mut news, &mut store)?;
                 keep(&mut store, &tracker, got);
                 let world = dec
                     .resume_state()
@@ -355,14 +355,16 @@ fn run(a: &Args, say: &mut dyn FnMut(&str)) -> Result<usize, String> {
         let fed = dec.feed(ts, data, start, port);
         lost(&dec, say);
         fed?;
-        let got = crate::tracker::apply(&tracker, rx.try_iter(), &mut news);
+        let got = crate::tracker::apply_at(&tracker, rx.try_iter(), &mut news, None, |tr| {
+            profile::told(&mut store, tr)
+        });
         keep(&mut store, &tracker, got);
         if let Some(e) = news.ended.take() {
             return Err(e);
         }
     }
     // The last recording ends as capturing does: the core hands over what it held back.
-    let got = hand_over(&dec, &rx, &tracker, &mut news)?;
+    let got = hand_over(&dec, &rx, &tracker, &mut news, &mut store)?;
     keep(&mut store, &tracker, got);
     let got = tracker.lock().finish();
     keep(&mut store, &tracker, got);
@@ -406,9 +408,16 @@ fn hand_over(
     rx: &Receiver<wire::Events>,
     tracker: &Mutex<Tracker>,
     news: &mut News,
+    store: &mut Store,
 ) -> Result<Applied, String> {
     dec.end_feed()?;
-    Ok(crate::tracker::apply(tracker, rx.try_iter(), news))
+    Ok(crate::tracker::apply_at(
+        tracker,
+        rx.try_iter(),
+        news,
+        None,
+        |tr| profile::told(store, tr),
+    ))
 }
 
 fn keep(store: &mut Store, tracker: &Mutex<Tracker>, mut got: Applied) {
@@ -516,11 +525,26 @@ mod tests {
         let (tx, rx) = channel();
         let tracker = Mutex::new(Tracker::new(20.0));
         let mut news = News::default();
-        let got = hand_over(&HeldBack(tx.clone(), Ok(())), &rx, &tracker, &mut news).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path().to_owned(), "tw", 30, Default::default());
+        let got = hand_over(
+            &HeldBack(tx.clone(), Ok(())),
+            &rx,
+            &tracker,
+            &mut news,
+            &mut store,
+        )
+        .unwrap();
         assert_eq!(got.last_t, Some(5.0));
         assert_eq!(tracker.lock().fights.zone, Some(3));
         // The core refusing it is the rebuild's failure.
-        let e = hand_over(&HeldBack(tx, Err("no".into())), &rx, &tracker, &mut news);
+        let e = hand_over(
+            &HeldBack(tx, Err("no".into())),
+            &rx,
+            &tracker,
+            &mut news,
+            &mut store,
+        );
         assert_eq!(e.err().as_deref(), Some("no"));
     }
 

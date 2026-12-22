@@ -94,6 +94,18 @@ describe('what it carries', () => {
       ]),
     ).toEqual([3, 16])
   })
+  it('uses the verified character for all three stores and the wallet', () => {
+    const character = sampleCharacter()
+    const all = sampleProgress().characters
+    const row = progressOf(character, all)!
+    row.records!.inventory = inv
+    const supplies = progressOf(character, all)?.records?.inventory ?? null
+    expect(heldItems(supplies, 'bag', {}).map((x) => x.count)).toEqual([9, 2])
+    expect(heldItems(supplies, 'accountStorage', {}).map((x) => x.count)).toEqual([1])
+    expect(heldItems(supplies, 'characterStorage', {}).map((x) => x.count)).toEqual([5])
+    expect(wallet(supplies, {})[0]?.amount).toBe(300)
+    expect(progressOf({ ...character, id: null }, all)?.records?.inventory).toBeUndefined()
+  })
   it('names the wallet', () => {
     expect(wallet(inv, { 16: { name: '代幣', icon: 'coin', rune: false, rarity: 'unknown' } })).toEqual([
       { money: 16, amount: 300, name: '代幣', icon: 'coin', rune: false },

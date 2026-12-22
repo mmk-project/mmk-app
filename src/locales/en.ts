@@ -843,8 +843,7 @@ export default {
   'status.latencyTip': 'Received to decoded (Avg/Max)',
   'status.lossTip': 'Packets the capture driver dropped / data segments skipped because of lost packets',
   'status.memory': 'App {app} MB + UI {ui} MB',
-  'status.noCharacterWarning':
-    'Warning: Character data unavailable. Re-enter the area or log in to the character again.',
+  'status.noCharacterWarning': 'Receiving game data. Waiting to identify your character.',
   'status.notStarted': 'Not started',
   'status.packetLoss': 'Packet loss',
   'status.regionJpRunning': 'The Japan client is running, but MMK is following Taiwan',
