@@ -5,7 +5,7 @@ use mmk_proto::{
 
 #[test]
 fn batch_roundtrip() {
-    assert_eq!((abi::VERSION, CONTRACT_MAJOR, CONTRACT_MINOR), (3, 3, 0));
+    assert_eq!((abi::VERSION, CONTRACT_MAJOR, CONTRACT_MINOR), (3, 3, 1));
     let field = |value| DecodedField {
         value,
         ..Default::default()
@@ -112,4 +112,38 @@ fn source_and_health_roundtrip() {
         Response::decode(info.encode_to_vec().as_slice()).unwrap(),
         info
     );
+}
+
+#[test]
+fn icon_roundtrip() {
+    let layers = DyeLayers {
+        base: vec![1],
+        mask0: vec![2],
+        mask1: vec![3],
+    };
+    for kind in [
+        request::Kind::GetIcon(GetIcon {
+            kind: IconKind::Item as i32,
+            name: "hat".into(),
+            dye: vec![0xff0000],
+            layers: Some(layers.clone()),
+        }),
+        request::Kind::FinishIcons(FinishIcons {}),
+    ] {
+        let request = Request { kind: Some(kind) };
+        let decoded = Request::decode(request.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(decoded, request);
+    }
+    for kind in [
+        response::Kind::Png(Png {
+            data: vec![7],
+            dye_unknown: true,
+            layers: Some(layers),
+        }),
+        response::Kind::IconMissing(IconMissing {}),
+    ] {
+        let response = Response { kind: Some(kind) };
+        let decoded = Response::decode(response.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(decoded, response);
+    }
 }

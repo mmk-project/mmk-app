@@ -2,8 +2,8 @@
 //! icons), kept by MMK: read once per client update, then from MMK's own cache.
 //!
 //! - `<dir>/game.pb`: one line with `GameData.version`, then the contract's `GameData`.
-//! - `<dir>/icons/<skill|job>/<name>.png`, and `<dir>/icons/stamp` = `GameData.icons_version`.
-use crate::mmk_core::{Core, Requests};
+//! - `<dir>/icons/<skill|job>/<name>.png`, and `<dir>/icons/stamp` for the completed batch.
+use crate::mmk_core::Requests;
 use crate::progress::AlterStation;
 use crate::{log, tracker, web};
 use mmk_proto::Message;
@@ -114,8 +114,7 @@ pub fn icon_dir(dir: &Path) -> PathBuf {
 /// The item icons kept drawn in a neutral grey (`Png.dye_unknown`), as a JSON list of icon names, in the icon cache.
 const DYE_UNKNOWN: &str = "dye-unknown.json";
 
-/// The icons the core did not give when last asked, as a JSON list of `[IconKind, name]`: asked for again at the next
-/// start (the others are current while the stamp is).
+/// Only transient failures are retried. Confirmed misses are covered by the stamp.
 const MISSED: &str = "missed.json";
 
 /// The item icons whose colours are not known: dyeable ones the cache holds drawn with no dye (empty: none, or the
@@ -151,12 +150,36 @@ fn still_missing<'a>(
         .collect()
 }
 
+/// The item layer checksums also identify which ordinary icons can be recoloured.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct IconStamp {
+    key: u64,
+    layers: BTreeMap<String, u64>,
+}
+
+fn fingerprint(value: impl std::hash::Hash) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn icon_stamp(dir: &Path) -> Option<IconStamp> {
+    serde_json::from_slice(&crate::fs::read("icon cache", &dir.join("stamp"))?).ok()
+}
+
 /// Copy the client's icons into the cache unless they are current (the core reads them all once: tens of
 /// seconds). Returns how many were written.
-pub fn extract_icons(dec: &Core, game: &wire::GameData, dir: &Path) -> Result<usize, String> {
+pub fn extract_icons(
+    dec: &impl Requests,
+    game: &wire::GameData,
+    dir: &Path,
+) -> Result<usize, String> {
     let dir = icon_dir(dir);
     let stamp = dir.join("stamp");
     if game.icons_version.is_empty() {
+        // An index can disappear during an update. Do not reuse the old dye inputs.
+        crate::fs::remove("icon cache", &stamp, false);
         return Ok(0);
     }
     // The givers of quests and jobs: every portrait the client has for an NPC.
@@ -238,30 +261,60 @@ pub fn extract_icons(dec: &Core, game: &wire::GameData, dir: &Path) -> Result<us
     );
     names.sort_unstable();
     names.dedup();
-    // Current when the client's icons are the same and so are those asked for (a newer app asks for more), and the
-    // dyeable ones drawn with no dye are listed (`dye`).
-    let want = format!("{}:{}:dye", game.icons_version, names.len());
-    let missed_path = dir.join(MISSED);
-    let current = crate::fs::read("icon cache", &stamp).is_some_and(|s| s == want.as_bytes());
-    // Current: only those the core did not give last time are asked for again (the others are kept).
-    let (ask, mut dye_unknown): (Vec<(wire::IconKind, &str)>, Vec<String>) = if current {
-        let missed: Vec<(i32, String)> = match crate::fs::read_file(&missed_path) {
-            Ok(b) => {
-                serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", missed_path.display()))?
+    let key = fingerprint(("layers-1", game.service, &game.icons_version, &names));
+    let mut cache = icon_stamp(&dir).unwrap_or_default();
+    let (ask, mut dye_unknown) = if cache.key == key {
+        let retry = crate::fs::read_file(dir.join(MISSED)).map_err(|e| e.to_string())?;
+        let mut missed: Vec<(i32, String)> =
+            serde_json::from_slice(&retry).map_err(|e| e.to_string())?;
+        for name in cache.layers.keys() {
+            if !dir.join("item").join(format!("{name}.layers")).is_file() {
+                missed.push((wire::IconKind::Item as i32, name.clone()));
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-            Err(e) => return Err(format!("{}: {e}", missed_path.display())),
-        };
+        }
+        if missed.is_empty() {
+            return Ok(0);
+        }
         (
             still_missing(&names, &missed),
             read_dye_unknown(&dir.join(DYE_UNKNOWN))?,
         )
     } else {
+        cache = IconStamp {
+            key,
+            ..Default::default()
+        };
         (names, Vec::new())
     };
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Do not serve a previous version while files are being replaced.
+    if !crate::fs::remove("icon cache", &stamp, false) {
+        return Err("could not invalidate icon cache".into());
+    }
+    let n = if ask.is_empty() {
+        0
+    } else {
+        let written = write_icons(dec, &dir, ask, &mut cache, &mut dye_unknown);
+        let finished = dec.ask(request::Kind::FinishIcons(wire::FinishIcons {}));
+        let n = written?;
+        finished?;
+        n
+    };
+    let list = serde_json::to_vec(&dye_unknown).map_err(|e| e.to_string())?;
+    crate::fs::write_atomic(&dir.join(DYE_UNKNOWN), &list).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&cache).map_err(|e| e.to_string())?;
+    crate::fs::write_atomic(&stamp, &bytes).map_err(|e| e.to_string())?;
+    Ok(n)
+}
+
+fn write_icons(
+    dec: &impl Requests,
+    dir: &Path,
+    ask: Vec<(wire::IconKind, &str)>,
+    cache: &mut IconStamp,
+    dye_unknown: &mut Vec<String>,
+) -> Result<usize, String> {
     let mut n = 0;
-    // Names no file can have (logged, not asked for), and icons the core did not give (kept in `MISSED`, asked for
-    // again at the next start).
     let mut unnamed = 0usize;
     let mut missed: Vec<(i32, String)> = Vec::new();
     let mut why: Vec<String> = Vec::new();
@@ -294,6 +347,10 @@ pub fn extract_icons(dec: &Core, game: &wire::GameData, dir: &Path) -> Result<us
             unnamed += 1;
             continue;
         }
+        if kind == wire::IconKind::Item {
+            cache.layers.remove(name);
+            dye_unknown.retain(|d| d != name);
+        }
         match dec.call(request::Kind::GetIcon(wire::GetIcon {
             kind: kind as i32,
             name: name.into(),
@@ -303,10 +360,23 @@ pub fn extract_icons(dec: &Core, game: &wire::GameData, dir: &Path) -> Result<us
                 std::fs::create_dir_all(dir.join(sub)).map_err(|e| e.to_string())?;
                 std::fs::write(dir.join(sub).join(format!("{name}.png")), p.data)
                     .map_err(|e| e.to_string())?;
-                if p.dye_unknown && !dye_unknown.iter().any(|d| d == name) {
+                if let Some(layers) = p.layers {
+                    let bytes = layers.encode_to_vec();
+                    let path = dir.join(sub).join(format!("{name}.layers"));
+                    crate::fs::write_atomic(&path, &bytes).map_err(|e| e.to_string())?;
+                    cache.layers.insert(name.into(), fingerprint(&bytes));
+                }
+                if p.dye_unknown {
                     dye_unknown.push(name.to_string());
                 }
                 n += 1;
+            }
+            Ok(response::Kind::IconMissing(_)) => {
+                crate::fs::remove(
+                    "missing icon",
+                    &dir.join(sub).join(format!("{name}.png")),
+                    false,
+                );
             }
             Ok(_) => {
                 missed.push((kind as i32, name.to_string()));
@@ -330,12 +400,8 @@ pub fn extract_icons(dec: &Core, game: &wire::GameData, dir: &Path) -> Result<us
             why.iter().take(5).cloned().collect::<Vec<_>>().join("; ")
         ));
     }
-    let list = serde_json::to_vec(&dye_unknown).map_err(|e| e.to_string())?;
-    crate::fs::write_atomic(&dir.join(DYE_UNKNOWN), &list).map_err(|e| e.to_string())?;
     let list = serde_json::to_vec(&missed).map_err(|e| e.to_string())?;
-    crate::fs::write_atomic(&missed_path, &list).map_err(|e| e.to_string())?;
-    // Written last: a run cut short before here copies them all again.
-    std::fs::write(&stamp, &want).map_err(|e| e.to_string())?;
+    crate::fs::write_atomic(&dir.join(MISSED), &list).map_err(|e| e.to_string())?;
     Ok(n)
 }
 
@@ -1290,7 +1356,7 @@ pub(crate) fn load_game(
         web::emit(&app, "names", ());
         crate::overlay::data_ready(&app, "names");
         // A one-off copy per client update.
-        match extract_icons(&dec, &game.data, &dir) {
+        match extract_icons(&*dec, &game.data, &dir) {
             Ok(_) => {
                 icons.store(true, Ordering::Relaxed);
                 web::emit(&app, "icons", ());
@@ -1307,7 +1373,8 @@ pub(crate) static GAME_DIR: OnceLock<PathBuf> = OnceLock::new();
 /// `<skill|job|abyss|raid|field|item|npc|buff|rune|facility>/<name>.png` from the icon cache.
 pub(crate) fn icon_bytes(path: &str) -> Option<Vec<u8>> {
     let path = path.trim_start_matches('/');
-    let ok = path.split('/').count() == 2
+    let ok = path.ends_with(".png")
+        && path.split('/').count() == 2
         && path
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"_/.".contains(&c))
@@ -1315,32 +1382,57 @@ pub(crate) fn icon_bytes(path: &str) -> Option<Vec<u8>> {
     if !ok {
         return None;
     }
-    let file = icon_dir(GAME_DIR.get()?).join(path);
-    crate::fs::read("icon", &file).or_else(|| dyed_icon(path, &file))
+    let dir = icon_dir(GAME_DIR.get()?);
+    if let Some(stem) = path
+        .strip_prefix("item/")
+        .and_then(|p| p.strip_suffix(".png"))
+        && let Some((name, colour)) = stem.rsplit_once('.')
+        && let Some(dye) = crate::character::dye_of(colour)
+    {
+        return dyed_icon(&*crate::mmk_core::get()?, &dir, name, dye);
+    }
+    crate::fs::read("icon", &dir.join(path))
 }
 
-/// An item's icon as dyed (`item/<icon>.<dye>.png`, see [`crate::character::dye_name`]): made by the core when first
-/// asked for, then kept with the others.
-fn dyed_icon(path: &str, file: &Path) -> Option<Vec<u8>> {
-    let stem = path.strip_prefix("item/")?.strip_suffix(".png")?;
-    let (name, dye) = stem.rsplit_once('.')?;
-    let dye = crate::character::dye_of(dye)?;
-    let dec = crate::mmk_core::get()?;
-    let response::Kind::Png(p) = dec
-        .call(request::Kind::GetIcon(wire::GetIcon {
-            kind: wire::IconKind::Item as i32,
-            name: name.into(),
-            dye,
-        }))
-        .ok()?
-    else {
-        return None;
+/// A new colour is rendered solely from this item's cached layers. Missing or damaged
+/// layers fall back to the ordinary PNG and are picked up by the next extraction.
+fn dyed_icon(dec: &impl Requests, dir: &Path, name: &str, dye: Vec<u32>) -> Option<Vec<u8>> {
+    let item = dir.join("item");
+    let ordinary = || crate::fs::read("icon", &item.join(format!("{name}.png")));
+    let Some(cache) = icon_stamp(dir) else {
+        return ordinary();
     };
-    crate::fs::logged(
-        "icon cache",
-        file,
-        std::fs::create_dir_all(file.parent()?).and_then(|_| std::fs::write(file, &p.data)),
-    );
+    let Some(&checksum) = cache.layers.get(name) else {
+        return ordinary();
+    };
+    let file = item.join(format!(
+        "{name}.{}.{:x}.png",
+        crate::character::dye_name(&dye),
+        cache.key
+    ));
+    if let Some(png) = crate::fs::read("icon", &file) {
+        return Some(png);
+    }
+    let path = item.join(format!("{name}.layers"));
+    let Some(bytes) = crate::fs::read("icon layers", &path) else {
+        return ordinary();
+    };
+    let Some(layers) = (fingerprint(&bytes) == checksum)
+        .then(|| wire::DyeLayers::decode(bytes.as_slice()).ok())
+        .flatten()
+    else {
+        crate::fs::remove("damaged icon layers", &path, false);
+        return ordinary();
+    };
+    let Ok(response::Kind::Png(p)) = dec.call(request::Kind::GetIcon(wire::GetIcon {
+        kind: wire::IconKind::Item as i32,
+        name: name.into(),
+        dye,
+        layers: Some(layers),
+    })) else {
+        return ordinary();
+    };
+    crate::fs::logged("icon cache", &file, crate::fs::write_atomic(&file, &p.data));
     Some(p.data)
 }
 
@@ -1528,6 +1620,260 @@ mod tests {
             };
             assert_eq!(Socketable::from(&gem).rarity, want);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires MMK_CORE_DLL and the installed client, run alone to measure private memory"]
+    fn icon_cache_integration() {
+        use crate::mmk_core::Core;
+        use std::cell::{Cell, RefCell};
+        use std::time::{Duration, Instant};
+
+        const COLOUR: u32 = 0xff37_2128;
+        let private = || crate::sysstat::Sampler::new().sample().app_mb;
+        struct Probe<'a> {
+            core: &'a Core,
+            scans: Cell<usize>,
+            missing: Cell<usize>,
+            renders: Cell<usize>,
+            original: RefCell<Option<(String, Vec<u8>)>>,
+        }
+        impl Requests for Probe<'_> {
+            fn call(&self, k: request::Kind) -> Result<response::Kind, String> {
+                match &k {
+                    request::Kind::GetIcon(i) if i.layers.is_some() => {
+                        self.renders.set(self.renders.get() + 1);
+                    }
+                    request::Kind::GetIcon(_) => self.scans.set(self.scans.get() + 1),
+                    request::Kind::FinishIcons(_) => {
+                        eprintln!(
+                            "before finish {:.2} MiB",
+                            crate::sysstat::Sampler::new().sample().app_mb
+                        );
+                    }
+                    _ => {}
+                }
+                let name = match &k {
+                    request::Kind::GetIcon(i) => i.name.clone(),
+                    _ => String::new(),
+                };
+                let result = self.core.call(k)?;
+                match &result {
+                    response::Kind::IconMissing(_) => self.missing.set(self.missing.get() + 1),
+                    response::Kind::Png(p) if p.dye_unknown && self.original.borrow().is_none() => {
+                        let response::Kind::Png(p) =
+                            self.core.call(request::Kind::GetIcon(wire::GetIcon {
+                                kind: wire::IconKind::Item as i32,
+                                name: name.clone(),
+                                dye: vec![COLOUR],
+                                ..Default::default()
+                            }))?
+                        else {
+                            panic!("expected a reference colour from the open batch")
+                        };
+                        self.original.replace(Some((name, p.data)));
+                    }
+                    _ => {}
+                }
+                Ok(result)
+            }
+        }
+        let dll = mmk_testkit::core_dll().expect("set MMK_CORE_DLL to the test build");
+        // SAFETY: the caller explicitly selects the trusted local test build.
+        let open = || unsafe { Core::load(&dll) }.unwrap();
+        let region = std::env::var("MMK_TEST_REGION").unwrap_or_else(|_| "tw".into());
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let icons = icon_dir(dir);
+        let core = open();
+        let game = load(&core, dir, &region).unwrap();
+        fn probe(core: &Core) -> Probe<'_> {
+            Probe {
+                core,
+                scans: Cell::new(0),
+                missing: Cell::new(0),
+                renders: Cell::new(0),
+                original: Default::default(),
+            }
+        }
+        let cold = probe(&core);
+        let baseline = private();
+        let start = Instant::now();
+        let written = extract_icons(&cold, &game, dir).unwrap();
+        let after = private();
+        let retained_mib = after - baseline;
+        eprintln!(
+            "{region} cold {:?}, {written} written, {} absent, {} layers, tables {baseline:.2}, finished {after:.2}, delta {retained_mib:.2} MiB",
+            start.elapsed(),
+            cold.missing.get(),
+            icon_stamp(&icons).unwrap().layers.len()
+        );
+        assert!(written > 0 && cold.scans.get() == written + cold.missing.get());
+        assert!(retained_mib < 30.0);
+        let (name, original) = cold.original.take().unwrap();
+        assert!(dye_unknown_icons(dir).contains(&name));
+        drop(cold);
+        drop(game);
+        drop(core);
+
+        let core = open();
+        let warm = probe(&core);
+        let game = load(&core, dir, &region).unwrap();
+        std::thread::sleep(Duration::from_secs(4));
+        let before = private();
+        let start = Instant::now();
+        assert_eq!(extract_icons(&warm, &game, dir), Ok(0));
+        let elapsed = start.elapsed();
+        let ready = private();
+        for _ in 0..2 {
+            let png = dyed_icon(&warm, &icons, &name, vec![COLOUR]).unwrap();
+            assert_eq!(png, original);
+        }
+        let coloured = private();
+        let scans = warm.scans.get();
+        eprintln!(
+            "{region} warm {elapsed:?}, {scans} archive requests, tables {before:.2}, ready {ready:.2}, recoloured {coloured:.2} MiB"
+        );
+        assert_eq!(scans, 0);
+        assert_eq!(warm.renders.get(), 1);
+        assert!(coloured - before < 30.0);
+        // A cache hit loads gear in the background. Report this separately from icon work.
+        std::thread::sleep(Duration::from_secs(8));
+        let settled = private();
+        eprintln!("{region} warm at 12s {settled:.2} MiB");
+        assert!(settled - baseline < 30.0);
+    }
+
+    #[derive(Default)]
+    struct IconSource {
+        calls: std::cell::RefCell<Vec<String>>,
+        failed: std::cell::Cell<bool>,
+    }
+
+    impl Requests for IconSource {
+        fn call(&self, k: request::Kind) -> Result<response::Kind, String> {
+            use response::Kind::*;
+            match k {
+                request::Kind::FinishIcons(_) => {
+                    self.calls.borrow_mut().push("finish".into());
+                    Ok(Ack(wire::Ack {}))
+                }
+                request::Kind::GetIcon(i) => {
+                    if let Some(l) = i.layers {
+                        assert_eq!(l.base, [1]);
+                        assert_eq!(l.mask0, [2]);
+                        assert_eq!(l.mask1, [3]);
+                        self.calls.borrow_mut().push("dye".into());
+                        return Ok(Png(wire::Png {
+                            data: vec![i.dye[0] as u8],
+                            ..Default::default()
+                        }));
+                    }
+                    assert!(i.dye.is_empty(), "reopened the archive for a colour");
+                    self.calls.borrow_mut().push(i.name.clone());
+                    if i.name == "absent" {
+                        return Ok(IconMissing(wire::IconMissing {}));
+                    }
+                    if i.name == "retry" && !self.failed.replace(true) {
+                        return Err("temporary read failure".into());
+                    }
+                    Ok(Png(wire::Png {
+                        data: vec![42],
+                        dye_unknown: i.name == "hat",
+                        layers: (i.name == "hat").then(|| wire::DyeLayers {
+                            base: vec![1],
+                            mask0: vec![2],
+                            mask1: vec![3],
+                        }),
+                    }))
+                }
+                _ => panic!("unexpected call"),
+            }
+        }
+    }
+
+    fn icon_game() -> wire::GameData {
+        wire::GameData {
+            icons_version: "v1".into(),
+            equipment_icons: [(1, "hat".into()), (2, "plain".into())].into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn icon_cache_retries_only_errors() {
+        let source = IconSource::default();
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let mut g = icon_game();
+        g.skill_icons = [(1, "absent".into()), (2, "retry".into())].into();
+        assert_eq!(extract_icons(&source, &g, dir), Ok(2));
+        assert_eq!(
+            source.calls.take(),
+            ["absent", "retry", "hat", "plain", "finish"]
+        );
+        assert_eq!(extract_icons(&source, &g, dir), Ok(1));
+        assert_eq!(source.calls.take(), ["retry", "finish"]);
+        assert_eq!(extract_icons(&source, &g, dir), Ok(0));
+        assert!(source.calls.take().is_empty());
+        assert_eq!(dye_unknown_icons(dir), ["hat"]);
+        g.skill_icons.insert(2, "renamed".into());
+        assert_eq!(extract_icons(&source, &g, dir), Ok(3));
+        assert_eq!(
+            source.calls.take(),
+            ["absent", "renamed", "hat", "plain", "finish"]
+        );
+        g.icons_version = "v2".into();
+        assert_eq!(extract_icons(&source, &g, dir), Ok(3));
+        assert_eq!(extract_icons(&source, &g, &dir.join("jp")), Ok(3));
+    }
+
+    #[test]
+    fn icon_batch_finishes_after_write_failure() {
+        let source = IconSource::default();
+        let d = tempfile::tempdir().unwrap();
+        let icons = icon_dir(d.path());
+        std::fs::create_dir_all(&icons).unwrap();
+        std::fs::write(icons.join("item"), b"blocked").unwrap();
+        assert!(extract_icons(&source, &icon_game(), d.path()).is_err());
+        assert_eq!(source.calls.take(), ["hat", "finish"]);
+        assert!(!icons.join("stamp").exists());
+    }
+
+    #[test]
+    fn dyed_icon_uses_cached_layers() {
+        let source = IconSource::default();
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let mut game = icon_game();
+        let icons = icon_dir(dir);
+        let get = |name, dye| dyed_icon(&source, &icons, name, vec![dye]);
+        assert_eq!(get("hat", 5), None);
+        assert!(source.calls.take().is_empty());
+        extract_icons(&source, &game, dir).unwrap();
+        source.calls.take();
+        assert_eq!(get("hat", 5), Some(vec![5]));
+        assert_eq!(get("hat", 5), Some(vec![5]));
+        assert_eq!(get("plain", 6), Some(vec![42]));
+        assert_eq!(source.calls.take(), ["dye"]);
+        game.icons_version = "v2".into();
+        extract_icons(&source, &game, dir).unwrap();
+        source.calls.take();
+        assert_eq!(get("hat", 5), Some(vec![5]));
+        assert_eq!(source.calls.take(), ["dye"]);
+        std::fs::write(icons.join("item/hat.layers"), b"broken").unwrap();
+        assert_eq!(get("hat", 7), Some(vec![42]));
+        assert!(source.calls.take().is_empty());
+        extract_icons(&source, &game, dir).unwrap();
+        assert_eq!(source.calls.take(), ["hat", "finish"]);
+        assert_eq!(get("hat", 7), Some(vec![7]));
+        source.calls.take();
+        game.icons_version.clear();
+        assert_eq!(extract_icons(&source, &game, dir), Ok(0));
+        assert_eq!(get("hat", 7), Some(vec![42]));
+        assert_eq!(get("hat", 8), Some(vec![42]));
+        assert!(source.calls.take().is_empty());
     }
 
     #[test]

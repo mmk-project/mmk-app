@@ -48,6 +48,7 @@ message Request {
     // Since contract 1.8.
     ListClients list_clients = 13;
     CheckSource check_source = 14;
+    FinishIcons finish_icons = 15;
   }
 }
 
@@ -181,7 +182,22 @@ message GetIcon {
   // An item's dye (WornGear.dye): its icon as dyed so, for a dyeable item (another is as it is). Since contract
   // 1.20.
   repeated uint32 dye = 3;
+  // Render this item without reading the game archives. Since 3.1.
+  DyeLayers layers = 4;
 }
+
+// Opaque single-item dye inputs to cache alongside the icon. Since 3.1.
+message DyeLayers {
+  bytes base = 1;
+  bytes mask0 = 2;
+  bytes mask1 = 3;
+}
+
+// Release the batch's images after the last GetIcon. Returns Ack.
+message FinishIcons {}
+
+// Absent from a complete scan. Read failures return Error and can be retried.
+message IconMissing {}
 
 enum IconKind {
   ICON_KIND_UNSPECIFIED = 0;
@@ -220,6 +236,7 @@ message Response {
     // Since contract 1.8.
     Clients clients = 8;
     SourceInfo source_info = 9;
+    IconMissing icon_missing = 10;
   }
 }
 
@@ -251,6 +268,8 @@ message Png {
   // A dyeable item's icon asked for with no dye: its shape drawn in a neutral grey, not the colours the game gives
   // it (those are not known). Since contract 1.21.
   bool dye_unknown = 2;
+  // Present for dyeable items during extraction. Since 3.1.
+  DyeLayers layers = 3;
 }
 
 // What the game client says, by table key.
