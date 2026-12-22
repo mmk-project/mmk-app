@@ -107,7 +107,7 @@ export function useTimeGestures(el: Readonly<ShallowRef<HTMLElement | null>>, h:
       }, HOLD_MS)
     } else {
       e.preventDefault()
-      if (onValueAxis(p)) {
+      if (onValueAxis(p) && !h.select) {
         mode = 'values'
         start = last = p
         return
@@ -151,6 +151,13 @@ export function useTimeGestures(el: Readonly<ShallowRef<HTMLElement | null>>, h:
       // Up or down with a finger: the page's (it scrolls, and the pointer is cancelled).
       if (touch && Math.abs(dy) > Math.abs(dx)) {
         mode = 'none'
+        return
+      }
+      // A full-width selection chart shares its first seconds with the Y labels.
+      if (!touch && h.select && onValueAxis(start) && Math.abs(dy) > Math.abs(dx)) {
+        mode = 'values'
+        h.panY?.(dy)
+        last = p
         return
       }
       mode = 'drag'

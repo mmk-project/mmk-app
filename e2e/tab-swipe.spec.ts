@@ -76,15 +76,15 @@ test('analysis: swipe changes the tab, but not over a chart', async ({ page }) =
   await show(page, BOSS)
   await toAnalysis(page)
   const tab = (name: string) => page.getByRole('tab', { name })
-  await expect(tab(L('analysis.roster'))).toHaveAttribute('aria-selected', 'true')
-  await swipe(page, 'main table', -150)
   await expect(tab(L('analysis.trend'))).toHaveAttribute('aria-selected', 'true')
-  const canvas = 'main [role=tabpanel][data-state=active] canvas'
+  const canvas = 'main canvas[touch-pan-y]'
   await page.locator(canvas).first().waitFor()
   await swipe(page, canvas, -150)
   await expect(tab(L('analysis.trend'))).toHaveAttribute('aria-selected', 'true')
+  await swipe(page, 'main [data-ranking]', -150)
+  await expect(tab(L('analysis.hitsTab'))).toHaveAttribute('aria-selected', 'true')
   await swipe(page, 'main [role=tabpanel][data-state=active]', 150)
-  await expect(tab(L('analysis.roster'))).toHaveAttribute('aria-selected', 'true')
+  await expect(tab(L('analysis.trend'))).toHaveAttribute('aria-selected', 'true')
 })
 
 test('a new tab starts at its top, and the tabs stay in view while scrolling', async ({ page }) => {
@@ -115,17 +115,18 @@ test('a new tab starts at its top, and the tabs stay in view while scrolling', a
   await expect.poll(scrolled).toBe(0)
   expect((await strip.boundingBox())!.y, 'tab row stays put').toBe(top)
 
-  // Analysis: the page scrolls, with the tabs on top of it; a tab opened from below starts at the top.
+  // The two tables scroll independently while the tabs stay in view.
   await show(page, BOSS)
   await toAnalysis(page)
-  const main = page.locator('main')
-  await page.locator('main table').first().waitFor()
+  const main = page.locator('main [data-ranking]')
+  await main.locator('table').waitFor()
   await settle(page)
   const header = page.getByRole('tablist', { name: L('analysis.analysis') })
   const before = (await header.boundingBox())!.y
   await main.evaluate((n) => (n.scrollTop = 9999))
   expect(await main.evaluate((n) => n.scrollTop), 'the list is longer than the screen').toBeGreaterThan(0)
   expect((await header.boundingBox())!.y, 'the tabs stay in view').toBe(before)
+  await page.getByRole('tab', { name: L('analysis.hitsTab') }).click()
   await page.getByRole('tab', { name: L('analysis.trend') }).click()
   await expect.poll(() => main.evaluate((n) => n.scrollTop)).toBe(0)
 })

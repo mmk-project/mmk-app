@@ -59,6 +59,8 @@ const palette = {
   self: tw.blue[400],
   'on-self': tw.blue[950],
   good: tw.emerald[400],
+  'hit-source': tw.cyan[300],
+  'hit-target': tw.purple[300],
   warn: tw.amber[300],
   // Text on warn (the status bar's warning).
   'on-warn': tw.amber[950],
@@ -132,7 +134,16 @@ export default defineConfig({
       return { matcher: matcher.slice(6), selector: (s) => `:root[data-short][data-short] ${s}` }
     },
   ],
+  rules: [
+    ['damage-line', {
+      'background-image': 'linear-gradient(var(--bar), var(--bar))',
+      'background-size': 'var(--fraction) calc(var(--spacing) * 0.5)',
+      'background-position': 'left bottom',
+      'background-repeat': 'no-repeat',
+    }],
+  ],
   shortcuts: {
+    'combat-row': 'h-[var(--combat-row)]',
     // Panels: a card, and the row of its title and tools.
     card: 'bg-panel border border-line rounded-xl min-h-0',
     'card-head': 'flex items-center justify-between gap-2 px-3 pt-2 pb-1 short:(px-2 pt-1 pb-0.5)',

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { best, buildFight, folded, gaps, hitKindRates, perSecond, rotation, skillRows, spanOf, spanSecs, stats, type Naming } from '@/lib/analysis'
+import { statLines, best, buildFight, folded, gaps, hitKindRates, perSecond, rotation, skillRows, spanOf, spanSecs, stats, type Naming } from '@/lib/analysis'
 import type { ActorView, MeterView, TimelineDetail } from '@/types'
 import { detailStamp, healthRange } from '@/lib/detail'
 
@@ -263,4 +263,25 @@ describe('hitKindRates', () => {
     expect(hitKindRates([actor(3, { kind: 'pet', hits: 5 })])).toBeNull()
     expect(hitKindRates([])).toBeNull()
   })
+})
+
+it('sums player counts before division, respects the span, and leaves empty or unknown points blank', () => {
+  const d: TimelineDetail = { step: 1, actorsLeftOut: 0, actors: [
+    { id: 1, kinds: [[0, 1, 0, 1], [1, 1, 1, 0]], skills: [{ id: 10, total: 100, points: [[0,90,9,2],[1,10,1,1]] }] },
+    { id: 2, skills: [{ id: 20, total: 25, points: [[0,25,5,1]] }] },
+  ] }
+  const pet = actor(2, { kind: 'pet', pet: [30, 1] })
+  const f = buildFight(d, view, [a1, pet], naming)!
+  const me = folded(f, true)[0]!
+  expect(stats(f, me, [0, 2], false)).toMatchObject({ rapid: .2, powerful: .1, double: .1 })
+  expect(stats(f, null, [0, 1], false).powerful).toBe(0)
+  const lines = statLines(f, me, [0, 4], 2)
+  expect(lines.rapid[1]).toBe(.2)
+  expect(lines.rapid[3]).toBeNaN()
+  expect(lines.powerful[0]).toBe(0)
+  expect(statLines(f, me, [1, 2], 2).powerful).toEqual([1])
+  expect(statLines(f, me, [0, 1], 1).dps).toHaveLength(1)
+  delete d.actors[0]!.kinds
+  const missing = buildFight(d, view, [a1], naming)!
+  expect(statLines(missing, null, [0, 2], 1).rapid.every(Number.isNaN)).toBe(true)
 })

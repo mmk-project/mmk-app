@@ -44,17 +44,17 @@ export function unknown(found: string[]) {
   })
 }
 
-/** Skill names whole unless their cap is reached or the damage bar beside them has no room to give (the meter's
- * skill table, and the analysis page's skills tab). */
+/** Skill names may truncate at their cap or when their column has no space to spare. */
 export async function checkSkills(page: Page, what: string) {
   const d = await page.evaluate(measureDetail)
   expect(d, `${what}: skill table`).not.toBeNull()
-  expect(d!.heights, `${what}: skill rows`).toEqual([25])
+  checkHeight(page, d!.heights)
+  await checkBars(page)
   const cut = d!.rows
     .filter((r) => r.cut && r.spare >= 4 && !(r.cap !== null && r.width >= r.cap - 1))
     .map(
       (r) =>
-        `skill「${r.name}」cut to ${r.width.toFixed(0)}px (needs ${r.need.toFixed(0)}) while the damage bar has ${r.spare}px to spare`,
+        `skill「${r.name}」cut to ${r.width.toFixed(0)}px (needs ${r.need.toFixed(0)}) while the column has ${r.spare}px to spare`,
     )
   expect(unknown(cut), `${what}: skill names`).toEqual([])
 }
@@ -335,7 +335,7 @@ export async function settle(page: Page) {
 
 /** The ranking's damage shown in full (1,234,567) or short (123.4萬); tapping a damage switches all. */
 export async function setExact(page: Page, exact: boolean) {
-  const amount = page.locator('td div[h-5] > span').first().locator('xpath=..').locator('> *').last()
+  const amount = page.locator('[data-actor] > span').first().locator('xpath=..').locator('> *').last()
   const now = /\d,\d{3}/.test((await amount.textContent()) ?? '')
   if (now !== exact) await amount.click()
   await settle(page)
@@ -345,9 +345,7 @@ export async function toAnalysis(page: Page) {
   await page.evaluate(() => (location.hash = '#/analysis'))
   await page.locator('[role=tablist]').waitFor()
   await settle(page)
-  const roster = page.getByRole('tab', { name: L('analysis.roster') })
-  if (await roster.count()) await roster.click()
-  await settle(page)
+
 }
 
 /** Pick a player in the analysis page's list by name. */
@@ -431,8 +429,7 @@ export function measureRanking(sel: { head: string[]; who: string }) {
   }
 }
 
-/** The skill (or target) table beside the ranking: each row's name, whether it is cut, and the room its damage
- * bar had to spare. */
+/** Room left for each skill name beside its slots and icons. */
 export function measureDetail() {
   const t = [...document.querySelectorAll<HTMLTableElement>('main table[data-detail-table]')].find(
     (x) => x.tBodies[0]?.rows.length && x.getBoundingClientRect().width > 0,
@@ -446,9 +443,9 @@ export function measureDetail() {
     heights: [...new Set(rows.map((r) => +R(r).height.toFixed(1)))],
     rows: rows.map((r) => {
       const lab = r.cells[0]!.querySelector('span[title]')!
-      const bar = r.cells[1]!.querySelector('div')!
-      const spare =
-        R(bar).width - [...bar.querySelectorAll(':scope > span, :scope > em')].reduce((s, e) => s + R(e).width, 0)
+      const spare = R(r.cells[0]!).width - [...r.cells[0]!.firstElementChild!.children].reduce((sum, e) => sum + R(e).width, 0)
+        - parseFloat(getComputedStyle(r.cells[0]!).paddingLeft) * 2
+        - (r.cells[0]!.firstElementChild!.children.length - 1) * parseFloat(getComputedStyle(r.cells[0]!.firstElementChild!).columnGap)
       const cap = parseFloat(getComputedStyle(lab).maxWidth)
       return {
         name: lab.getAttribute('title')!,
@@ -467,7 +464,7 @@ export function measureCards() {
   return [...document.querySelectorAll('main [data-stat-cards]')]
     .filter((g) => g.getBoundingClientRect().width > 0)
     .map((g) => {
-      const cards = [...g.querySelectorAll('.card')].filter((c) => c.getBoundingClientRect().width > 0)
+      const cards = [...g.querySelectorAll('[data-stat]')].filter((c) => c.getBoundingClientRect().width > 0)
       const tops = cards.map((c) => Math.round(c.getBoundingClientRect().top))
       const perRow = [...new Set(tops)].map((t) => tops.filter((x) => x === t).length)
       const clipped: string[] = []
@@ -661,4 +658,67 @@ export async function expectLongNameWhole(page: Page, selector: string, what: st
   expect(m.rows, `${what}: name takes several lines`).toBeGreaterThan(1)
   expect(m.overflow, `${what}: no ellipsis`).not.toBe('ellipsis')
   expect(['none', ''], `${what}: no line clamp`).toContain(m.clamp)
+}
+
+// The old saved fixture predates per-interval rates. Reconstruct them from its recorded player hits.
+export async function withRates(page: Page) {
+  const f = fixture(DUNGEON)
+  const v = f.frames.at(-1)!.view
+  const me = v.actors.find(a => a.kind === 'self')!
+  const hits = f.hits[0]!.log.hits.filter(h => h.src === me.id)
+  const series = f.detail!.actors.find(a => a.id === me.id)!
+  series.kinds = []
+  let offset = 0
+  for (const [i, point] of me.hitTimeline!.entries()) {
+    const group = hits.slice(offset, offset += point[0])
+    const count = (tag: string) => group.filter(h => h.tags.includes(tag)).length
+    const flags = [count('rapid'), count('powerful'), count('doubleHit')] as const
+    series.kinds.push([i, ...flags])
+    me.hitTimeline![i] = [point[0], point[1], point[0], ...flags]
+    const team = v.hitTimeline[i]!
+    v.hitTimeline[i] = [team[0], team[1], point[0], ...flags]
+  }
+  expect(offset).toBe(hits.length)
+  await page.route('**/e2e/fixtures/3.json', r => r.fulfill({ json: f }))
+  await open(page, { fights: [DUNGEON] })
+  await show(page, DUNGEON)
+}
+
+export async function checkSummary(page: Page) {
+  const cells = page.locator('main [data-stat-cards] [data-fit]')
+  await expect(cells.locator('> span:first-child')).toHaveText(['總傷害', 'DPS', '暴擊率', '連擊率', '強擊率', '追擊率'], { timeout: 2000 })
+  const plots = page.locator('main [data-stat-cards] canvas')
+  await expect(plots).toHaveCount(5)
+  expect(await plots.evaluateAll(els => els.map(el => el.getAttribute('data-spark')))).toEqual(['dps', 'crit', 'rapid', 'powerful', 'double'])
+  await expect.poll(() => plots.evaluateAll(els => els.map(el => {
+    const c = el as HTMLCanvasElement
+    return c.getContext('2d')!.getImageData(0,0,c.width,c.height).data.some(n => n !== 0)
+  }))).toEqual([true,true,true,true,true])
+}
+
+export function checkHeight(page: Page, heights: number[]) {
+  expect(heights).toHaveLength(1)
+  expect(heights[0]!).toBeCloseTo(Math.max(25.2, Math.min(35.1, page.viewportSize()!.height * 0.0432)), 0)
+}
+
+export async function checkBars(page: Page) {
+  const tables = await page.locator('main table:visible').evaluateAll(tables => tables.map(t =>
+    [...t.querySelectorAll('tbody tr.damage-line')].slice(0,4).map(r => {
+      const s = getComputedStyle(r)
+      const [fraction, height] = s.backgroundSize.split(' ').map(parseFloat)
+      const room = r.getBoundingClientRect().width
+      return { h:height, x:parseFloat(s.backgroundPositionX), w:room * fraction! / 100, image:s.backgroundImage,
+        room, amount: Number(r.getAttribute('data-amount')) }
+    })))
+  expect(tables).toHaveLength(2)
+  for (const rows of tables) {
+    expect(rows.length).toBeGreaterThan(0)
+    for (const r of rows) {
+      expect(r.image).toContain('linear-gradient')
+      expect(r.h).toBe(2)
+      expect(r.x).toBe(0)
+      expect(r.amount).toBeGreaterThan(0)
+      expect(r.w).toBeCloseTo(r.room * r.amount / rows[0]!.amount, 0)
+    }
+  }
 }

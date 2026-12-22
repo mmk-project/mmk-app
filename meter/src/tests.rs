@@ -567,7 +567,7 @@ fn timelines_are_per_tick_from_the_first_hit() {
     );
     let a = &f.current.actors[&1];
     assert_eq!(a.timeline, [10, 0, 21]);
-    assert_eq!(a.hit_timeline, [(1, 1), (0, 0), (2, 0)]);
+    assert_eq!(a.hit_timeline, [[1, 1, 0, 0, 0], [0; 5], [2, 0, 0, 0, 0]]);
     assert_eq!(a.skills[&5].slots, [(0, 10, 1, 1), (2, 20, 1, 0)]);
     assert_eq!((a.crits, a.max_hit, a.targets[&9]), (1, 20, 31));
 }
@@ -1287,4 +1287,50 @@ fn a_core_reset_closes_the_fight_and_forgets_who_is_who_but_not_the_grades() {
     // Nothing going on: nothing to close.
     let c = f.event(&ev(Kind::CoreReset(wire::CoreReset::default())));
     assert!(!c.closed);
+}
+
+#[test]
+fn sub_stats_keep_time_and_exclude_pet_hits() {
+    use mmk_proto::wire::HitMark as F;
+    use view::{HitPoint, meter_view, restep, restep_detail, timeline_detail};
+    let all = (1u64 << F::Rapid as u64) | (1 << F::Powerful as u64) | (1 << F::DoubleHit as u64);
+    let mut f = Fights::new(20.);
+    run(
+        &mut f,
+        &[
+            ev(Kind::Actor(actor(1, ActorKind::Self_, Some("me")))),
+            ev(Kind::Actor(wire::Actor {
+                pet: Some(30),
+                owner: Some(1),
+                ..actor(4, ActorKind::Pet, None)
+            })),
+            hit(1, 0., 1, 9, 5, 5, all),
+            hit(2, 0., 4, 9, 6, 10, all | 1),
+            hit(3, 0.5, 2, 9, 5, 6, 1 << F::Rapid as u64),
+        ],
+    );
+    f.current.rename(2, 1);
+    let v = meter_view(&f, &f.current, 0.5, 6);
+    assert_eq!(
+        v.hit_timeline,
+        [
+            HitPoint::Full([2, 1, 1, 1, 1, 1]),
+            HitPoint::Full([1, 0, 1, 1, 0, 0])
+        ]
+    );
+    assert_eq!(
+        restep(v, 1.).hit_timeline,
+        [HitPoint::Full([3, 1, 2, 2, 1, 1])]
+    );
+    let d = restep_detail(timeline_detail(&f, &f.current, 0.5), 1.);
+    assert_eq!(
+        d.actors
+            .iter()
+            .find(|a| a.id == 1)
+            .unwrap()
+            .kinds
+            .as_deref(),
+        Some(&[(0, 2, 1, 1)][..])
+    );
+    assert!(d.actors.iter().find(|a| a.id == 4).unwrap().kinds.is_none());
 }

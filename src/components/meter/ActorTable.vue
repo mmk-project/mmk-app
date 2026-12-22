@@ -31,7 +31,8 @@ const rows = computed(() => {
     self: meter.isSelf(a),
     selected: a.id === sel,
     color: meter.colorOf(a),
-    width: Math.round((a.total / top) * 1000) / 10 + '%',
+    total: a.total,
+    width: (a.total / top) * 100 + '%',
     amount: exact.value ? fmt(a.total) : compact(a.total),
     amountTitle: fmt(a.total),
     share: pct(a.share),
@@ -58,7 +59,6 @@ const TH = RANK_TH
 // Numbers are never cut short: their columns are as wide as they are.
 const TD = RANK_TD
 const NUM = 'text-right font-mono'
-const NAME = 'px-1 py-0.5 border-b border-line/60'
 // Number columns are sized by widths; some give way to the name as the card narrows, whatever the window.
 const COL = {
   rank: 'font-mono @max-lg:hidden',
@@ -95,17 +95,18 @@ const COL = {
           v-for="r in rows"
           :key="r.id"
           cursor-pointer
-          class="hover:bg-white/5"
+          class="combat-row damage-line hover:bg-white/5"
+          :data-amount="r.total"
+          :style="{ '--fraction': r.width, '--bar': r.color }"
           :class="{ 'bg-white/8': r.selected }"
           @click="meter.selected = r.selected ? null : r.id"
         >
           <td :class="[TD, COL.rank, 'text-muted']" :style="widths.rank" data-col="rank">{{ r.rank }}</td>
           <!-- On a narrow card the other columns give way first. -->
-          <td :class="NAME">
+          <td :class="TD">
             <ActorBar
               :label="r.label"
               :color="r.color"
-              :width="r.width"
               :amount="r.amount"
               :amount-title="r.amountTitle"
               :job-icon="r.jobIcon"

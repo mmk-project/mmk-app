@@ -7,6 +7,48 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Hits, criticals, eligible player hits, rapid, powerful and double. Old recorded
+/// views have only the first two counts and cannot give the other rates.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(untagged)]
+pub enum HitPoint {
+    Full([u32; 6]),
+    Pair([u32; 2]),
+}
+
+impl Default for HitPoint {
+    fn default() -> Self {
+        Self::Full([0; 6])
+    }
+}
+
+impl HitPoint {
+    fn add(&mut self, rhs: Self) {
+        match (self, rhs) {
+            (Self::Full(a), Self::Full(b)) => {
+                for (x, n) in a.iter_mut().zip(b) {
+                    *x += n;
+                }
+            }
+            (Self::Pair(a), Self::Pair(b)) => {
+                a[0] += b[0];
+                a[1] += b[1];
+            }
+            // A view produced by the meter uses a single shape throughout.
+            (left, right) => {
+                let pair = |p: Self| match p {
+                    Self::Pair(v) => v,
+                    Self::Full([a, b, ..]) => [a, b],
+                };
+                let [h, c] = pair(*left);
+                let [x, y] = pair(right);
+                *left = Self::Pair([h + x, c + y]);
+            }
+        }
+    }
+}
+
 pub const MAX_ACTORS: usize = 32;
 pub const MAX_SKILLS: usize = 48;
 pub const MAX_TARGETS: usize = 16;
@@ -89,7 +131,7 @@ pub struct ActorView {
     /// timeline is sent.
     pub casts_left_out: u32,
     /// (hits, critical hits) per `MeterView::step`; our own character only.
-    pub hit_timeline: Vec<(u32, u32)>,
+    pub hit_timeline: Vec<HitPoint>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -136,7 +178,7 @@ pub struct MeterView {
     /// Our side's damage per `step`.
     pub timeline: Vec<u64>,
     /// Our side's (hits, critical hits) per `step`.
-    pub hit_timeline: Vec<(u32, u32)>,
+    pub hit_timeline: Vec<HitPoint>,
     pub actors: Vec<ActorView>,
     /// Zone key of the zone.
     pub zone: Option<u32>,
@@ -181,12 +223,35 @@ fn regroup(tl: &[u64], k: usize) -> Vec<u64> {
     tl.chunks(k).map(|c| c.iter().sum()).collect()
 }
 
-/// Sums of `k` consecutive (hits, critical hits).
-fn regroup_hits<T: Copy + Into<u32>>(tl: &[(T, T)], k: usize) -> Vec<(u32, u32)> {
+fn hit_point([hits, crits, rapid, powerful, double]: [u16; 5], player: bool) -> HitPoint {
+    let eligible = if player {
+        [hits, rapid, powerful, double]
+    } else {
+        [0; 4]
+    };
+    HitPoint::Full(
+        [
+            hits,
+            crits,
+            eligible[0],
+            eligible[1],
+            eligible[2],
+            eligible[3],
+        ]
+        .map(u32::from),
+    )
+}
+
+fn regroup_hits(tl: &[HitPoint], k: usize) -> Vec<HitPoint> {
     tl.chunks(k)
         .map(|c| {
             c.iter()
-                .fold((0, 0), |a, &(h, x)| (a.0 + h.into(), a.1 + x.into()))
+                .copied()
+                .reduce(|mut sum, p| {
+                    sum.add(p);
+                    sum
+                })
+                .unwrap()
         })
         .collect()
 }
@@ -272,7 +337,13 @@ fn actor_view(
             false => 0,
         },
         hit_timeline: match timeline_ticks {
-            Some(k) if kind == Role::Me => regroup_hits(&a.hit_timeline, k),
+            Some(k) if kind == Role::Me => {
+                let mut out = vec![HitPoint::default(); a.hit_timeline.len().div_ceil(k)];
+                for (i, &point) in a.hit_timeline.iter().enumerate() {
+                    out[i / k].add(hit_point(point, true));
+                }
+                out
+            }
             _ => vec![],
         },
     }
@@ -498,11 +569,11 @@ pub fn meter_view(fights: &Fights, e: &Fight, step: f64, chart: usize) -> MeterV
             timeline[i / k] += v;
         }
     }
-    let mut hit_timeline = vec![(0u32, 0u32); timeline.len()];
-    for (_, _, a) in &side {
-        for (i, (h, c)) in regroup_hits(&a.hit_timeline, k).into_iter().enumerate() {
-            let t = &mut hit_timeline[i];
-            *t = (t.0 + h, t.1 + c);
+    let mut hit_timeline = vec![HitPoint::default(); timeline.len()];
+    for (_, kind, a) in &side {
+        let player = matches!(kind, Role::Me | Role::Player);
+        for (i, &point) in a.hit_timeline.iter().enumerate() {
+            hit_timeline[i / k].add(hit_point(point, player));
         }
     }
     let ours: HashSet<u64> = side.iter().map(|&(aid, _, _)| aid).collect();
@@ -581,6 +652,10 @@ pub struct SkillSeries {
 #[serde(rename_all = "camelCase")]
 pub struct ActorSeries {
     pub id: u64,
+    /// Sparse (slot, rapid, powerful, double). Absent if unavailable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub kinds: Option<Vec<(u32, u32, u32, u32)>>,
     pub skills: Vec<SkillSeries>,
     /// Who it is, with its numbers (no timelines): also for those past the view's [`MAX_ACTORS`].
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -614,11 +689,11 @@ pub struct TimelineDetail {
 }
 
 /// Points of `slots` (TICK slots) grouped `k` to a point.
-fn group_points(
-    slots: impl Iterator<Item = (u32, u64, u32, u32)>,
+fn group_points<T: Copy + std::ops::Add<Output = T>>(
+    slots: impl Iterator<Item = (u32, T, u32, u32)>,
     k: u32,
-) -> Vec<(u32, u64, u32, u32)> {
-    let mut out: Vec<(u32, u64, u32, u32)> = vec![];
+) -> Vec<(u32, T, u32, u32)> {
+    let mut out: Vec<(u32, T, u32, u32)> = vec![];
     for (s, d, h, c) in slots {
         let p = s / k;
         match out.last_mut() {
@@ -658,6 +733,17 @@ pub fn timeline_detail(fights: &Fights, e: &Fight, step: f64) -> TimelineDetail 
             skills.sort_by_key(|s| Reverse(s.total));
             ActorSeries {
                 id,
+                kinds: matches!(kind, Role::Me | Role::Player).then(|| {
+                    group_points(
+                        a.hit_timeline
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, &[_, _, r, p, d])| {
+                                (r | p | d != 0).then_some((i as u32, r as u32, p as u32, d as u32))
+                            }),
+                        k as u32,
+                    )
+                }),
                 skills,
                 actor: Some(actor_view(r, m, id, kind, a, total, dur, None)),
             }
@@ -678,13 +764,18 @@ pub fn timeline_detail(fights: &Fights, e: &Fight, step: f64) -> TimelineDetail 
 /// (new among those shown, or back after dropping out) are sent whole.
 pub fn cut_detail(d: &mut TimelineDetail, from: u32, have: &[u64]) {
     let known = d.actors.iter_mut().filter(|a| have.contains(&a.id));
-    for s in known.flat_map(|a| a.skills.iter_mut()) {
-        let n = s.points.partition_point(|p| p.0 < from);
-        let (dmg, hits) = s.points[..n]
-            .iter()
-            .fold((0u64, 0u32), |(d, h), p| (d + p.1, h + p.2));
-        s.points.drain(..n);
-        s.before = Some((dmg, hits));
+    for a in known {
+        if let Some(points) = &mut a.kinds {
+            points.retain(|p| p.0 >= from);
+        }
+        for s in &mut a.skills {
+            let n = s.points.partition_point(|p| p.0 < from);
+            let (dmg, hits) = s.points[..n]
+                .iter()
+                .fold((0u64, 0u32), |(d, h), p| (d + p.1, h + p.2));
+            s.points.drain(..n);
+            s.before = Some((dmg, hits));
+        }
     }
     d.from = Some(from);
 }
@@ -694,6 +785,9 @@ pub fn restep_detail(mut d: TimelineDetail, step: f64) -> TimelineDetail {
     let k = ((step / d.step).round() as u32).max(1);
     if k > 1 {
         for a in &mut d.actors {
+            if let Some(points) = &mut a.kinds {
+                *points = group_points(points.iter().copied(), k);
+            }
             for s in &mut a.skills {
                 s.points = group_points(s.points.iter().copied(), k);
             }
@@ -1024,7 +1118,14 @@ mod tests {
         let v = restep(fine, 1.0);
         assert_eq!(
             (v.step, v.timeline, v.hit_timeline),
-            (1.0, vec![3, 4], vec![(2, 2), (1, 1)])
+            (
+                1.0,
+                vec![3, 4],
+                vec![
+                    HitPoint::Full([2, 2, 0, 0, 0, 0]),
+                    HitPoint::Full([1, 1, 0, 0, 0, 0])
+                ]
+            )
         );
     }
 
@@ -1036,6 +1137,7 @@ mod tests {
             actors: [1, 2]
                 .map(|id| ActorSeries {
                     id,
+                    kinds: None,
                     actor: None,
                     skills: vec![SkillSeries {
                         id: 7,

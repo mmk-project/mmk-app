@@ -1,14 +1,10 @@
 <script setup lang="ts">
-// Fight analysis, for one player or our whole side, a tab at a time under whom it is of: who did how much (the
-// list picks whom the rest shows, and whom the chart compares), six numbers and DPS over the fight (drag to pick a
-// span; everything else follows it), how much each skill did, each hit and why, and when each skill was used. A
-// name picked on the list tab shows the DPS, or goes back to the tab the header's name opened it from; a skill
-// picked, its hits. Wide, the list stays on the left and a name picked keeps the tab. Numbers: lib/analysis.ts.
-import { useIntervalFn, useResizeObserver } from '@vueuse/core'
+// The trend combines chart, ranking and skills. All tabs keep the same player, range and time view.
+import { useIntervalFn } from '@vueuse/core'
 import { useNarrow } from '@/lib/media'
 import { useTabSwipe } from '@/lib/tabSwipe'
 import { TabsContent, TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
-import { computed, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import RosterTable from '@/components/analysis/RosterTable.vue'
 import HitCauses from '@/components/analysis/HitCauses.vue'
@@ -17,7 +13,7 @@ import SkillBars from '@/components/analysis/SkillBars.vue'
 import StatTiles from '@/components/analysis/StatTiles.vue'
 import PersonalOnlyNote from '@/components/PersonalOnlyNote.vue'
 import TrendChart from '@/components/analysis/TrendChart.vue'
-import { TEAM_LINES, buildFight, folded, sideText, rotation, skillRows, spanOf, spanSecs, stats, type Span } from '@/lib/analysis'
+import { TEAM_LINES, buildFight, folded, sideText, rotation, skillRows, spanOf, spanSecs, statLines, stats, type SkillRow, type Span } from '@/lib/analysis'
 import { api } from '@/lib/backend'
 import type { TimeView, ValueView } from '@/lib/chart/view'
 import { bossHealth, detailActors, detailFrom, detailStamp, healthRange, healthText, joinDetail } from '@/lib/detail'
@@ -166,7 +162,8 @@ const whoNote = computed(() => {
   return [w.job, owner ? t('analysis.ownerSummon', { name: owner }) : '', w.parts ? t('analysis.inclSummons', { n: w.parts.length - 1 }) : ''].filter(Boolean).join(t('common.sep'))
 })
 const side = computed(() => (fight.value ? sideText(fight.value) : ''))
-const skills = computed(() => (fight.value && who.value ? skillRows(fight.value, who.value, span.value, whole.value) : []))
+const lines = computed(() => fight.value && statLines(fight.value, who.value, span.value, prefs.smoothSecs))
+const skills = computed(() => (fight.value ? skillRows(fight.value, who.value, span.value, whole.value) : []))
 /** Hits one by one of the player in view (with their pets), from the fight's record (saved fights only: the
  * backend says so for others). */
 const savedHits = shallowRef<HitLog | null>(null)
@@ -218,161 +215,95 @@ const leftOut = computed(() => ({
   // The timeline draws the uses of the one picked (not its pets': `folded` keeps its own `uses`).
   casts: who.value?.actor.castsLeftOut ?? 0,
 }))
-// Tabs. Wide (as the @4xl container query), the list is beside them and has none of its own.
 const page = useTemplateRef<HTMLElement>('page')
-// Taken a frame later, out of the observer's callback: the layout it changes (the list beside or in a tab, and the
-// page's scroll bar with it) would otherwise hold back other observers' notes in the same frame.
-const wide = ref(false)
-let wideFrame = 0
-useResizeObserver(page, ([e]) => {
-  const w = e!.contentRect.width
-  cancelAnimationFrame(wideFrame)
-  wideFrame = requestAnimationFrame(() => (wide.value = w >= 896))
-})
-onBeforeUnmount(() => cancelAnimationFrame(wideFrame))
-const narrow = useNarrow()
-type Tab = 'roster' | 'trend' | 'skills' | 'hits' | 'rotation'
-const tab = ref<Tab>('roster')
-watch(wide, (w) => w && tab.value === 'roster' && (tab.value = 'trend'), { immediate: true })
-const TABS = computed(() =>
-  ([['roster', N('analysis.roster')], ['trend', N('analysis.trend')], ['skills', N('common.skill')], ['hits', N('analysis.hitsTab')], ['rotation', N('analysis.timeline')]] as [Tab, Key][]).filter(([key]) => !(wide.value && key === 'roster')),
-)
-// On a phone: swipe sideways over the page to the next tab.
 const pane = ref<HTMLElement | null>(null)
-useTabSwipe(page, () => TABS.value.map(([key]) => key), tab, narrow, pane)
-/** The tab the header's name opened the list from (phone): a name picked there goes back to it. */
-const back = ref<Tab | null>(null)
-function openRoster() {
-  back.value = tab.value === 'roster' ? null : tab.value
-  tab.value = 'roster'
-}
-function onPick() {
-  tab.value = back.value ?? 'trend'
-  back.value = null
-}
-/** Tabs that are of one player: with our whole side shown, they ask for one. */
-const ONE: Tab[] = ['skills', 'hits', 'rotation']
-/** A skill picked on the skills tab: the hits tab shows its hits. */
+const narrow = useNarrow()
+type Tab = 'trend' | 'hits' | 'rotation'
+const tab = ref<Tab>('trend')
+const TABS: [Tab, Key][] = [['trend', N('analysis.trend')], ['hits', N('analysis.hitsTab')], ['rotation', N('analysis.timeline')]]
+useTabSwipe(page, () => TABS.map(([key]) => key), tab, narrow, pane)
+
 const hitSkill = ref<{ name: string; ids: number[] } | null>(null)
-watch(() => who.value?.id, () => (hitSkill.value = null))
-function pickSkill(r: { name: string; ids: number[] }) {
+watch(() => who.value?.id, () => (hitSkill.value = null), { flush: 'sync' })
+function pickSkill(r: SkillRow) {
+  // A folded pet stays in its owner's hit log.
+  whoId.value = list.value.find(w => w.id === r.ownerId || w.parts?.some(p => p.id === r.ownerId))?.id ?? r.ownerId
   hitSkill.value = { name: r.name, ids: r.ids }
   tab.value = 'hits'
 }
 
-const smoothSecs = computed(() => Math.max(3, prefs.smoothSecs))
 const rangeText = computed(() => range.value && `${dur(range.value[0])}–${dur(range.value[1])}`)
 const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.value && !fight.value ? t('analysis.noSkillData') : t('common.loading')))
 </script>
 
 <template>
-  <!-- Whom it is of and the tabs on top; under them a tab at a time (the six numbers on the trend's). Wide: the list on the left two fifths and the tabs on the
-       right, each scrolling on its own. -->
   <main ref="page" class="page @container" min-h-0 overflow-auto p-2>
     <p v-if="!fight" class="empty" h-full grid place-items-center>{{ empty }}</p>
-    <div v-else flex flex-col gap-1.5 class="@4xl:(grid grid-cols-5 h-full)">
-      <section v-if="wide" class="card" col-span-2 min-h-0 overflow-auto flex flex-col>
-        <div class="card-head">
-          <h2 class="card-title">{{ t('analysis.whoDidHowMuch') }}</h2>
-          <span class="hint" truncate>{{ t('analysis.rosterHint') }}</span>
-        </div>
-        <RosterTable v-model:focus="whoId" v-model:compare="compareIds" :fight="fight" :list="list" :side="side" :span="span" :secs="spanSecs(fight, span)" />
-        <p v-if="leftOut.actors" class="hint" px-2 py-1 data-left-out>{{ t('analysis.actorsLeftOut', { n: fmt(leftOut.actors) }) }}</p>
-      </section>
-
-      <!-- Its parts keep their height (shrink-0) and the column scrolls: a long tab would otherwise squeeze the tabs away. -->
-      <TabsRoot v-model="tab" flex flex-col gap-1.5 min-w-0 class="@4xl:(col-span-3 min-h-0 overflow-auto) [&>*]:shrink-0">
-        <section class="card" flex flex-col gap-1 p-1.5 sticky top-0 z-10>
-          <h2 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1 min-w-0 text-sm>
-            <i v-if="who" shrink-0 size-2.5 rounded-full :style="{ background: who.color }"></i>
-            <!-- On a phone the name opens the list, and a name picked there brings you back. -->
-            <button v-if="!wide" type="button" flex items-center gap-0.5 min-w-0 cursor-pointer :title="t('analysis.changePlayer')" data-change-player @click="openRoster">
-              <b font-semibold text-strong truncate>{{ who ? who.name : t('analysis.team') }}</b><span shrink-0 text-muted text-xs>▾</span>
-            </button>
-            <b v-else font-semibold text-strong truncate :title="who?.name">{{ who ? who.name : t('analysis.team') }}</b>
-            <!-- The note after the name, or on a line of its own where it doesn't fit beside it; cut only where a line can't hold it. -->
-            <span class="hint" grow max-w-full truncate>{{ who ? whoNote : side }}</span>
-            <span class="hint" whitespace-nowrap>{{ rangeText ?? t('analysis.wholeFight') }}</span>
-            <button v-if="who" type="button" class="btn" shrink-0 py-0.5 text-xs whitespace-nowrap @click="whoId = null">{{ t('analysis.clearTeam') }}</button>
-          </h2>
-          <PersonalOnlyNote v-if="meter.view?.personalOnly" />
-          <TabsList :aria-label="t('analysis.analysis')" class="tab-bar -mx-1.5 -mb-1.5 mt-0.5 border-b-0 border-t rounded-b-xl">
-            <TabsTrigger
-              v-for="[key, label] in TABS"
-              :key="key"
-              :value="key"
-              class="tab-item"
-            >
+    <TabsRoot v-else v-model="tab" h-full min-w-0 gap-2 :class="tab === 'trend' ? 'analysis-trend' : 'flex flex-col'">
+      <section class="analysis-main card" flex flex-col flex-1 min-w-0 overflow-hidden>
+        <header flex items-center flex-wrap gap-x-1 border-b border-line shrink-0 px-1>
+          <TabsList :aria-label="t('analysis.analysis')" flex items-center min-w-0 overflow-x-auto>
+            <TabsTrigger v-for="[key, label] in TABS" :key="key" :value="key" class="tab-item px-2!">
               {{ t(label) }}
             </TabsTrigger>
           </TabsList>
-        </section>
-
-        <div ref="pane" flex flex-col gap-1.5 min-w-0>
-          <TabsContent v-if="!wide" value="roster" class="card" flex flex-col>
-            <!-- A phone held sideways has room for few rows: the tab names the list already. -->
-            <div class="card-head" short:hidden>
-              <h2 class="card-title">{{ t('analysis.whoDidHowMuch') }}</h2>
-              <span class="hint" truncate>{{ t('analysis.rosterHint') }}</span>
-            </div>
-            <RosterTable v-model:focus="whoId" v-model:compare="compareIds" :fight="fight" :list="list" :side="side" :span="span" :secs="spanSecs(fight, span)" @pick="onPick" />
-            <p v-if="leftOut.actors" class="hint" px-2 py-1 data-left-out>{{ t('analysis.actorsLeftOut', { n: fmt(leftOut.actors) }) }}</p>
-          </TabsContent>
-
-          <TabsContent value="trend" flex flex-col gap-1.5>
-            <StatTiles v-if="numbers" :stats="numbers" :one="!!who" :color="who?.color ?? ''" :team="side" />
-            <section class="card" flex flex-col>
-              <div class="card-head" justify-start>
+          <div flex flex-1 min-w-21 items-center justify-end gap-1 px-1 text-xs>
+            <i v-if="who" shrink-0 size-2 rounded-full :style="{ background: who.color }"></i>
+            <select v-model="whoId" data-change-player :aria-label="t('analysis.changePlayer')" :title="who ? who.name + ' ' + whoNote : side" class="bg-panel text-strong max-w-36 min-w-0 truncate">
+              <option :value="null">{{ t('analysis.team') }}</option>
+              <option v-for="w in list" :key="w.id" :value="w.id">{{ w.name }}</option>
+              <option v-if="who && !list.includes(who)" :value="who.id">{{ who.name }}</option>
+            </select>
+            <button v-if="who" type="button" class="btn-ghost" shrink-0 px-1 :aria-label="t('analysis.clearTeam')" :title="t('analysis.clearTeam')" @click="whoId = null">×</button>
+            <span v-if="range && tab !== 'trend'" class="hint" whitespace-nowrap>{{ rangeText }}</span>
+          </div>
+        </header>
+        <PersonalOnlyNote v-if="meter.view?.personalOnly" />
+        <div ref="pane" flex flex-col min-w-0 min-h-0 flex-1>
+          <TabsContent value="trend" flex flex-col min-h-0 flex-1>
+            <StatTiles v-if="numbers" :stats="numbers" :lines="lines" :one="!!who" :team="side" />
+            <div flex flex-col flex-1 min-h-0 class="@container">
+              <div class="card-head" justify-start shrink-0 overflow-x-auto>
                 <h2 class="card-title">{{ t('analysis.dpsTrend') }}</h2>
-                <span class="hint max-sm:hidden">{{ t('analysis.secondsAverage', { n: smoothSecs }) }}</span>
+                <span class="hint @max-lg:hidden">{{ t('analysis.secondsAverage', { n: prefs.smoothSecs }) }}</span>
                 <!-- The legend gives way to the span's button on a phone, so the row stays one line. -->
-                <span flex items-center gap-1 whitespace-nowrap class="hint" :class="{ 'max-sm:hidden': range }"><i size-2.5 rounded-xs bg-bad opacity-40></i>{{ who ? t('analysis.idle') : t('analysis.teamIdle') }}</span>
-                <span v-if="compare.length" class="hint" whitespace-nowrap :class="{ 'max-sm:hidden': range }">{{ t('analysis.comparing', { n: compare.length }) }}</span>
-                <span v-else-if="!who && fight.actors.length > TEAM_LINES" class="hint max-sm:hidden" whitespace-nowrap>{{ t('analysis.top', { n: TEAM_LINES }) }}</span>
-                <span v-if="(who || compare.length) && fight.count > 1" flex items-center gap-1 whitespace-nowrap class="hint max-sm:hidden"><i w-3 border-t-2 border-dashed border-muted></i>{{ t('analysis.teamAverage') }}</span>
+                <span flex items-center gap-1 whitespace-nowrap class="hint" :class="{ '@max-lg:hidden': range }"><i size-2.5 rounded-xs bg-bad opacity-40></i>{{ who ? t('analysis.idle') : t('analysis.teamIdle') }}</span>
+                <span v-if="compare.length" class="hint" whitespace-nowrap :class="{ '@max-lg:hidden': range }">{{ t('analysis.comparing', { n: compare.length }) }}</span>
+                <span v-else-if="!who && fight.actors.length > TEAM_LINES" class="hint @max-lg:hidden" whitespace-nowrap>{{ t('analysis.top', { n: TEAM_LINES }) }}</span>
+                <span v-if="(who || compare.length) && fight.count > 1" flex items-center gap-1 whitespace-nowrap class="hint @max-lg:hidden"><i w-3 border-t-2 border-dashed border-muted></i>{{ t('analysis.teamAverage') }}</span>
                 <span class="hint" flex-1 min-w-0 overflow-x-auto whitespace-nowrap :title="trendHealth">{{ trendHealth }}</span>
                 <button v-if="compare.length" type="button" class="btn" py-0.5 text-xs whitespace-nowrap @click="compareIds = []">{{ t('analysis.clearComparison') }}</button>
                 <button v-if="view || trendY" type="button" class="btn" py-0.5 text-xs whitespace-nowrap @click="unzoom">{{ t('analysis.resetZoom') }}</button>
                 <button v-if="range" type="button" class="btn" py-0.5 text-xs whitespace-nowrap @click="range = null">{{ rangeText }}{{ t('common.space') }}{{ t('analysis.clearRange') }}</button>
-                <span v-else-if="!trendHealth && !compare.length && !view && !trendY" class="hint max-sm:hidden">{{ t('analysis.chartHint') }}</span>
+                <span v-else-if="!trendHealth && !compare.length && !view && !trendY" class="hint @max-lg:hidden">{{ t('analysis.chartHint') }}</span>
               </div>
               <p v-if="leftOut.breaks" class="hint" px-3 data-left-out>{{ t('chart.breaksLeftOut', { n: fmt(leftOut.breaks) }) }}</p>
               <TrendChart
-                h-64
-                class="@4xl:h-80 short:h-48"
+                flex-1
                 :fight="fight"
                 :who="who"
                 :compare="compare"
                 :range="range"
                 :best="numbers?.best ?? null"
-                :smooth-secs="smoothSecs"
+                :smooth-secs="prefs.smoothSecs"
                 :view="view"
                 :y-view="trendY"
                 @range="(r) => (range = r)"
                 @view="(v) => (view = v)"
                 @y-view="(v) => (trendY = v)"
               />
-            </section>
-          </TabsContent>
-
-          <!-- Of one player: with our whole side shown, a word on picking one. -->
-          <TabsContent v-for="key in who ? [] : ONE" :key="key" :value="key" class="card">
-            <p class="empty">{{ wide ? t('analysis.pickPlayer') : t('analysis.pickPlayerRoster') }}</p>
-          </TabsContent>
-
-          <TabsContent v-if="who" value="skills" class="card" flex flex-col>
-            <div class="card-head">
-              <h2 class="card-title">{{ t('analysis.skillContribution') }}</h2>
-              <span class="hint" truncate>{{ rangeText ?? t('analysis.wholeFight') }}{{ t('common.sep') }}{{ t('analysis.tapSkillSeeEach') }}</span>
             </div>
-            <!-- With pets: whose each skill is, on its color mark. -->
-            <SkillBars :rows="skills" :owners="!!who.parts" :whole="whole" @pick="pickSkill" />
           </TabsContent>
 
-          <TabsContent v-if="who" value="hits" class="card" flex flex-col>
+          <TabsContent v-if="!who && tab !== 'trend'" :value="tab">
+            <p class="empty">{{ t('analysis.pickPlayer') }}</p>
+          </TabsContent>
+
+          <TabsContent v-if="who" value="hits" overflow-hidden flex flex-col flex-1 min-h-0>
             <div class="card-head" justify-start>
               <h2 class="card-title">{{ t('analysis.hitAnalysis') }}</h2>
-              <span class="hint max-sm:hidden" truncate>{{ t('analysis.hitDotsHint') }}</span>
+              <span text-xs text-hit-source>● {{ t('analysis.hitSource') }}</span>
+              <span text-xs text-hit-target>● {{ t('analysis.hitTarget') }}</span>
               <span flex-1></span>
               <button v-if="view || hitsY" type="button" class="btn" py-0.5 text-xs whitespace-nowrap @click="unzoom">{{ t('analysis.resetZoom') }}</button>
             </div>
@@ -381,6 +312,7 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
             <p v-if="hitLog?.effectsLeftOut" class="hint" px-2 data-left-out>{{ t('analysis.effectsLeftOut', { n: fmt(hitLog.effectsLeftOut) }) }}</p>
             <HitCauses
               v-if="hitLog && hitLog.hits.length"
+              :key="who.id"
               :fight="fight"
               :who="who"
               :log="hitLog"
@@ -397,10 +329,10 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
             <p v-else class="empty">{{ host(hitNote) }}</p>
           </TabsContent>
 
-          <TabsContent v-if="who" value="rotation" class="card" flex flex-col>
+          <TabsContent v-if="who" value="rotation" overflow-auto min-h-0 flex flex-col>
             <div class="card-head" justify-start>
               <h2 class="card-title">{{ t('analysis.skillTimeline') }}</h2>
-              <span class="hint max-sm:hidden" truncate>{{ t('analysis.castLinesHint') }}</span>
+              <span class="hint @max-lg:hidden" truncate>{{ t('analysis.castLinesHint') }}</span>
               <span flex-1></span>
               <button v-if="view" type="button" class="btn" py-0.5 text-xs whitespace-nowrap @click="unzoom">{{ t('analysis.resetZoom') }}</button>
             </div>
@@ -409,7 +341,27 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
             <p v-else class="empty">{{ t('analysis.noCastRecordTop', { name: who.name }) }}</p>
           </TabsContent>
         </div>
-      </TabsRoot>
-    </div>
+      </section>
+
+      <section v-if="tab === 'trend'" class="card" flex flex-col min-w-0 overflow-hidden>
+        <div class="card-head" shrink-0>
+          <h2 class="card-title">{{ t('meter.damageRanking') }}</h2>
+          <span class="hint" truncate>{{ t('analysis.rosterHint') }}</span>
+        </div>
+        <div data-ranking overflow-auto min-h-0 flex-1>
+          <RosterTable v-model:focus="whoId" v-model:compare="compareIds" :fight="fight" :list="list" :side="side" :span="span" :secs="spanSecs(fight, span)" />
+          <p v-if="leftOut.actors" class="hint" px-2 py-1 data-left-out>{{ t('analysis.actorsLeftOut', { n: fmt(leftOut.actors) }) }}</p>
+        </div>
+      </section>
+      <section v-if="tab === 'trend'" class="card" flex flex-col min-w-0 overflow-hidden>
+        <div class="card-head" shrink-0>
+          <h2 class="card-title truncate">{{ who ? t('meter.ownerSkills', { name: who.name }) : t('meter.teamSkillBreakdown') }}</h2>
+          <span class="hint" truncate>{{ t('analysis.tapSkillSeeEach') }}</span>
+        </div>
+        <div data-skills overflow-auto min-h-0 flex-1>
+          <SkillBars :rows="skills" :owners="!who || !!who.parts" :whole="whole" @pick="pickSkill" />
+        </div>
+      </section>
+    </TabsRoot>
   </main>
 </template>

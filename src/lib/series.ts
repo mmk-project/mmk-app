@@ -1,5 +1,6 @@
 // Time series helpers shared by the charts.
 import { dur } from '@/lib/format'
+import type { HitPoint } from '@/types'
 
 /** Per-second rates (`scale` = points per second), each averaged with the k - 1 before it; the first second counts as a whole one. */
 export function smooth(tl: number[], k: number, scale: number) {
@@ -13,21 +14,26 @@ export function smooth(tl: number[], k: number, scale: number) {
   return out
 }
 
-/** Critical hit rate per point over the last k points; NaN where there were no hits. */
-export function critRate(tl: [number, number][], k: number) {
+/** Count hits in the window before dividing. Only player hits are eligible for the three flags. */
+export function critRate(tl: HitPoint[], k: number, flag: 1 | 3 | 4 | 5 = 1) {
+  const denominator = flag === 1 ? 0 : 2
   const out = new Array<number>(tl.length)
-  let hits = 0,
-    crits = 0
+  let hits = 0, triggered = 0
   for (let i = 0; i < tl.length; i++) {
-    hits += tl[i]![0]
-    crits += tl[i]![1]
+    const p = tl[i]!
+    hits += p[denominator] ?? 0
+    triggered += p[flag] ?? 0
     if (i >= k) {
-      hits -= tl[i - k]![0]
-      crits -= tl[i - k]![1]
+      hits -= tl[i - k]![denominator] ?? 0
+      triggered -= tl[i - k]![flag] ?? 0
     }
-    out[i] = hits ? crits / hits : NaN
+    out[i] = hits ? triggered / hits : NaN
   }
   return out
+}
+
+export function rateLines(points: HitPoint[], k: number) {
+  return { crit: critRate(points, k), rapid: critRate(points, k, 3), powerful: critRate(points, k, 4), double: critRate(points, k, 5) }
 }
 
 /** Smallest window the settings offer, seconds. */

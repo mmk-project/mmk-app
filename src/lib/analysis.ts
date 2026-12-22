@@ -1,9 +1,9 @@
 // The fight analysis's numbers: each actor's damage per point, the time it did no damage, its best
 // stretch, and its skills over any span of the fight; and the skill uses for the rotation lanes.
 // Plain functions of their inputs.
-import { skillUses } from '@/lib/series'
+import { rateLines, skillUses, smoothPoints } from '@/lib/series'
 import { t } from '@/lib/i18n'
-import type { ActorKind, ActorView, MeterView, TimelineDetail } from '@/types'
+import type { ActorKind, ActorView, ActorSeries, HitPoint, MeterView, TimelineDetail } from '@/types'
 
 /** Shortest stretch without damage counted as a gap, seconds. */
 export const GAP_SECS = 3
@@ -38,6 +38,7 @@ export interface Who {
   dmg: Float64Array
   hits: Uint32Array
   crits: Uint32Array
+  kinds?: ActorSeries['kinds']
   skills: SkillSeries[]
   /** Skill uses (combo stages merged); empty when the backend did not send them. */
   uses: { t: number; name: string }[]
@@ -60,6 +61,7 @@ export interface Fight {
   team: Float64Array
   teamHits: Float64Array
   teamCrits: Float64Array
+  hitTimeline?: HitPoint[]
   /** Everyone on our side. */
   count: number
   breaks: [number, number | null][]
@@ -126,6 +128,7 @@ export function buildFight(d: TimelineDetail, v: MeterView, shown: ActorView[], 
       dmg,
       hits,
       crits,
+      kinds: s.kinds,
       skills: skills.map(({ total: _, ...g }) => g),
       uses: skillUses(a.casts ?? [], k.skillName),
       maxHit,
@@ -162,6 +165,7 @@ export function buildFight(d: TimelineDetail, v: MeterView, shown: ActorView[], 
     team,
     teamHits,
     teamCrits,
+    hitTimeline: own && v.hitTimeline[0]?.length === 6 ? v.hitTimeline : undefined,
     count: Math.max(v.actorCount, actors.length),
     breaks: v.breaks ?? [],
   }
@@ -281,7 +285,7 @@ export interface Stats {
   of: number
   crit: number
   hits: number
-  /** Share of hits with the 強擊, the 連擊 and the 追擊 flag; whole fight only (not known per point), else null. */
+  /** Shares of eligible hits. Unknown if the recording lacks per-point counts. */
   powerful: number | null
   rapid: number | null
   double: number | null
@@ -298,8 +302,45 @@ export interface Stats {
   gapShare: number
 }
 
-/** Shares of hits with the 強擊, 連擊 and 追擊 flag among the players' own hits in `actors` (pets and companions carry
- * no such flags, so they are left out); null where no player hit. */
+/** Counts for one selection. Folded pets may contribute to criticals, never to the player's flags. */
+function hitPoints(f: Fight, who: Who | null, [a, z]: Span): HitPoint[] {
+  if (!who && f.hitTimeline) return f.hitTimeline.slice(a, z)
+  const players = (who ? [who.parts?.[0] ?? who] : f.actors).filter(w => w.kind === 'player' || w.kind === 'self')
+  const known = players.length > 0 && players.every(w => w.kinds)
+  const hits = who?.hits ?? f.teamHits, crits = who?.crits ?? f.teamCrits
+  const points = Array.from({ length: z - a }, (_, j): HitPoint => {
+    const i = a + j
+    if (!known) return [hits[i]!, crits[i]!]
+    return [hits[i]!, crits[i]!, players.reduce((n, w) => n + w.hits[i]!, 0), 0, 0, 0]
+  })
+  if (known) for (const w of players) for (const [i, r, p, d] of w.kinds!) {
+    const x = points[i - a]
+    if (x?.length === 6) {
+      x[3] += r
+      x[4] += p
+      x[5] += d
+    }
+  }
+  return points
+}
+
+export function statLines(f: Fight, who: Who | null, span: Span, seconds: number) {
+  const dmg = (who?.dmg ?? f.team).subarray(...span)
+  const k = smoothPoints(seconds, f.S)
+  return { dps: perSecond(dmg, dmg.length, f.S, k), ...rateLines(hitPoints(f, who, span), k) }
+}
+
+export function spanRates(points: HitPoint[]) {
+  let hits = 0, rapid = 0, powerful = 0, double = 0
+  for (const p of points) if (p.length === 6) {
+    hits += p[2]
+    rapid += p[3]
+    powerful += p[4]
+    double += p[5]
+  }
+  return hits ? { rapid: rapid / hits, powerful: powerful / hits, double: double / hits } : null
+}
+
 export function hitKindRates(actors: ActorView[]): { powerful: number; rapid: number; double: number } | null {
   const rated = actors.filter((a) => a.kind === 'self' || a.kind === 'player')
   const hits = rated.reduce((t, a) => t + a.hits, 0)
@@ -334,7 +375,9 @@ export function stats(f: Fight, who: Who | null, span: Span, whole: boolean, pee
         // Whose: for our whole side, and a pet's of a player with them.
         maxWho = who?.id === w.id ? '' : w.name
       }
-  const kinds = whole ? hitKindRates(who ? [who.actor] : f.actors.map((w) => w.actor)) : null
+  const kinds = whole && (who || !f.hitTimeline)
+    ? hitKindRates(who ? [who.actor] : f.actors.map(w => w.actor))
+    : spanRates(hitPoints(f, who, span))
   return {
     dmg,
     dps: dmg / secs,
@@ -367,6 +410,7 @@ export interface SkillRow {
   /** Whose skill: its color, and its name in our whole side's list. */
   color: string
   owner: string
+  ownerId: number
   dmg: number
   /** Of the damage listed. */
   share: number
@@ -405,6 +449,7 @@ export function skillRows(f: Fight, who: Who | null, span: Span, whole: boolean)
         ids: g.ids,
         color: w.color,
         owner: w.name,
+        ownerId: w.id,
         dmg,
         share: 0,
         hits,
