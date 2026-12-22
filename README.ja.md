@@ -1,98 +1,46 @@
-# MMK — Mabinogi Mobile kit
+<h1 align="center">MMK</h1>
 
-[English](README.md) · [正體中文](README.zh-TW.md) · **日本語**
+<p align="center"><strong>Windows 版のゲームクライアントのみ対応</strong></p>
 
-[![Latest release](https://img.shields.io/github/v/release/mmk-project/mmk-app?label=release)](../../releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-
-MMK は Windows 用の Mabinogi Mobile 向けパッシブ DPS メーター兼補助ツールです。Npcap でゲームのネットワークトラフィックを読み取り、ゲームのプロセスやメモリには触れません。
-
-<!-- スクリーンショット：画像を .github/ に置いてここに並べる。例
 <p align="center">
-  <img src=".github/screenshots/meter.png" width="49%" alt="ダメージメーター">
-  <img src=".github/screenshots/analysis.png" width="49%" alt="戦闘分析">
+  <a href="https://github.com/mmk-project/mmk-app/releases/latest"><strong>Windows 版をダウンロード</strong></a> · <a href="GUIDE.ja.md">使い方</a>
+  <br>
+  <a href="README.md">English</a> · <a href="README.zh-TW.md">正體中文</a> · <strong>日本語</strong>
 </p>
--->
 
-## 機能
+![DPS が伸びた区間を選び、ヒット分析でクリティカルのダメージ内訳を確認する様子](.github/screenshots/demo.ja.gif)
 
-- **ダメージメーター**：自分とパーティーのリアルタイム DPS ランキングとグラフ。
-- **戦闘分析**：1 ヒットごとのダメージ内訳、クリティカル・強打・連打の割合、スキルタイムライン、DPS 推移、プレイヤー比較。
-- **戦闘履歴**：戦闘は保存され、あとから開いてリプレイできます。
-- **キャラクターとアイテム**：装備、通貨、バッグと倉庫。
-- **デイリー／ウィークリー、クエスト／アルバイト**：残りと更新時刻。
-- **ショップ在庫、加工**：残り購入回数、再入荷時刻、加工施設で作っているもの。
-- **ギルドチャット**。
-- **通知**：加工の完了、ミッションやクエストの期限、ショップの再入荷の前に通知。アプリ内、Windows 通知、オーバーレイ、スマートフォンへのプッシュに送れます。おやすみ時間に対応。
-- **オーバーレイ**：ダメージランキング、加工の残り時間、通知、ミニマップをゲーム画面の上に表示。
-- **リモート表示**：同じネットワークのスマートフォン・タブレットで、または Tailscale でどこからでも MMK を開けます。
-- **タスクトレイ常駐、自動更新**。
-- 対応バージョン：台湾版（TW）、日本版（JP）。表示言語：正體中文、日本語、English。
+<p align="center">DPS 推移 → 範囲選択 → ヒット分析</p>
 
-## 動作環境
+![PC にダメージランキングとスキルの内訳を、モバイル端末にキャラクターの進捗を表示した例](.github/screenshots/devices.ja.png)
 
-- Windows 10 / 11（64 ビット）と Microsoft Edge WebView2 Runtime（Windows 11 は標準搭載。Windows 10 では通常 Microsoft Edge と一緒に入っています。ない場合は [Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/) から入手）。
-- [Npcap](https://npcap.com/#download)（既定のオプションでインストール）。
-- 初回起動時にインターネット接続（このリポジトリの releases から MMK のコンポーネントをダウンロードします）。
+<p align="center"><em>匿名化した戦闘データと架空の進捗を使用</em></p>
 
-## インストール
+<table align="center">
+  <tr><th align="center" width="280">戦闘中</th><th align="center" width="280">戦闘後</th><th align="center" width="280">モバイル端末</th></tr>
+  <tr><td align="center" width="280">現在の DPS</td><td align="center" width="280">リプレイ</td><td align="center" width="280">デイリー</td></tr>
+  <tr><td align="center" width="280">順位</td><td align="center" width="280">区間比較</td><td align="center" width="280">クエスト</td></tr>
+  <tr><td align="center" width="280">スキル比率</td><td align="center" width="280">ヒット詳細</td><td align="center" width="280">所持品</td></tr>
+  <tr><td align="center" width="280">オーバーレイ</td><td align="center" width="280">補正の内訳</td><td align="center" width="280">加工通知</td></tr>
+</table>
 
-1. [Npcap](https://npcap.com/#download) をインストールします。
-2. [最新リリース](../../releases/latest)から `MMK.exe` をダウンロードし、好きなフォルダーに置きます。インストーラーはなく、`MMK.exe` だけで動きます。
-3. `MMK.exe` を実行します。ゲームワールドに入ってから **設定 → キャプチャ** でネットワークアダプターを選びます（**テスト** でゲームの通信があるアダプターがわかります）。
+<p align="center"><sub>他のプレイヤーの一部のダメージは HP 減少量から推定。</sub></p>
 
-### アップデート
+## 使い始めるまでの 3 ステップ
 
-MMK は起動時と数時間ごとにこのリポジトリの releases を確認します。新しいバージョンがあるとサイドメニューに表示され、**設定 → 情報 → 更新して再起動** でダウンロード、署名の検証、再起動を行います。設定と戦闘履歴はそのまま残ります。
+1. 64 ビット版 Windows 10／11 に [Npcap](https://npcap.com/#download) をインストールします。
+2. [MMK.exe](https://github.com/mmk-project/mmk-app/releases/latest) をダウンロードして起動します。
+3. ゲームに入ったら、左下のキャプチャ状況を確認します。
 
-### アンインストール
+**使い方**
 
-MMK を終了し（トレイメニュー → 終了）、`MMK.exe` を削除します。設定と履歴が不要なら、データフォルダー `%LOCALAPPDATA%\net.lightouch.mmk` も削除します。
+- [導入と基本操作](GUIDE.ja.md#start) · [よくある質問](GUIDE.ja.md#help)
+- [リモート表示](GUIDE.ja.md#remote) · [ホーム画面への追加と通知](GUIDE.ja.md#home-screen)
 
-## 使い方
+> **モバイル端末へのプッシュ通知には HTTPS 接続が必要です。** リモート表示はインターネットに公開せず、[Tailscale HTTPS](GUIDE.ja.md#tailscale) を有効にしてご利用ください。
 
-- **ダメージメーター** が最初のページです。戦闘は戦闘のない時間で区切られます。その時間、記録の保持期間、フィールド戦闘を記録するかは **設定 → 戦闘** で設定します。
-- **戦闘分析** では保存済みまたは進行中の戦闘を開けます。グラフをドラッグすると時間範囲を選べ、複数のプレイヤーを選ぶと比較できます。
-- **オーバーレイ**：**設定 → オーバーレイ** で各パネルをオンにし、ゲーム上の位置にドラッグしてから固定します。
-- **タスクトレイ**：ウィンドウを閉じたときに MMK を終了するかタスクトレイに格納するかは **設定 → 表示** で設定します。タスクトレイにある間もキャプチャと記録は続きます。
+---
 
-### リモート表示
+非公式ツールです。ゲームのメモリには触れず、通信を受動的に読み取ります。
 
-1. **設定 → リモート表示** → **リモート表示を有効にする** をオンにし、Windows ファイアウォールの確認は許可します。
-2. サイドメニューの **モバイル端末で開く** を押し、スマートフォンで QR コードを読み取ります（トレイメニューからも取得できます）。
-
-リンクにはアクセスキーが含まれ、持っている人は誰でも閲覧できるため、信頼できるネットワークでのみ共有してください。**再生成** すると古いリンクは使えなくなります。閲覧側は読み取り専用です。**管理モード** のリンクでは、ほとんどの設定も変更できます。
-
-スマートフォンの画面を点灯したままにする、プッシュ通知を受け取るには HTTPS が必要です。PC とスマートフォンに [Tailscale](https://tailscale.com) を入れ、Tailscale 管理画面の DNS ページで *HTTPS Certificates* を有効にし、**Tailscale セキュア接続** をオンにすると、MMK が `https://<マシン名>.<tailnet>.ts.net` を提供します。スマートフォンで「ホーム画面に追加」するとフルスクリーンで開けます。
-
-### コマンドライン
-
-```
-MMK.exe --web on|off   起動中の MMK のリモート表示をオン／オフ
-MMK.exe --quit         起動中の MMK を終了
-```
-
-## FAQ
-
-**MMK はゲームを改変したり、メモリを読んだりしますか？**
-いいえ。Npcap で PC に届くネットワークトラフィックを読むだけで、ゲームには何も送りません。
-
-**設定 → キャプチャ でゲームの通信がないと表示される。**
-まずゲームワールドに入り（タイトル画面ではなく）、**テスト** を押してください。VPN 経由で遊んでいる場合は VPN のアダプターを選びます。Npcap のインストール時に *Restrict Npcap driver's access to Administrators only* を選んだ場合は、MMK を管理者として実行するか、このオプションなしで Npcap を入れ直してください（[Npcap Users' Guide](https://npcap.com/guide/npcap-users-guide.html)）。
-
-**Windows SmartScreen が `MMK.exe` について警告する。**
-`MMK.exe` は Windows のコード署名証明書で署名されていないため、SmartScreen が警告することがあります。このリポジトリの releases からのみダウンロードし、*詳細情報 → 実行* を選んでください。
-
-**データはどこにありますか？**
-`%LOCALAPPDATA%\net.lightouch.mmk` に、設定、戦闘履歴、ダウンロードしたコンポーネントがあります。このフォルダーにパケットログ（`.pcap`）もある場合、アカウント情報を含むため共有しないでください。
-
-**ゲームの利用規約上は問題ありませんか？**
-MMK は非公式ツールで、ゲームの運営会社が作成・承認したものではありません。利用規約に関するリスクは自己責任でご利用ください。
-
-## コントリビュート
-
-不具合は [Issues](../../issues) に報告してください。pull request も歓迎します。ビルド、テスト、リリース、バージョン規則は [CONTRIBUTING.md](CONTRIBUTING.md)（英語）を参照してください。
-
-## ライセンス
-
-[MIT](LICENSE)。Mabinogi Mobile および関連する名称は各権利者に帰属します。
+[問題を報告](https://github.com/mmk-project/mmk-app/issues) · [開発に参加](CONTRIBUTING.md) · [MIT](LICENSE)
