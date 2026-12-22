@@ -152,6 +152,43 @@ fn zero(n: &usize) -> bool {
     *n == 0
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct EffectTimer {
+    pub duration: f64,
+    pub expires: f64,
+}
+
+impl EffectTimer {
+    pub(super) fn new(t: f64, left: f32) -> Self {
+        Self {
+            duration: left.into(),
+            expires: t + f64::from(left),
+        }
+    }
+
+    pub(super) fn updated(self, t: f64, left: f32) -> Self {
+        let next = Self::new(t, left);
+        // A stack change can report the old deadline with packet timing jitter.
+        if next.expires > self.expires + 0.1 {
+            next
+        } else {
+            Self {
+                expires: next.expires,
+                ..self
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TargetEffect {
+    pub instance: String,
+    pub key: u32,
+    pub timer: Option<EffectTimer>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -161,7 +198,7 @@ pub struct TargetView {
     pub name: Option<String>,
     pub current: Option<String>,
     pub maximum: Option<String>,
-    pub effects: Vec<u32>,
+    pub effects: Vec<TargetEffect>,
 }
 
 impl TargetView {
@@ -182,7 +219,11 @@ impl TargetView {
                 .get(&id)
                 .into_iter()
                 .flatten()
-                .map(|v| v.1)
+                .map(|v| TargetEffect {
+                    instance: v.instance.to_string(),
+                    key: v.key,
+                    timer: v.timer,
+                })
                 .collect(),
         })
     }
@@ -991,6 +1032,54 @@ mod tests {
     }
 
     #[test]
+    fn target_countdown_tracks_instances_without_restarting_on_stack_changes() {
+        use wire::effect::Timer::{AppliedSeconds, UpdatedSeconds};
+        let mut f = Fights::new(20.);
+        f.set_recording(false);
+        f.event(&ev(E::AimChange(wire::AimChange {
+            t: 1.,
+            target: Some(9),
+        })));
+        let effect = |instance, t, timer| {
+            ev(E::Effect(wire::Effect {
+                entity: 9,
+                instance,
+                key: 17,
+                t,
+                timer,
+                ..Default::default()
+            }))
+        };
+        let timers = |f: &Fights| {
+            TargetView::live(f)
+                .unwrap()
+                .effects
+                .into_iter()
+                .map(|e| e.timer.map(|v| (v.duration, v.expires)))
+                .collect::<Vec<_>>()
+        };
+        f.event(&effect(1, 1., Some(AppliedSeconds(8.))));
+        f.event(&effect(2, 2., Some(AppliedSeconds(4.))));
+        f.event(&effect(3, 3., Some(UpdatedSeconds(5.))));
+        f.event(&effect(4, 3., None));
+        assert_eq!(timers(&f), [Some((8., 9.)), Some((4., 6.)), None, None]);
+        f.event(&effect(1, 2.552, Some(UpdatedSeconds(6.447))));
+        let (duration, expires) = timers(&f)[0].unwrap();
+        assert_eq!(duration, 8.);
+        assert!((expires - 9.).abs() < 0.01);
+        f.event(&effect(1, 3., Some(UpdatedSeconds(8.))));
+        assert_eq!(timers(&f)[0], Some((8., 11.)));
+        f.event(&ev(E::EffectEnd(wire::EffectEnd {
+            entity: 9,
+            instance: 1,
+            t: 4.,
+        })));
+        assert_eq!(timers(&f), [Some((4., 6.)), None, None]);
+        f.event(&effect(2, 5., None));
+        assert_eq!(timers(&f), [None, None, None]);
+    }
+
+    #[test]
     fn target11_card_without_combat_or_recording() {
         for recording in [false, true] {
             let mut f = Fights::new(20.);
@@ -1019,10 +1108,11 @@ mod tests {
             assert!(f.event(&select(Some(9))).updated);
             let v = current(&f).unwrap();
             assert_eq!(v.current.as_deref(), Some("77"));
-            assert_eq!(v.effects, [12]);
+            let keys = |v: TargetView| v.effects.into_iter().map(|e| e.key).collect::<Vec<_>>();
+            assert_eq!(keys(v), [12]);
             assert!(f.event(&effect(9, 14)).updated);
             f.event(&effect(9, 12));
-            assert_eq!(current(&f).unwrap().effects, [12, 14]);
+            assert_eq!(keys(current(&f).unwrap()), [12, 14]);
             assert!(
                 f.event(&ev(E::EffectEnd(wire::EffectEnd {
                     entity: 9,
@@ -1031,9 +1121,9 @@ mod tests {
                 })))
                 .updated
             );
-            assert_eq!(current(&f).unwrap().effects, [14]);
+            assert_eq!(keys(current(&f).unwrap()), [14]);
             f.event(&select(Some(10)));
-            assert_eq!(current(&f).unwrap().effects, [13]);
+            assert_eq!(keys(current(&f).unwrap()), [13]);
             assert!(f.event(&health(1., 10, Some(0))).updated);
             assert_eq!(current(&f).unwrap().current.as_deref(), Some("0"));
             f.event(&select(None));

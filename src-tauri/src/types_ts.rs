@@ -79,6 +79,8 @@ fn generate() -> String {
         HitPoint,
         ActorView,
         HealthPoint,
+        mmk_meter::view::EffectTimer,
+        mmk_meter::view::TargetEffect,
         mmk_meter::view::TargetView,
         MeterView,
         Update,

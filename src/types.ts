@@ -119,13 +119,17 @@ export type HealthPoint = {
   unreadable: boolean
 }
 
+export type EffectTimer = { duration: number; expires: number }
+
+export type TargetEffect = { instance: string; key: number; timer: EffectTimer | null }
+
 export type TargetView = {
   id: number
   npc: number | null
   name: string | null
   current: string | null
   maximum: string | null
-  effects: Array<number>
+  effects: Array<TargetEffect>
 }
 
 export type MeterView = {

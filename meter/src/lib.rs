@@ -69,6 +69,36 @@ pub struct Change {
     pub closed: bool,
 }
 
+/// One active instance. The same effect key may be active several times.
+struct ActiveEffect {
+    instance: u64,
+    key: u32,
+    timer: Option<view::EffectTimer>,
+}
+
+impl ActiveEffect {
+    fn new(effect: &wire::Effect) -> Self {
+        Self {
+            instance: effect.instance,
+            key: effect.key,
+            timer: None,
+        }
+    }
+
+    fn update(&mut self, effect: &wire::Effect) {
+        use wire::effect::Timer;
+        if self.key != effect.key {
+            self.key = effect.key;
+            self.timer = None;
+        }
+        self.timer = match effect.timer {
+            Some(Timer::AppliedSeconds(s)) => Some(view::EffectTimer::new(effect.t, s)),
+            Some(Timer::UpdatedSeconds(s)) => self.timer.map(|timer| timer.updated(effect.t, s)),
+            None => None,
+        };
+    }
+}
+
 /// Splits hits into fights separated by `idle` seconds without a hit that keeps them going
 /// ([`Fights::keeps_going`]), or by a change of zone.
 pub struct Fights {
@@ -121,8 +151,8 @@ pub struct Fights {
     /// Recent observations and one earlier baseline per zone-local entity.
     health: BTreeMap<u64, VecDeque<wire::TargetHealth>>,
     target: Option<u64>,
-    // (instance, key) in first-observed order. Appearance data never enters the combat log.
-    target_effects: HashMap<u64, Vec<(u64, u32)>>,
+    // In first-observed order. Appearance data never enters the combat log.
+    target_effects: HashMap<u64, Vec<ActiveEffect>>,
     /// Active effects by entity and instance, used by the target card and recording snapshots.
     pub(crate) effects: HashMap<(u64, u64), wire::Effect>,
 }
@@ -320,10 +350,8 @@ impl Fights {
                     }
                     self.health.remove(&v.entity);
                 } else if !v.effects.is_empty() {
-                    self.target_effects.insert(
-                        v.entity,
-                        v.effects.iter().map(|e| (e.instance, e.key)).collect(),
-                    );
+                    self.target_effects
+                        .insert(v.entity, v.effects.iter().map(ActiveEffect::new).collect());
                 }
             }
             Some(Kind::AimChange(t)) => {
@@ -472,10 +500,12 @@ impl Fights {
             Some(Kind::Effect(x)) => {
                 c.updated = self.target == Some(x.entity);
                 let list = self.target_effects.entry(x.entity).or_default();
-                if let Some(slot) = list.iter_mut().find(|e| e.0 == x.instance) {
-                    slot.1 = x.key;
+                if let Some(slot) = list.iter_mut().find(|e| e.instance == x.instance) {
+                    slot.update(x);
                 } else {
-                    list.push((x.instance, x.key));
+                    let mut slot = ActiveEffect::new(x);
+                    slot.update(x);
+                    list.push(slot);
                 }
                 if self.rec.is_some() {
                     self.effects.insert((x.entity, x.instance), *x);
@@ -484,7 +514,7 @@ impl Fights {
             Some(Kind::EffectEnd(x)) => {
                 self.effects.remove(&(x.entity, x.instance));
                 if let Some(list) = self.target_effects.get_mut(&x.entity) {
-                    list.retain(|e| e.0 != x.instance);
+                    list.retain(|e| e.instance != x.instance);
                     c.updated = self.target == Some(x.entity);
                 }
             }

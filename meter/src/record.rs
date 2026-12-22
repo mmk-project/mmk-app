@@ -162,7 +162,10 @@ impl Fights {
                 .then(a.entity.cmp(&b.entity))
                 .then(a.instance.cmp(&b.instance))
         });
-        v.extend(on.into_iter().map(|x| ev(Kind::Effect(x.clone()))));
+        v.extend(
+            on.into_iter()
+                .map(|x| ev(Kind::Effect(wire::Effect { timer: None, ..*x }))),
+        );
         v.extend(
             self.lead
                 .iter()
@@ -230,7 +233,14 @@ impl Fights {
         };
         if keep {
             let rec = self.rec.as_mut().unwrap();
-            rec.event(e);
+            // Live countdowns don't participate in fight analysis or the stored format.
+            if let Some(Kind::Effect(x)) = &e.kind {
+                rec.event(&wire::Event {
+                    kind: Some(Kind::Effect(wire::Effect { timer: None, ..*x })),
+                });
+            } else {
+                rec.event(e);
+            }
             // A delayed first hit belongs before changes later than its original time.
             if opening && let Some(Kind::Hit(hit)) = e.kind.as_ref() {
                 for h in f.health.iter().filter(|h| h.t > hit.t) {
@@ -763,10 +773,7 @@ mod version_tests {
                         })),
                     });
                     fights.event(&wire::Event {
-                        kind: Some(Kind::AimChange(wire::AimChange {
-                            t,
-                            target: Some(9),
-                        })),
+                        kind: Some(Kind::AimChange(wire::AimChange { t, target: Some(9) })),
                     });
                     fights.event(&wire::Event {
                         kind: Some(Kind::QuestChange(wire::QuestChange {
@@ -795,6 +802,42 @@ mod version_tests {
         assert_eq!(record(true), original);
     }
 
+    #[test]
+    fn live_effect_timers_do_not_change_snapshot_or_event_bytes() {
+        let record = |timed: bool| {
+            let mut fights = Fights::new(10.);
+            fights.set_recording(true);
+            for t in [1., 2.] {
+                fights.event(&wire::Event {
+                    kind: Some(Kind::Effect(wire::Effect {
+                        t,
+                        entity: 9,
+                        instance: 1,
+                        key: 7,
+                        timer: timed.then_some(wire::effect::Timer::AppliedSeconds(8.)),
+                        ..Default::default()
+                    })),
+                });
+                fights.event(&wire::Event {
+                    kind: Some(Kind::Hit(wire::Hit {
+                        src: 5,
+                        dst: 9,
+                        t,
+                        amount: 20,
+                        ..Default::default()
+                    })),
+                });
+            }
+            fights.take_records()
+        };
+        let old = record(false);
+        assert!(matches!(
+            old.as_slice(),
+            [Out::Open { .. }, Out::Events { count: 3, .. }]
+        ));
+        assert_eq!(old, record(true));
+    }
+
     /// The contract's messages a record holds are as they were when `CODEC_VERSION` was last raised: a change to
     /// them (contract 1.22 moved `Hit.skill` to `Hit.source`) reads old records wrongly, silently. Raise
     /// `CODEC_VERSION` (records of the old one are then not read), then set `RECORD_SCHEMA_FNV` to the new value.
@@ -813,9 +856,9 @@ mod version_tests {
             "the messages records hold changed: raise CODEC_VERSION, then set RECORD_SCHEMA_FNV to the new value.\n{schema}"
         );
     }
-    // The Event-wide fingerprint includes non-recorded quest fields. The byte comparison
-    // above covers these additions without invalidating existing codec 4 fights.
-    const RECORD_SCHEMA_FNV: &str = "657272e801584e2f";
+    // Live-only fields (quests, targeting and countdowns) also enter the Event-wide
+    // fingerprint. The byte comparisons above verify codec 4 stays unchanged.
+    const RECORD_SCHEMA_FNV: &str = "c29801e88d6544ca";
 
     /// The guard above notices what moved C2: `Hit.skill` (5) as 1.21 had it.
     #[test]
