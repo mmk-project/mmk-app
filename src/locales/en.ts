@@ -58,7 +58,8 @@ export default {
   'analysis.doubleHit': 'Double hit',
   'analysis.dpsTrend': 'DPS trend',
   'analysis.earth': 'Earth',
-  'analysis.effectsLeftOut': '{n} more status {n|effect|effects} not followed; hits after them are worked out without them',
+  'analysis.effectsLeftOut':
+    '{n} more status {n|effect|effects} not followed; hits after them are worked out without them',
   'analysis.enhance': 'enhance',
   'analysis.execute': 'Execute',
   'analysis.fire': 'Fire',
@@ -334,7 +335,6 @@ export default {
   'common.dragMove': 'Drag to move',
   'common.effectLabel': 'Effect {key}',
   'common.enUnits': 'K, M, B',
-  'common.extensionComponents': 'Extension components',
   'common.extraDamage': 'Extra damage',
   'common.fightHistory': 'Fight history',
   'common.finalDamage': 'Final damage',
@@ -398,24 +398,30 @@ export default {
   // err
   'err.capture.noNic': 'No network adapter selected',
   'err.config.accountUnknown': 'The game account is not known yet: set it once the account is recognised',
-  'err.config.unreadable': 'The settings file could not be opened when MMK started, so it is not written over: close what holds it and start MMK again',
+  'err.config.unreadable':
+    'The settings file could not be opened when MMK started, so it is not written over: close what holds it and start MMK again',
   'err.config.unknownSetting': 'There is no setting named {key}: nothing was saved',
   'err.config.hostOnlySetting': '{key} can only be changed on the PC running MMK: nothing was saved',
   'err.config.badValue': 'A setting has a value of the wrong kind, so nothing was saved: {e}',
-  'err.kept.setAside': '{file} did not read when MMK opened it (damaged, or of another build): it was kept aside as {aside}, and MMK goes on without it',
-  'err.kept.notSetAside': '{file} did not read and could not be kept aside, so MMK leaves it as it is and does not write over it: look at it and the copies beside it',
-  'err.kept.unreadable': '{file} is there but could not be opened, so MMK does not write over it: close what holds it and start MMK again',
-  'err.barter.unreadable': 'The barter list of this account could not be opened, so it is not written over: close what holds it and try again',
+  'err.kept.setAside':
+    '{file} did not read when MMK opened it (damaged, or of another build): it was kept aside as {aside}, and MMK goes on without it',
+  'err.kept.notSetAside':
+    '{file} did not read and could not be kept aside, so MMK leaves it as it is and does not write over it: look at it and the copies beside it',
+  'err.kept.unreadable':
+    '{file} is there but could not be opened, so MMK does not write over it: close what holds it and start MMK again',
+  'err.barter.unreadable':
+    'The barter list of this account could not be opened, so it is not written over: close what holds it and try again',
   'err.core.manifestInvalid': 'The core manifest is malformed',
   'err.core.missing': 'An internet connection is needed to get the core',
   'err.dev.replayNeedsDir':
     'Replay only works when started with a separate folder set in MMK_DATA_DIR, so it never writes into the real fight records',
   'err.dev.replayOff': 'Replay is off. Turn on “Allow replay” in the Dev tab first',
-  'err.extra.manifestInvalid': 'extra-latest.json is malformed',
   'err.fight.noHitData': 'Per-hit data is available once the fight is saved',
   'err.fight.notFound': 'No record found for this fight',
-  'err.progress.unreadable': 'The progress file cannot be opened; nothing is written to it until it opens, then what came since is added',
-  'err.progress.unwritable': 'The progress file cannot be written (disk full or no rights?); progress is kept in memory only until it can',
+  'err.progress.unreadable':
+    'The progress file cannot be opened; nothing is written to it until it opens, then what came since is added',
+  'err.progress.unwritable':
+    'The progress file cannot be written (disk full or no rights?); progress is kept in memory only until it can',
   'err.push.badDevice': 'Not a valid device ID',
   'err.push.badSubscription': 'This push subscription cannot be used',
   'err.push.expired': 'The mobile device’s push no longer works; turn it on again',
@@ -426,6 +432,7 @@ export default {
   'err.replay.newer': 'A battle replay from a newer version of MMK',
   'err.replay.noFile': 'No packet log file',
   'err.replay.older': 'A battle replay from an older MMK that this version can’t read',
+  'err.replay.version': 'Unable to identify the packet log version',
   'err.tailscale.certFailed': 'Couldn’t get a Tailscale certificate: {e}',
   'err.tailscale.disabled': 'The Tailscale integration is off (Settings > Remote view)',
   'err.tailscale.httpsOff':
@@ -451,26 +458,6 @@ export default {
   'err.web.keyNeeded': 'An access key is needed',
   'err.web.portUnavailable': 'Can’t use port {port}: {err}',
   'err.web.readOnly': 'Read-only',
-
-  // extension
-  'extension.confirmRemove': 'Confirm',
-  'extension.disabled': 'off',
-  'extension.enable': 'Enable {name}',
-  'extension.listen': 'Listen',
-  'extension.middleware': 'Middleware',
-  'extension.middlewareFull': 'Middleware',
-  'extension.middlewareHint': 'Rewrites combat data after decoding and before calculation. Runs from top to bottom.',
-  'extension.noMount': '{entry} doesn’t export mount(element, host)',
-  'extension.notLoaded': 'Not loaded: {e}',
-  'extension.pageNotFound': 'No such extension component page.',
-  'extension.preprocessor': 'Preprocessor',
-  'extension.preprocessorFull': 'Preprocessor',
-  'extension.preprocessorHint': 'Rewrites game messages before decoding. Runs from top to bottom.',
-  'extension.readOnly': 'Read-only: only MMK’s own window can call extension components',
-  'extension.remove': 'Remove',
-  'extension.removeFailed': 'Could not remove: {e}',
-  'extension.reorderHint': '{hint} Drag or use the arrows to reorder.',
-  'extension.showFailed': 'Extension component {name} can’t be shown: {e}',
 
   // history
   'history.confirmDelete': 'Delete {n}?',
@@ -513,8 +500,10 @@ export default {
   'meter.clearFilterTitle': 'Remove the filter and show the whole team',
   'meter.damageRanking': 'Damage ranking',
   'meter.doubleRate': 'Double hit rate',
-  'meter.immuneHitsNote': 'Attacks on an immune target count as hits of 0 damage, in this rate too. That the game counts them as hits is inferred.',
-  'meter.doubleRateNote': 'Counted from the DoubleHit hit flag. Double hit points go with its rate, but the game\'s double hit numbers are not yet matched to it hit by hit, so this is inferred.',
+  'meter.immuneHitsNote':
+    'Attacks on an immune target count as hits of 0 damage, in this rate too. That the game counts them as hits is inferred.',
+  'meter.doubleRateNote':
+    "Counted from the DoubleHit hit flag. Double hit points go with its rate, but the game's double hit numbers are not yet matched to it hit by hit, so this is inferred.",
   'meter.fightTime': 'Fight time',
   'meter.markSelf': 'Mark as you',
   'meter.ownerSkills': '{name}’s skill breakdown',
@@ -670,22 +659,19 @@ export default {
   'settings.capture.restartsOnSave': 'Saving starts capture again: no packets for a few seconds.',
   'settings.capture.title': 'Network capture',
   'settings.capture.traffic': 'Game traffic on: {names}',
-  'settings.extensions.empty': 'No extension components.',
-  'settings.extensions.folder': 'Extension components folder',
-  'settings.extensions.load': 'Load extension components',
-  'settings.extensions.loadHint':
-    'Extension components can read the captured data: only add ones you trust. Takes effect after MMK restarts.',
-  'settings.extensions.openFailed': 'Couldn’t open the extension components folder: {e}',
   'settings.dev.deadlock': 'Detect deadlocks',
-  'settings.dev.deadlockHint': 'When the capture loop or the window’s thread stalls, log which threads are waiting on each other.',
+  'settings.dev.deadlockHint':
+    'When the capture loop or the window’s thread stalls, log which threads are waiting on each other.',
   'settings.dev.forcedOff': 'Turned off by the environment variable {var}; it can’t be changed here.',
   'settings.dev.forcedOn': 'Turned on by the environment variable {var}; it can’t be changed here.',
   'settings.dev.stderr': 'Log to stderr too',
   'settings.dev.stderrHint': 'When MMK runs from a terminal or a debugger, the log is printed there as well.',
   'settings.dev.webview': 'Allow WebView remote debugging',
-  'settings.dev.webviewHint': 'Keep the remote-debugging switches when MMK is started with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS. While on, any program on this PC can drive the app’s pages. Takes effect after a restart.',
+  'settings.dev.webviewHint':
+    'Keep the remote-debugging switches when MMK is started with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS. While on, any program on this PC can drive the app’s pages. Takes effect after a restart.',
   'settings.dev.replayAllow': 'Allow replay',
-  'settings.dev.replayAllowHint': 'Play a packet log in place of capturing, for measuring and testing. Needs a separate folder in MMK_DATA_DIR.',
+  'settings.dev.replayAllowHint':
+    'Play a packet log in place of capturing, for measuring and testing. Needs a separate folder in MMK_DATA_DIR.',
   'settings.fights.chartActors': 'Actors on DPS chart',
   'settings.fights.chartActorsHint': 'Only the top few are drawn; you are always drawn.',
   'settings.fights.chartStep': 'DPS chart resolution',
@@ -815,7 +801,7 @@ export default {
   'settings.progress.hideMembership': 'Hide membership missions',
   'settings.remote.admin': 'Admin mode',
   'settings.remote.adminHint':
-    'Its link can change settings too, except remote view, the network adapter, packet logs and extension components.',
+    'Its link can change settings too, except remote view, the network adapter and packet logs.',
   'settings.remote.disable': 'Disable',
   'settings.remote.enable': 'Enable remote view',
   'settings.remote.enableHint': 'Press “Open on mobile device” in the side menu to get the link.',
@@ -848,7 +834,8 @@ export default {
   'status.captureLatency': 'Capture latency',
   'status.capturing': 'Capturing',
   'status.coreResets': 'Core restarted {n}×',
-  'status.coreResetsTip': 'The core hit an error and started over {n} times; who is who is known again only from then on',
+  'status.coreResetsTip':
+    'The core hit an error and started over {n} times; who is who is known again only from then on',
   'status.cpu': 'App {app}% + UI {ui}%',
   'status.detectingNic': 'Detecting the network adapter',
   'status.error': 'Error',

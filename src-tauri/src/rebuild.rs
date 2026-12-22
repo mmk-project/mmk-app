@@ -1,6 +1,6 @@
 //! `MMK.exe --rebuild <capture>... --out <folder>`: the fights of saved captures (.pcap) made again with this
 //! version, into a folder of their own, as live capturing would have saved them: through the same loop
-//! (`Tracker::connect` and `Tracker::apply`), with the app's own settings, extensions and core. Each account's
+//! (`Tracker::connect` and `Tracker::apply`), with the app's own settings and core. Each account's
 //! fights go to its own profile, as live (profile.rs): `<out>/profiles/<region>-<account>/fights`, so captures of
 //! several accounts come apart; fights of an account never told go to `<region>-unknown`.
 //!
@@ -33,8 +33,6 @@
 //! - Every path given is checked before anything is read: a capture, folder (with at least one .pcap), config or
 //!   starts file that is not there is an error at once.
 //! - The app's starts: its starts.json (`--starts` for another).
-//! - Extensions: as the settings say, from the app's extensions folder; unpacked into, and their data kept in,
-//!   `.mmk-ext` inside the output folder, so the app's own are left alone.
 //! - The core: as the app finds it (core_dl.rs: `MMK_CORE_DLL`, beside the exe, or the one downloaded).
 //!
 //! It runs without a window and leaves the running MMK alone; it will not write into the app's own data folder. What
@@ -43,7 +41,7 @@ use crate::config::Config;
 use crate::mmk_core::{Core, EndFeed};
 use crate::profile::{self, Store};
 use crate::tracker::{Applied, News, Tracker};
-use mmk_proto::v1::{self, request, response};
+use mmk_proto::wire::{self, request, response};
 use parking_lot::Mutex;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -119,7 +117,7 @@ fn parse(rest: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-/// The app's data folder, as Tauri gives it on Windows (settings, fights, log, core, extensions).
+/// The app's data folder, as Tauri gives it on Windows (settings, fights, log, core).
 pub(crate) fn app_dir() -> Option<PathBuf> {
     if let Some(d) = crate::dev::dev_data_dir() {
         return Some(d);
@@ -250,38 +248,12 @@ fn run(a: &Args, say: &mut dyn FnMut(&str)) -> Result<usize, String> {
         dec.path.display()
     ));
 
+    let source = crate::pcap::preflight(&pcaps, port, |sample| dec.check_source(Some(sample)))?;
     // Kept files of the output found not to read or open (each logged as found), said again at the end.
     let found = std::sync::Arc::new(crate::fs::Found::default());
     let mut store = Store::open(a.out.join(profile::DIR), region, 100_000, found.clone());
     let mut tracker = Tracker::new(idle);
-    let ext = crate::tracker::no_extensions();
-    if config.extensions {
-        let work = a.out.join(".mmk-ext");
-        let folders = mmk_ext::host::Folders {
-            extensions: &data_dir.join("extensions"),
-            unpack: &work.join("unpack"),
-            data: &work.join("data"),
-        };
-        *ext.lock() = mmk_ext::host::Host::load(
-            &folders,
-            env!("CARGO_PKG_VERSION"),
-            &crate::texts::languages(),
-            &config.extensions_off,
-            &config.extension_order,
-        );
-        for i in ext.lock().list() {
-            match &i.error {
-                None if !i.enabled => say(&format!("extension {} turned off", i.id)),
-                None => say(&format!("extension {} {} loaded", i.id, i.version)),
-                Some(e) => return Err(format!("extension {}: {e}", i.source)),
-            }
-        }
-        let order = ext.lock().order();
-        say(&format!(
-            "preprocessors: {:?}; middleware: {:?}",
-            order.preprocessor, order.middleware
-        ));
-    }
+    tracker.source = crate::history::Source::new(&dec.info, source);
     // The game's tables, with its field zones: without them every open-world fight would be kept.
     say(&format!("service {region}"));
     let game = match dec.call(crate::game::load_request(String::new(), region)) {
@@ -317,18 +289,19 @@ fn run(a: &Args, say: &mut dyn FnMut(&str)) -> Result<usize, String> {
     let tracker = Arc::new(Mutex::new(tracker));
 
     // A core as the app's at its start.
-    let ready =
-        |dec: &Core, resume: v1::Resume| -> Result<std::sync::mpsc::Receiver<v1::Events>, String> {
-            let rx = Tracker::connect(&ext, dec, false)?;
-            if let Some(g) = &game {
-                dec.ask(request::Kind::UseGameData(v1::UseGameData {
-                    game: Some(g.clone()),
-                }))?;
-            }
-            dec.ask(request::Kind::Resume(resume))?;
-            Ok(rx)
-        };
-    let mut rx = ready(&dec, v1::Resume::default())?;
+    let ready = |dec: &Core,
+                 resume: wire::Resume|
+     -> Result<std::sync::mpsc::Receiver<wire::Events>, String> {
+        let rx = Tracker::connect(dec, false)?;
+        if let Some(g) = &game {
+            dec.ask(request::Kind::UseGameData(wire::UseGameData {
+                game: Some(g.clone()),
+            }))?;
+        }
+        dec.ask(request::Kind::Resume(resume))?;
+        Ok(rx)
+    };
+    let mut rx = ready(&dec, wire::Resume::default())?;
     let mut dec = dec;
     let starts_path = a
         .starts
@@ -363,7 +336,7 @@ fn run(a: &Args, say: &mut dyn FnMut(&str)) -> Result<usize, String> {
                 // the game's connection shows it is the same one; until then, as live, the zone is not known.
                 // The packets fed end first, as capturing stops when the app quits: the core hands over what it
                 // held back.
-                let got = hand_over(&dec, &rx, &tracker, &ext, &mut news)?;
+                let got = hand_over(&dec, &rx, &tracker, &mut news)?;
                 keep(&mut store, &tracker, got);
                 let world = dec
                     .resume_state()
@@ -382,14 +355,14 @@ fn run(a: &Args, say: &mut dyn FnMut(&str)) -> Result<usize, String> {
         let fed = dec.feed(ts, data, start, port);
         lost(&dec, say);
         fed?;
-        let got = crate::tracker::apply(&tracker, &ext, rx.try_iter(), &mut news);
+        let got = crate::tracker::apply(&tracker, rx.try_iter(), &mut news);
         keep(&mut store, &tracker, got);
         if let Some(e) = news.ended.take() {
             return Err(e);
         }
     }
     // The last recording ends as capturing does: the core hands over what it held back.
-    let got = hand_over(&dec, &rx, &tracker, &ext, &mut news)?;
+    let got = hand_over(&dec, &rx, &tracker, &mut news)?;
     keep(&mut store, &tracker, got);
     let got = tracker.lock().finish();
     keep(&mut store, &tracker, got);
@@ -430,13 +403,12 @@ fn run(a: &Args, say: &mut dyn FnMut(&str)) -> Result<usize, String> {
 /// The packets fed end (as capturing stops): the core hands over what it held back, taken in here.
 fn hand_over(
     dec: &impl EndFeed,
-    rx: &Receiver<v1::Events>,
+    rx: &Receiver<wire::Events>,
     tracker: &Mutex<Tracker>,
-    ext: &Mutex<mmk_ext::host::Host>,
     news: &mut News,
 ) -> Result<Applied, String> {
     dec.end_feed()?;
-    Ok(crate::tracker::apply(tracker, ext, rx.try_iter(), news))
+    Ok(crate::tracker::apply(tracker, rx.try_iter(), news))
 }
 
 fn keep(store: &mut Store, tracker: &Mutex<Tracker>, mut got: Applied) {
@@ -521,18 +493,18 @@ mod tests {
     use std::sync::mpsc::{Sender, channel};
 
     /// A core whose held-back facts (a zone at `t` 5) come when fed packets end.
-    struct HeldBack(Sender<v1::Events>, Result<(), String>);
+    struct HeldBack(Sender<wire::Events>, Result<(), String>);
 
     impl EndFeed for HeldBack {
         fn end_feed(&self) -> Result<(), String> {
-            let zone = v1::Event {
-                kind: Some(v1::event::Kind::Zone(v1::Zone { t: 5.0, zone: 3 })),
+            let zone = wire::Event {
+                kind: Some(wire::event::Kind::Zone(wire::Zone { t: 5.0, zone: 3 })),
             };
             self.0
-                .send(v1::Events {
+                .send(wire::Events {
                     t: 5.0,
                     events: vec![zone],
-                    message: None,
+                    decoded: None,
                 })
                 .unwrap();
             self.1.clone()
@@ -543,31 +515,54 @@ mod tests {
     fn what_the_core_held_back_is_taken_in_once_fed_packets_end() {
         let (tx, rx) = channel();
         let tracker = Mutex::new(Tracker::new(20.0));
-        let ext = Mutex::new(mmk_ext::host::Host::none());
         let mut news = News::default();
-        let got = hand_over(
-            &HeldBack(tx.clone(), Ok(())),
-            &rx,
-            &tracker,
-            &ext,
-            &mut news,
-        )
-        .unwrap();
+        let got = hand_over(&HeldBack(tx.clone(), Ok(())), &rx, &tracker, &mut news).unwrap();
         assert_eq!(got.last_t, Some(5.0));
         assert_eq!(tracker.lock().fights.zone, Some(3));
         // The core refusing it is the rebuild's failure.
-        let e = hand_over(
-            &HeldBack(tx, Err("no".into())),
-            &rx,
-            &tracker,
-            &ext,
-            &mut news,
-        );
+        let e = hand_over(&HeldBack(tx, Err("no".into())), &rx, &tracker, &mut news);
         assert_eq!(e.err().as_deref(), Some("no"));
     }
 
     /// A capture that follows another is a restart when the record of starts has one between them, goes on when it
     /// has none, and is an error when the record begins after the one before ended (#18: it was taken as going on).
+    #[test]
+    fn preflight_preserves_file_boundaries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = [tmp.path().join("1.pcap"), tmp.path().join("2.pcap")];
+        for (i, path) in paths.iter().enumerate() {
+            let mut out =
+                crate::pcap::Writer::new(std::fs::File::create(path).unwrap(), 1).unwrap();
+            for t in [1 + i, 2 + i] {
+                out.write(t as f64, &[t as u8]).unwrap();
+            }
+            out.flush().unwrap();
+        }
+        for refused in [Ok(wire::SourceInfo::default()), Err("no layout".into())] {
+            let err = crate::pcap::preflight(&paths, 16000, |_| refused.clone()).unwrap_err();
+            assert_eq!(err, crate::msg::Msg::key("err.replay.version"));
+        }
+        let mut starts = 0;
+        let mut times = vec![];
+        let info = crate::pcap::preflight(&paths, 16000, |sample| {
+            starts += usize::from(sample.start);
+            times.extend(sample.packets.iter().map(|p| p.ts));
+            Ok(wire::SourceInfo {
+                protocol_version: sample.end.then(|| "layout".to_owned()),
+                ..Default::default()
+            })
+        })
+        .unwrap();
+        assert_eq!(info.protocol_version.as_deref(), Some("layout"));
+        assert_eq!((starts, times), (1, vec![1., 2., 3.]));
+        let mut files = crate::pcap::Files::new(paths).unwrap();
+        let mut got = vec![];
+        while let Some((ts, _, start)) = files.next_packet().unwrap() {
+            got.push((ts, start));
+        }
+        assert_eq!(got, [(1., true), (2., false), (3., true)]);
+    }
+
     #[test]
     fn a_capture_after_another_is_told_by_the_record_of_starts() {
         let starts = crate::starts::Starts {

@@ -362,7 +362,7 @@ export type CalcGap =
   | { kind: 'note'; note: CalcNote }
 
 /**
- * Why a calculation rule is only partly known ([v1::CalcNote]): the UI words it (`analysis.note*`).
+ * Why a calculation rule is only partly known ([wire::CalcNote]): the UI words it (`analysis.note*`).
  */
 export type CalcNote =
   | 'factorSourceUnknown'
@@ -675,19 +675,6 @@ export type Config = {
    * The language of the tray menu; the window follows it too (a viewer in another browser chooses its own).
    */
   language: Language
-  /**
-   * Load the extensions in the `extensions` folder of the data folder (src/ext.rs). Read at start only.
-   */
-  extensions: boolean
-  /**
-   * Extensions not to load, by id: listed in the settings, turned off. Read at start only.
-   */
-  extensionsOff: Array<string>
-  /**
-   * The order the extensions' preprocessors and middleware run in, by `<extension id>/<hook id>`: those listed
-   * first, the others after in load order.
-   */
-  extensionOrder: HookOrder
   /**
    * Which notifications are made, and when (src/notify.rs).
    */
@@ -2611,85 +2598,6 @@ export type ReplayFrame = {
 }
 
 /**
- * What the settings and the menu show of an extension.
- */
-export type ExtensionInfo = {
-  /**
-   * Its id, or for one that could not be read, its file's name.
-   */
-  id: string
-  name: string
-  version: string
-  description: string
-  /**
-   * Where it was found.
-   */
-  source: string
-  ui: ExtensionUi | null
-  /**
-   * Turned on in the settings (one turned off is listed, not loaded).
-   */
-  enabled: boolean
-  /**
-   * Its backend's hooks, as it registered them.
-   */
-  hooks: Array<HookInfo>
-  /**
-   * Why it is not in use.
-   */
-  error: string | null
-  /**
-   * Its texts ([`Manifest::locales`]): `name`, `description`, the pages' titles and the hooks' names and
-   * descriptions are keys of these. Empty for one that could not be read, whose `name` is its file's name.
-   */
-  locales: Record<string, Record<string, string>>
-}
-
-/**
- * An extension's page.
- */
-export type ExtensionUi = {
-  /**
-   * The page's entry file.
-   */
-  entry: string
-  /**
-   * The pages it has, each an entry in MMK's menu.
-   */
-  pages: Array<ExtensionPage>
-}
-
-export type ExtensionPage = { id: string; title: string }
-
-/**
- * A hook, as the settings show it.
- */
-export type HookInfo = {
-  /**
-   * `<extension id>/<hook id>`: how [`Order`] names it.
-   */
-  key: string
-  /**
-   * `listen`, `preprocessor` or `middleware`.
-   */
-  kind: 'listen' | 'preprocessor' | 'middleware'
-  name: string
-  description: string
-}
-
-/**
- * The order preprocessors and middleware run in, by [`HookInfo::key`]: those listed first, in that order; the
- * others after, in load order (extensions by file name, each's hooks as registered). A key no hook has is
- * passed over.
- */
-export type HookOrder = { preprocessor: Array<string>; middleware: Array<string> }
-
-/**
- * What a backend published, as the UI gets it (`ext` events).
- */
-export type ExtEvent = { ext: string; topic: string; data: unknown }
-
-/**
  * What can be replayed, and which settings an environment variable holds ([`crate::config::Config::forced`]).
  */
 export type DevReplayInfo = {
@@ -2783,10 +2691,6 @@ export type Command =
   | 'overlay_hits'
   | 'overlay_idle'
   | 'notify_try'
-  | 'extensions'
-  | 'ext_call'
-  | 'ext_remove'
-  | 'ext_open_dir'
   | 'open_captures_dir'
   | 'web_access'
   | 'web_https'
@@ -2841,12 +2745,6 @@ export const DEFAULT_CONFIG: Config = {
   closeAction: 'tray',
   startInTray: false,
   language: 'auto',
-  extensions: false,
-  extensionsOff: [],
-  extensionOrder: {
-    preprocessor: [],
-    middleware: [],
-  },
   notify: {
     enabled: true,
     altering: {

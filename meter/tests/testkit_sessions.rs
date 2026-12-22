@@ -2,7 +2,7 @@
 //! first use of the support every module's oracle tests build on.
 
 use mmk_meter::Fights;
-use mmk_proto::v1::event::Kind;
+use mmk_proto::wire::event::Kind;
 use mmk_testkit::sessions::session;
 use proptest::prelude::*;
 

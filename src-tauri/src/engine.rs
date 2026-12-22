@@ -12,7 +12,7 @@ use crate::msg::Msg;
 use crate::pcap::{self as pcapfile, LINKTYPE_ETHERNET};
 use mmk_meter::view::{meter_view, summaries, unix_now};
 use mmk_proto::Message;
-use mmk_proto::v1::{self, request};
+use mmk_proto::wire::{self, request};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::fs::File;
@@ -28,7 +28,7 @@ use tauri::{AppHandle, Manager};
 use crate::history::History;
 use crate::profile::Store;
 use crate::sysstat::{Sampler, Usage};
-use crate::tracker::{Extensions, News, Tracker};
+use crate::tracker::{News, Tracker};
 
 /// Minimum spacing of meter events (10 Hz). Each is a snapshot of the fight (mostly the end of its
 /// timelines, see `web`), so this bounds the work and garbage of the UI as well as how often it repaints.
@@ -144,8 +144,6 @@ pub struct Status {
 
 pub struct Engine {
     pub tracker: Arc<Mutex<Tracker>>,
-    /// The extensions, behind their own lock (tracker.rs [`Extensions`]): never taken while holding the tracker's.
-    pub ext: Extensions,
     /// The profiles, and the one in use: its fights saved to disk (each when it closes and when capture stops), world,
     /// missions and guild lines. Locked after the tracker.
     store: Arc<Mutex<Store>>,
@@ -158,7 +156,7 @@ pub struct Engine {
     running: Mutex<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
     pub status: Arc<Mutex<Status>>,
     /// Who-is-who kept from the last run, until the core has it.
-    resume: Arc<Mutex<Option<v1::Resume>>>,
+    resume: Arc<Mutex<Option<wire::Resume>>>,
     /// The recording asked for ([`Engine::apply`]); the capture running follows it ([`Recorder`]).
     recording: Arc<Mutex<Wanted>>,
 }
@@ -324,9 +322,9 @@ fn prune_now(r: &Recording) {
     prune(&r.dir, r.keep, SystemTime::now())
 }
 
-/// Tell the core whether to hand over raw packets (`options`, from [`Tracker::options`]).
-fn set_tap(dec: &impl Requests, options: v1::SetOptions) {
-    if let Err(e) = dec.ask(request::Kind::SetOptions(options)) {
+/// Tell the core whether to hand over raw packets.
+fn set_tap(dec: &impl Requests, tap: bool) {
+    if let Err(e) = dec.ask(request::Kind::SetOptions(wire::SetOptions { tap })) {
         crate::log::warn(format_args!("core: options: {e}"));
     }
 }
@@ -339,12 +337,11 @@ fn start_live<W: Sink>(
     rec: &mut Recorder<W>,
     open: impl FnOnce(&Recording) -> Result<W, String>,
     prune: impl FnOnce(&Recording),
-    options: impl FnOnce(bool) -> v1::SetOptions,
     device: &str,
     port: u16,
 ) -> (Followed, Result<(), String>) {
-    let followed = rec.follow(open, prune, |tap| set_tap(dec, options(tap)));
-    let started = dec.ask(request::Kind::StartCapture(v1::StartCapture {
+    let followed = rec.follow(open, prune, |tap| set_tap(dec, tap));
+    let started = dec.ask(request::Kind::StartCapture(wire::StartCapture {
         device: device.to_string(),
         port: port as u32,
     }));
@@ -402,10 +399,11 @@ pub(crate) const WORLD_MAX_AGE: Duration = Duration::from_secs(12 * 3600);
 /// until the player changes zone, so the account is taken from an account profile's world that has it and has a
 /// connection in common (the same connection is the same player; the core applies it only once that connection is
 /// seen again, `try_resume`).
-fn resume_of(root: &Path, region: &str, found: &crate::fs::Found) -> Option<v1::Resume> {
+fn resume_of(root: &Path, region: &str, found: &crate::fs::Found) -> Option<wire::Resume> {
     let recent = |t: &SystemTime| t.elapsed().is_ok_and(|a| a < WORLD_MAX_AGE);
     // One that does not read is set aside (logged): this run's world takes its place.
-    let read = |p: &Path| crate::fs::load_with("world", p, found, |b| v1::Resume::decode(b)).read();
+    let read =
+        |p: &Path| crate::fs::load_with("world", p, found, |b| wire::Resume::decode(b)).read();
     let worlds = crate::profile::worlds(root, region);
     let (first, rest) = worlds.split_first().filter(|(f, _)| recent(&f.0))?;
     let mut resume = read(&first.1)?;
@@ -435,7 +433,7 @@ fn prune_fights(history: Arc<History>, days: u32) {
 /// [`save_world`] in the profile in use: the store is locked only to know where, not while the disk writes. Live,
 /// the capture thread, which calls this, is the one that moves to another profile (`profile::follow`), so the
 /// folder is still the one in use.
-fn keep_world(store: &Mutex<Store>, w: &v1::Resume) {
+fn keep_world(store: &Mutex<Store>, w: &wire::Resume) {
     let path = store.lock().world();
     save_world(&path, w);
 }
@@ -447,7 +445,7 @@ thread_local! {
 }
 
 /// Write `w` to `path` whole or not at all: a run killed while writing leaves the one before.
-fn save_world(path: &std::path::Path, w: &v1::Resume) {
+fn save_world(path: &std::path::Path, w: &wire::Resume) {
     #[cfg(test)]
     WRITING_WORLD.with(|f| {
         if let Some(f) = &*f.borrow() {
@@ -479,7 +477,6 @@ impl Engine {
             tracker.fights.idle = c.idle_secs;
             tracker.fights.record_fields = c.record_fields;
         }
-        self.ext.lock().set_order(&c.extension_order);
         self.throttle.store(c.throttle_ui, Ordering::Relaxed);
         self.step_ms
             .store(crate::config::step_ms(c.chart_step), Ordering::Relaxed);
@@ -517,7 +514,6 @@ impl Engine {
             store: Arc::new(Mutex::new(store)),
             resume: Arc::new(Mutex::new(resume)),
             tracker: Arc::new(Mutex::new(tracker)),
-            ext: crate::tracker::no_extensions(),
             throttle: Arc::new(AtomicBool::new(true)),
             step_ms: Arc::new(AtomicU32::new(1000)),
             chart_actors: Arc::new(AtomicU32::new(mmk_meter::view::TIMELINE_ACTORS as u32)),
@@ -530,16 +526,9 @@ impl Engine {
         }
     }
 
-    /// The engine at the app's start: `ext` the extensions loaded, and the settings `c` applied ([`Engine::apply`];
-    /// `default_captures`: see there), the recording asked for among them.
-    pub fn with_settings(
-        store: Store,
-        c: &crate::config::Config,
-        ext: mmk_ext::host::Host,
-        default_captures: &Path,
-    ) -> Self {
+    /// Start with the saved settings, including recording preferences.
+    pub fn with_settings(store: Store, c: &crate::config::Config, default_captures: &Path) -> Self {
         let engine = Self::new(c.idle_secs, store);
-        *engine.ext.lock() = ext;
         engine.apply(c, default_captures);
         engine
     }
@@ -621,7 +610,6 @@ impl Engine {
             app,
             stop: stop.clone(),
             tracker: self.tracker.clone(),
-            ext: self.ext.clone(),
             store: self.store.clone(),
             throttle: self.throttle.clone(),
             step_ms: self.step_ms.clone(),
@@ -644,14 +632,13 @@ struct Ctx {
     app: AppHandle,
     stop: Arc<AtomicBool>,
     tracker: Arc<Mutex<Tracker>>,
-    ext: Extensions,
     store: Arc<Mutex<Store>>,
     throttle: Arc<AtomicBool>,
     step_ms: Arc<AtomicU32>,
     chart_actors: Arc<AtomicU32>,
     status: Arc<Mutex<Status>>,
     port: u16,
-    resume: Arc<Mutex<Option<v1::Resume>>>,
+    resume: Arc<Mutex<Option<wire::Resume>>>,
     /// Beaten by the capture loop; the watchdog says when it stops.
     heartbeat: Arc<crate::watchdog::Heartbeat>,
     recording: Arc<Mutex<Wanted>>,
@@ -919,7 +906,7 @@ impl Ctx {
         // Who is who as the last run left it; a replay comes out the same every time: nothing taken over.
         let resume = self.resume.lock().take();
         let resume = if matches!(source, Source::Replay { .. }) {
-            Some(v1::Resume::default())
+            Some(wire::Resume::default())
         } else {
             resume
         };
@@ -930,8 +917,25 @@ impl Ctx {
         }
         match source {
             Source::Live { device, .. } => {
+                let source = match dec.check_source(None) {
+                    Ok(info) if info.protocol_version.is_some() => {
+                        self.tracker.lock().source = crate::history::Source::new(&dec.info, info);
+                        None
+                    }
+                    Ok(_) => Some("Unsupported game version".to_owned()),
+                    Err(e) => Some(e),
+                };
+                if let Some(reason) = &source {
+                    crate::log::warn(format_args!("capture: {reason}"));
+                    self.tracker.lock().source = Default::default();
+                    set_warning(
+                        &mut self.status.lock().warnings,
+                        WarnKind::Drifted,
+                        Some(reason.clone()),
+                    );
+                }
                 let rec = Recorder::new(self.recording.clone());
-                self.pump(&dec, Packets::Live(rec), Some(device))
+                self.pump(&dec, Packets::Live(rec), Some(device), source)
             }
             Source::Replay { path, speed } => {
                 // A folder: its recordings one after another, in name (= time) order.
@@ -947,8 +951,14 @@ impl Ctx {
                     }
                     Err(_) => vec![path],
                 };
+                let info =
+                    match pcapfile::preflight(&files, self.port, |s| dec.check_source(Some(s))) {
+                        Ok(info) => info,
+                        Err(e) => return self.set_error(e),
+                    };
+                self.tracker.lock().source = crate::history::Source::new(&dec.info, info);
                 match Replay::new(files, speed) {
-                    Ok(r) => self.pump(&dec, Packets::Replay(r), None),
+                    Ok(r) => self.pump(&dec, Packets::Replay(r), None, None),
                     Err(e) => self.set_error(Msg::text(e)),
                 }
             }
@@ -956,32 +966,30 @@ impl Ctx {
     }
 
     /// Have the core capture on `device` (or be fed the replay's packets), and count what it reads until stopped.
-    fn pump(&self, dec: &Core, mut src: Packets, device: Option<String>) {
+    fn pump(
+        &self,
+        dec: &Core,
+        mut src: Packets,
+        device: Option<String>,
+        source_warning: Option<String>,
+    ) {
         // No raw packets yet: a live capture's recording tells the core as it starts (`start_live`).
-        let started = Tracker::connect(&self.ext, dec, false).and_then(|rx| {
+        let started = Tracker::connect(dec, false).and_then(|rx| {
             if let (Some(d), Some(rec)) = (&device, src.recorder()) {
-                let (followed, started) = start_live(
-                    dec,
-                    rec,
-                    open_live,
-                    prune_now,
-                    |tap| Tracker::options(&self.ext, tap),
-                    d,
-                    self.port,
-                );
+                let (followed, started) = start_live(dec, rec, open_live, prune_now, d, self.port);
                 show_followed(&self.app, &self.status, followed);
                 started?;
             }
             Ok(rx)
         });
         match started {
-            Ok(rx) => self.count(dec, &mut src, &rx),
+            Ok(rx) => self.count(dec, &mut src, &rx, source_warning),
             Err(e) => self.set_error(Msg::text(e)),
         }
         // `count` also ends by an early return: the loop is not running, whichever way it ended.
         self.heartbeat.pause();
         if device.is_some()
-            && let Err(e) = dec.ask(request::Kind::StopCapture(v1::StopCapture {}))
+            && let Err(e) = dec.ask(request::Kind::StopCapture(wire::StopCapture {}))
         {
             crate::log::warn(format_args!("core: stop: {e}"));
         }
@@ -994,18 +1002,24 @@ impl Ctx {
         }
     }
 
-    fn count(&self, dec: &Core, src: &mut Packets, rx: &Receiver<v1::Events>) {
+    fn count(
+        &self,
+        dec: &Core,
+        src: &mut Packets,
+        rx: &Receiver<wire::Events>,
+        source_warning: Option<String>,
+    ) {
         let mut sampler = Sampler::new();
         let mut dirty = false;
         let mut history_dirty = true;
         let mut last_emit = Instant::now() - EMIT_MIN;
         let mut last_status = Instant::now();
         // The kinds the core last said look moved (`Status.drifted_kinds`).
-        let mut drifted: Vec<v1::DriftedKind> = vec![];
+        let mut drifted: Vec<wire::DriftedKind> = vec![];
         // The status log (`status_log`) could not be written last time: said once until it works again.
         let mut status_log_failed = false;
         let (mut lat_sum, mut lat_n, mut lat_max) = (0.0f64, 0u32, 0.0f64);
-        let mut core = v1::Status::default();
+        let mut core = wire::Status::default();
         let mut first = true;
         let mut last_flush = Instant::now();
         let mut stopping = false;
@@ -1022,7 +1036,7 @@ impl Ctx {
                 // instead, so what the core held back for packets to come is handed over.
                 stopping = true;
                 let stop = match &*src {
-                    Packets::Live(_) => dec.ask(request::Kind::StopCapture(v1::StopCapture {})),
+                    Packets::Live(_) => dec.ask(request::Kind::StopCapture(wire::StopCapture {})),
                     Packets::Replay(_) => mmk_core::EndFeed::end_feed(&*dec),
                 };
                 if let Err(e) = stop {
@@ -1042,7 +1056,7 @@ impl Ctx {
                     Err(e) => return self.set_error(e),
                 }
             }
-            let mut got: Vec<v1::Events> = match (&*src, stopping) {
+            let mut got: Vec<wire::Events> = match (&*src, stopping) {
                 (Packets::Live(_), false) => match rx.recv_timeout(Duration::from_millis(50)) {
                     Ok(b) => vec![b],
                     Err(RecvTimeoutError::Timeout) => vec![],
@@ -1054,8 +1068,7 @@ impl Ctx {
             let mut news = Default::default();
             // Live, a fight over closes when the idle time is up, not only when the next hit comes.
             let now = matches!(&*src, Packets::Live(_)).then(unix_now);
-            let mut applied =
-                crate::tracker::apply_at(&self.tracker, &self.ext, got, &mut news, now);
+            let mut applied = crate::tracker::apply_at(&self.tracker, got, &mut news, now);
             // Written once the tracker is unlocked: a slow disk does not hold up capturing.
             applied.save(&self.store.lock().history());
             // Whose game it is, told: the profile in use follows (once no fight is being recorded). A move first waits
@@ -1122,16 +1135,11 @@ impl Ctx {
                     );
                 }
             }
-            if !applied.published.is_empty() {
-                crate::ext::emit(&self.app, std::mem::take(&mut applied.published));
-            }
             if let Some(st) = status {
                 core = st;
             }
             if let Some(rec) = src.recorder() {
-                let followed = rec.follow(open_live, prune_now, |tap| {
-                    set_tap(dec, Tracker::options(&self.ext, tap))
-                });
+                let followed = rec.follow(open_live, prune_now, |tap| set_tap(dec, tap));
                 show_followed(&self.app, &self.status, followed);
                 if let Err(e) = rec.write(raw.iter().map(|p| (p.ts, &p.data[..]))) {
                     self.recording_failed("write", &e);
@@ -1259,7 +1267,9 @@ impl Ctx {
                         drift_list(&drifted)
                     ));
                 }
-                let drift = drift_warning(drifted.len());
+                let drift = source_warning
+                    .clone()
+                    .or_else(|| drift_warning(drifted.len()));
                 set_warning(&mut s.warnings, WarnKind::Drifted, drift);
                 s.latency_avg_ms = if lat_n > 0 {
                     lat_sum / lat_n as f64
@@ -1321,13 +1331,13 @@ fn drift_warning(drifted: usize) -> Option<String> {
 
 /// The kinds for the log, each with why ("<kind> silent", "<kind> empty"); "none" when the list is empty (the
 /// drift is over).
-fn drift_list(kinds: &[v1::DriftedKind]) -> String {
+fn drift_list(kinds: &[wire::DriftedKind]) -> String {
     if kinds.is_empty() {
         return "none".into();
     }
-    let why = |w: i32| match v1::DriftWhy::try_from(w) {
-        Ok(v1::DriftWhy::Silent) => "silent",
-        Ok(v1::DriftWhy::Empty) => "empty",
+    let why = |w: i32| match wire::DriftWhy::try_from(w) {
+        Ok(wire::DriftWhy::Silent) => "silent",
+        Ok(wire::DriftWhy::Empty) => "empty",
         _ => "unspecified",
     };
     kinds
@@ -1351,7 +1361,7 @@ fn in_combat(current: &mmk_meter::Fight, idle: f64, now: f64) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use mmk_proto::{Message, v1};
+    use mmk_proto::{Message, wire};
     use std::time::{Duration, SystemTime};
 
     mod recording {
@@ -1542,36 +1552,6 @@ mod tests {
             assert!(!r.is_open());
         }
 
-        /// The extensions loaded at start are the engine's (what the extensions' commands and capturing use).
-        #[test]
-        fn the_extensions_at_start_are_the_engines() {
-            let dir = tempfile::tempdir().unwrap();
-            let exts = dir.path().join("extensions");
-            std::fs::create_dir_all(&exts).unwrap();
-            // Not a zip: listed, with why it did not load.
-            std::fs::write(exts.join("broken.zip"), b"nope").unwrap();
-            let host = mmk_ext::host::Host::load(
-                &mmk_ext::host::Folders {
-                    extensions: &exts,
-                    unpack: &dir.path().join("unpack"),
-                    data: &dir.path().join("data"),
-                },
-                "0.0.0",
-                &crate::texts::languages(),
-                &[],
-                &Default::default(),
-            );
-            let engine = Engine::with_settings(
-                Store::open(dir.path().join("profiles"), "tw", 30, Default::default()),
-                &Config::default(),
-                host,
-                &dir.path().join("captures"),
-            );
-            let listed = engine.ext.lock().list();
-            assert_eq!(listed.len(), 1);
-            assert!(listed[0].error.is_some() && listed[0].source.ends_with("broken.zip"));
-        }
-
         /// The settings at start (`setup`: `Engine::with_settings`) and those saved (`change_config`:
         /// `Engine::apply`) are what the capture follows.
         #[test]
@@ -1585,7 +1565,6 @@ mod tests {
             let engine = Engine::with_settings(
                 Store::open(dir.path().join("data"), "tw", 30, Default::default()),
                 &c,
-                Default::default(),
                 &default,
             );
             let generation = || engine.recording.lock().generation;
@@ -1630,13 +1609,13 @@ mod tests {
         }
 
         impl Requests for Asked {
-            fn call(&self, k: request::Kind) -> Result<v1::response::Kind, String> {
+            fn call(&self, k: request::Kind) -> Result<wire::response::Kind, String> {
                 let refuse = self.refuse_start && matches!(k, request::Kind::StartCapture(_));
                 self.requests.borrow_mut().push(k);
                 if refuse {
                     return Err("no adapter".into());
                 }
-                Ok(v1::response::Kind::Ack(Default::default()))
+                Ok(wire::response::Kind::Ack(Default::default()))
             }
         }
 
@@ -1672,10 +1651,6 @@ mod tests {
                     })
                 },
                 |_| (),
-                |tap| v1::SetOptions {
-                    tap,
-                    ..Default::default()
-                },
                 "nic",
                 16000,
             )
@@ -1879,12 +1854,15 @@ mod tests {
         assert_eq!(super::drift_warning(0), None);
         assert_eq!(super::drift_warning(3), Some("3".into()));
         assert_eq!(super::drift_list(&[]), "none");
-        let k = |kind: &str, why: v1::DriftWhy| v1::DriftedKind {
+        let k = |kind: &str, why: wire::DriftWhy| wire::DriftedKind {
             kind: kind.into(),
             why: why as i32,
         };
         assert_eq!(
-            super::drift_list(&[k("A", v1::DriftWhy::Silent), k("B", v1::DriftWhy::Empty)]),
+            super::drift_list(&[
+                k("A", wire::DriftWhy::Silent),
+                k("B", wire::DriftWhy::Empty)
+            ]),
             "A silent, B empty"
         );
         assert_eq!(super::unreadable_warning(0, 0), None);
@@ -1926,25 +1904,25 @@ mod tests {
         assert!(!super::in_combat(&f, 20.0, 125.0));
     }
 
-    fn flow(client_port: u32) -> v1::Flow {
+    fn flow(client_port: u32) -> wire::Flow {
         let ep = |ip, port| {
-            Some(v1::Endpoint {
-                addr: Some(v1::endpoint::Addr::V4(ip)),
+            Some(wire::Endpoint {
+                addr: Some(wire::endpoint::Addr::V4(ip)),
                 port,
             })
         };
-        v1::Flow {
+        wire::Flow {
             server: ep(0x0a00_0001, 16000),
             client: ep(0x0a00_0002, client_port),
         }
     }
 
     /// A world written `age` seconds ago at `<root>/<dir>/world.pb`.
-    fn keep(root: &std::path::Path, dir: &str, age: u64, flows: Vec<v1::Flow>, who: Option<u64>) {
-        let w = v1::Resume {
+    fn keep(root: &std::path::Path, dir: &str, age: u64, flows: Vec<wire::Flow>, who: Option<u64>) {
+        let w = wire::Resume {
             zone: Some(7),
             flows,
-            self_identity: who.map(|c| v1::SelfIdentity {
+            self_identity: who.map(|c| wire::SelfIdentity {
                 t: 0.0,
                 character_id: c,
                 realm: 3,
@@ -1954,7 +1932,7 @@ mod tests {
         keep_world(root, dir, age, &w);
     }
 
-    fn keep_world(root: &std::path::Path, dir: &str, age: u64, w: &v1::Resume) {
+    fn keep_world(root: &std::path::Path, dir: &str, age: u64, w: &wire::Resume) {
         let d = root.join(dir);
         std::fs::create_dir_all(&d).unwrap();
         let p = d.join("world.pb");
@@ -2067,7 +2045,7 @@ mod tests {
     #[ignore]
     fn resume_alone_tells_whose_game_it_is_on_a_connection_already_open() {
         use crate::mmk_core::Core;
-        use v1::request::Kind;
+        use wire::request::Kind;
         let (Some(dll), Some(pcap)) = (
             std::env::var_os("MMK_CORE_DLL"),
             std::env::var_os("MMK_TEST_PCAP"),
@@ -2079,21 +2057,17 @@ mod tests {
         while let Some(p) = files.next_packet().unwrap() {
             packets.push(p);
         }
-        let start = |resume: v1::Resume| {
+        let start = |resume: wire::Resume| {
             // SAFETY: the core the test was given.
             let core = unsafe { Core::load(std::path::Path::new(&dll)) }.unwrap();
             let (tx, rx) = std::sync::mpsc::channel();
             core.set_sink(Some(tx));
-            core.ask(Kind::SetOptions(v1::SetOptions {
-                tap: false,
-                rewrite: vec![],
-                raw: vec![],
-            }))
-            .unwrap();
+            core.ask(Kind::SetOptions(wire::SetOptions { tap: false }))
+                .unwrap();
             core.ask(Kind::Resume(resume)).unwrap();
             (core, rx)
         };
-        let events = |rx: &std::sync::mpsc::Receiver<v1::Events>| {
+        let events = |rx: &std::sync::mpsc::Receiver<wire::Events>| {
             rx.try_iter()
                 .flat_map(|b| b.events)
                 .filter_map(|e| e.kind)
@@ -2103,10 +2077,10 @@ mod tests {
         const FAKE: u64 = 0x999_0001;
         // The next run's start, as the app makes it from what is on disk: the newest world is the unknown profile's,
         // without the account; the account's is older. `world` is what the last run left, `rest` the packets after it.
-        let next = |world: &v1::Resume, with_account: bool| {
+        let next = |world: &wire::Resume, with_account: bool| {
             let t = tempfile::tempdir().unwrap();
             let id = |c| {
-                Some(v1::SelfIdentity {
+                Some(wire::SelfIdentity {
                     t: 0.0,
                     character_id: c,
                     realm: 3,
@@ -2116,7 +2090,7 @@ mod tests {
                 t.path(),
                 "tw-abc",
                 1000,
-                &v1::Resume {
+                &wire::Resume {
                     self_identity: id(FAKE),
                     ..world.clone()
                 },
@@ -2125,7 +2099,7 @@ mod tests {
                 t.path(),
                 "tw-unknown",
                 10,
-                &v1::Resume {
+                &wire::Resume {
                     self_identity: None,
                     ..world.clone()
                 },
@@ -2138,7 +2112,7 @@ mod tests {
             if with_account {
                 resume
             } else {
-                v1::Resume {
+                wire::Resume {
                     self_identity: None,
                     ..resume
                 }
@@ -2147,14 +2121,14 @@ mod tests {
         // Run 1: the recording from its start; every so often, the world as it would be left if the run ended there,
         // and the first packet after that tried: the connection in the world is the one it is on (a recording
         // has several; a run that ends on one and begins on another has nothing to take over).
-        let (core, rx) = start(v1::Resume::default());
+        let (core, rx) = start(wire::Resume::default());
         let mut told = false;
         let mut at = None;
         for (i, (ts, data, first)) in packets.iter().enumerate() {
             core.feed(*ts, data.clone(), *first, 16000).unwrap();
             told |= events(&rx)
                 .iter()
-                .any(|k| matches!(k, v1::event::Kind::SelfIdentity(_)));
+                .any(|k| matches!(k, wire::event::Kind::SelfIdentity(_)));
             if !told || i % 20 != 0 || i + 1 >= packets.len() {
                 continue;
             }
@@ -2169,7 +2143,7 @@ mod tests {
                 .unwrap();
             let on = events(&rx2)
                 .into_iter()
-                .any(|k| matches!(k, v1::event::Kind::Joined(f) if world.flows.contains(&f)));
+                .any(|k| matches!(k, wire::event::Kind::Joined(f) if world.flows.contains(&f)));
             if on {
                 at = Some((i, world));
                 break;
@@ -2179,12 +2153,12 @@ mod tests {
             "some point of the recording where the next packet is on the connection the world has",
         );
         let rest = &packets[at + 1..];
-        let first_told = |r: v1::Resume| {
+        let first_told = |r: wire::Resume| {
             let (core, rx) = start(r);
             for (i, (ts, data, _)) in rest.iter().take(3000).enumerate() {
                 core.feed(*ts, data.clone(), i == 0, 16000).unwrap();
                 if let Some(k) = events(&rx).into_iter().find_map(|k| match k {
-                    v1::event::Kind::SelfIdentity(s) => Some(s.character_id),
+                    wire::event::Kind::SelfIdentity(s) => Some(s.character_id),
                     _ => None,
                 }) {
                     return Some((i, k));
@@ -2211,7 +2185,7 @@ mod tests {
     /// the disk. It goes to the profile in use.
     #[test]
     fn the_world_is_written_with_the_store_unlocked() {
-        use mmk_proto::{Message, v1};
+        use mmk_proto::{Message, wire};
         let tmp = tempfile::tempdir().unwrap();
         let store = std::sync::Arc::new(parking_lot::Mutex::new(crate::profile::Store::open(
             tmp.path().to_path_buf(),
@@ -2224,7 +2198,7 @@ mod tests {
             let (store, locked) = (store.clone(), locked.clone());
             *f.borrow_mut() = Some(Box::new(move || *locked.lock() = Some(store.is_locked())));
         });
-        let w = v1::Resume {
+        let w = wire::Resume {
             zone: Some(3),
             ..Default::default()
         };
@@ -2232,7 +2206,7 @@ mod tests {
         super::WRITING_WORLD.with(|f| *f.borrow_mut() = None);
         assert_eq!(*locked.lock(), Some(false));
         let path = store.lock().world();
-        let back = v1::Resume::decode(&std::fs::read(path).unwrap()[..]).unwrap();
+        let back = wire::Resume::decode(&std::fs::read(path).unwrap()[..]).unwrap();
         assert_eq!(back.zone, Some(3));
     }
 
@@ -2253,8 +2227,8 @@ mod tests {
         // A fight long gone (its packets' times are near 0): kept now, not once the days kept are applied.
         {
             let mut tracker = engine.tracker.lock();
-            let hit = |seq, t| mmk_proto::v1::Event {
-                kind: Some(mmk_proto::v1::event::Kind::Hit(mmk_proto::v1::Hit {
+            let hit = |seq, t| mmk_proto::wire::Event {
+                kind: Some(mmk_proto::wire::event::Kind::Hit(mmk_proto::wire::Hit {
                     seq,
                     t,
                     src: 1,
@@ -2294,16 +2268,16 @@ mod tests {
 
     #[test]
     fn the_world_is_replaced_whole() {
-        use mmk_proto::{Message, v1};
+        use mmk_proto::{Message, wire};
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("world.pb");
-        let w = |zone| v1::Resume {
+        let w = |zone| wire::Resume {
             zone: Some(zone),
             ..Default::default()
         };
         super::save_world(&path, &w(7));
         super::save_world(&path, &w(8));
-        let back = v1::Resume::decode(&std::fs::read(&path).unwrap()[..]).unwrap();
+        let back = wire::Resume::decode(&std::fs::read(&path).unwrap()[..]).unwrap();
         assert_eq!(back.zone, Some(8));
         assert!(!tmp.path().join("world.pb.tmp").exists());
     }

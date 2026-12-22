@@ -182,7 +182,7 @@ fn write_e2e_fixtures() {
 /// dropped (also when the run stops on the way: the copy holds real names).
 struct Fights {
     history: std::sync::Arc<History>,
-    game: Option<mmk_proto::v1::GameData>,
+    game: Option<mmk_proto::wire::GameData>,
     _copy: tempfile::TempDir,
 }
 
@@ -260,7 +260,7 @@ fn game_data(
     dec: &impl crate::mmk_core::Requests,
     dir: &std::path::Path,
     region: &str,
-) -> mmk_proto::v1::GameData {
+) -> mmk_proto::wire::GameData {
     std::fs::create_dir_all(dir).unwrap();
     crate::game::load(dec, dir, region)
         .unwrap_or_else(|e| panic!("MMK_CORE_DLL: the game data did not load: {e}"))
@@ -317,14 +317,14 @@ fn another_service_is_refused() {
 }
 
 /// A core that answers every request with an error, or with the game data of `Answers::1`.
-struct Answers(Result<mmk_proto::v1::GameData, String>);
+struct Answers(Result<mmk_proto::wire::GameData, String>);
 
 impl crate::mmk_core::Requests for Answers {
     fn call(
         &self,
-        k: mmk_proto::v1::request::Kind,
-    ) -> Result<mmk_proto::v1::response::Kind, String> {
-        use mmk_proto::v1::{request, response};
+        k: mmk_proto::wire::request::Kind,
+    ) -> Result<mmk_proto::wire::response::Kind, String> {
+        use mmk_proto::wire::{request, response};
         match k {
             request::Kind::LoadGameData(_) => self.0.clone().map(response::Kind::GameData),
             _ => Ok(response::Kind::Ack(Default::default())),
@@ -343,8 +343,8 @@ fn game_data_that_does_not_load_stops_the_run() {
 #[should_panic(expected = "the game data did not load")]
 fn game_data_of_another_service_stops_the_run() {
     let dir = tempfile::tempdir().unwrap();
-    let jp = mmk_proto::v1::GameData {
-        service: crate::region::to_v1("jp") as i32,
+    let jp = mmk_proto::wire::GameData {
+        service: crate::region::to_wire("jp") as i32,
         ..Default::default()
     };
     game_data(&Answers(Ok(jp)), dir.path(), "tw");
@@ -353,26 +353,26 @@ fn game_data_of_another_service_stops_the_run() {
 #[test]
 fn game_data_of_the_service_is_used() {
     let dir = tempfile::tempdir().unwrap();
-    let tw = mmk_proto::v1::GameData {
-        service: crate::region::to_v1("tw") as i32,
+    let tw = mmk_proto::wire::GameData {
+        service: crate::region::to_wire("tw") as i32,
         ..Default::default()
     };
     assert_eq!(
         game_data(&Answers(Ok(tw)), dir.path(), "tw").service,
-        crate::region::to_v1("tw") as i32
+        crate::region::to_wire("tw") as i32
     );
 }
 
 #[test]
 fn game_data_of_another_service_than_tw_is_used() {
     let dir = tempfile::tempdir().unwrap();
-    let jp = mmk_proto::v1::GameData {
-        service: crate::region::to_v1("jp") as i32,
+    let jp = mmk_proto::wire::GameData {
+        service: crate::region::to_wire("jp") as i32,
         ..Default::default()
     };
     assert_eq!(
         game_data(&Answers(Ok(jp)), dir.path(), "jp").service,
-        crate::region::to_v1("jp") as i32
+        crate::region::to_wire("jp") as i32
     );
 }
 
@@ -380,6 +380,7 @@ fn game_data_of_another_service_than_tw_is_used() {
 fn record(dir: &std::path::Path, id: u32, region: &str) {
     let start = mmk_meter::view::unix_now().floor();
     let meta = history::Meta {
+        source: Default::default(),
         app: "0".into(),
         rules: mmk_meter::record::RULES_VERSION,
         id,
@@ -413,8 +414,8 @@ fn record(dir: &std::path::Path, id: u32, region: &str) {
 
 /// The game data of `region`, as a core answers with it.
 fn of(region: &str) -> Answers {
-    Answers(Ok(mmk_proto::v1::GameData {
-        service: crate::region::to_v1(region) as i32,
+    Answers(Ok(mmk_proto::wire::GameData {
+        service: crate::region::to_wire(region) as i32,
         ..Default::default()
     }))
 }
@@ -434,7 +435,7 @@ fn the_records_and_game_data_of_the_service_are_read() {
     assert_eq!(ids.len(), 2, "{ids:?}");
     assert_eq!(
         fights.game.as_ref().map(|g| g.service),
-        Some(crate::region::to_v1("jp") as i32)
+        Some(crate::region::to_wire("jp") as i32)
     );
     drop(fights);
     assert_eq!(

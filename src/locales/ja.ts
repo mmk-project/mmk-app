@@ -70,7 +70,8 @@ export default {
   'analysis.hitCount': 'ヒット {n}',
   'analysis.hitDotsHint': '点が1ヒットです。タップでその前後を表示',
   'analysis.hitKindRates': '強打 {a}・連打 {b}・ダブルヒット {c}',
-  'analysis.hitRatesNote': '命中 {n}。強打・連打・ダブルヒットは本人の命中に占める割合です（召喚物と NPC は含みません）',
+  'analysis.hitRatesNote':
+    '命中 {n}。強打・連打・ダブルヒットは本人の命中に占める割合です（召喚物と NPC は含みません）',
   'analysis.hitsLeftOut': 'ほか {n} ヒットは未表示',
   'analysis.hitsN': '{n} ヒット',
   'analysis.hitsTab': '単発',
@@ -333,7 +334,6 @@ export default {
   'common.dragMove': 'ドラッグして移動',
   'common.effectLabel': '効果 {key}',
   'common.enUnits': 'K、M、B',
-  'common.extensionComponents': '拡張コンポーネント',
   'common.extraDamage': '追加ダメージ',
   'common.fightHistory': '戦闘記録',
   'common.finalDamage': '最終ダメージ',
@@ -397,24 +397,30 @@ export default {
   // err
   'err.capture.noNic': 'ネットワークアダプターが選択されていません',
   'err.config.accountUnknown': 'どのゲームアカウントかまだ分かりません。アカウントが分かってから設定してください',
-  'err.config.unreadable': 'MMK の起動時に設定ファイルを開けなかったため、上書きしません。ファイルを使っているものを閉じて MMK を再起動してください',
+  'err.config.unreadable':
+    'MMK の起動時に設定ファイルを開けなかったため、上書きしません。ファイルを使っているものを閉じて MMK を再起動してください',
   'err.config.unknownSetting': '{key} という設定はありません。何も保存していません',
   'err.config.hostOnlySetting': '{key} は MMK を動かしている PC でしか変更できません。何も保存していません',
   'err.config.badValue': '設定の値の種類が正しくないため、何も保存していません：{e}',
-  'err.kept.setAside': 'MMK が {file} を読めませんでした（破損、または別のビルドのもの）。{aside} として残し、それなしで続けます',
-  'err.kept.notSetAside': '{file} を読めず、別名で残すこともできなかったため、MMK はそのままにして上書きしません。このファイルと横にある控えを確認してください',
-  'err.kept.unreadable': '{file} はありますが開けないため、MMK は上書きしません。ファイルを使っているものを閉じて MMK を再起動してください',
-  'err.barter.unreadable': 'このアカウントの物々交換リストを開けなかったため、上書きしません。ファイルを使っているものを閉じてからもう一度試してください',
+  'err.kept.setAside':
+    'MMK が {file} を読めませんでした（破損、または別のビルドのもの）。{aside} として残し、それなしで続けます',
+  'err.kept.notSetAside':
+    '{file} を読めず、別名で残すこともできなかったため、MMK はそのままにして上書きしません。このファイルと横にある控えを確認してください',
+  'err.kept.unreadable':
+    '{file} はありますが開けないため、MMK は上書きしません。ファイルを使っているものを閉じて MMK を再起動してください',
+  'err.barter.unreadable':
+    'このアカウントの物々交換リストを開けなかったため、上書きしません。ファイルを使っているものを閉じてからもう一度試してください',
   'err.core.manifestInvalid': 'core マニフェストの形式が正しくありません',
   'err.core.missing': 'コアの取得にはネット接続が必要です',
   'err.dev.replayNeedsDir':
     'リプレイは MMK_DATA_DIR で別フォルダを指定して起動したときだけ使えます（本物の戦闘記録に書き込まないため）',
   'err.dev.replayOff': 'リプレイがオフです。先に「開発」タブの「リプレイを許可」をオンにしてください',
-  'err.extra.manifestInvalid': 'extra-latest.json の形式が正しくありません',
   'err.fight.noHitData': 'ヒットごとのデータは戦闘の保存後に利用できます',
   'err.fight.notFound': 'この戦闘の記録が見つかりません',
-  'err.progress.unreadable': '進捗ファイルを開けません。開けるようになるまで書き込まず、開けたらその間の分をまとめて保存します',
-  'err.progress.unwritable': '進捗ファイルに書き込めません（ディスク容量不足か権限なし？）。書き込めるまで進捗はメモリにだけ残ります',
+  'err.progress.unreadable':
+    '進捗ファイルを開けません。開けるようになるまで書き込まず、開けたらその間の分をまとめて保存します',
+  'err.progress.unwritable':
+    '進捗ファイルに書き込めません（ディスク容量不足か権限なし？）。書き込めるまで進捗はメモリにだけ残ります',
   'err.push.badDevice': '端末 ID が正しくありません',
   'err.push.badSubscription': 'このプッシュ通知の登録は使えません',
   'err.push.expired': 'モバイル端末のプッシュ通知が無効になりました。もう一度有効にしてください',
@@ -425,6 +431,7 @@ export default {
   'err.replay.newer': '新しいバージョンの MMK の戦闘リプレイです',
   'err.replay.noFile': '記録ファイルがありません',
   'err.replay.older': '古いバージョンの MMK の戦闘リプレイで、このバージョンでは読めません',
+  'err.replay.version': '記録ファイルのバージョンを判別できません',
   'err.tailscale.certFailed': 'Tailscale の証明書を取得できません：{e}',
   'err.tailscale.disabled': 'Tailscale 連携が有効ではありません（設定 > リモート表示）',
   'err.tailscale.httpsOff':
@@ -450,26 +457,6 @@ export default {
   'err.web.keyNeeded': 'アクセスキーが必要です',
   'err.web.portUnavailable': 'ポート {port} を使用できません：{err}',
   'err.web.readOnly': '読み取り専用',
-
-  // extension
-  'extension.confirmRemove': '削除する',
-  'extension.disabled': 'オフ',
-  'extension.enable': '{name} を有効にする',
-  'extension.listen': '読み取り',
-  'extension.middleware': 'ミドルウェア',
-  'extension.middlewareFull': 'ミドルウェア（middleware）',
-  'extension.middlewareHint': 'デコード後、集計前に戦闘データを書き換えます。上から順に実行されます。',
-  'extension.noMount': '{entry} は mount(element, host) をエクスポートしていません',
-  'extension.notLoaded': '読み込まれていません：{e}',
-  'extension.pageNotFound': 'この拡張コンポーネントのページはありません。',
-  'extension.preprocessor': '前処理',
-  'extension.preprocessorFull': '前処理（preprocessor）',
-  'extension.preprocessorHint': 'デコード前にゲームのメッセージを書き換えます。上から順に実行されます。',
-  'extension.readOnly': '読み取り専用：拡張コンポーネントを呼び出せるのは MMK のローカルウィンドウだけです',
-  'extension.remove': '削除',
-  'extension.removeFailed': '削除できませんでした：{e}',
-  'extension.reorderHint': '{hint}ドラッグか矢印で並べ替えられます。',
-  'extension.showFailed': '拡張コンポーネント {name} を表示できません：{e}',
 
   // history
   'history.confirmDelete': '{n} 件を削除しますか？',
@@ -512,8 +499,10 @@ export default {
   'meter.clearFilterTitle': '絞り込みを解除して全体を表示',
   'meter.damageRanking': 'ダメージランキング',
   'meter.doubleRate': 'ダブルヒット率',
-  'meter.immuneHitsNote': '無敵の対象への攻撃は 0 ダメージの一撃として数え、この率にも含む。ゲームが一撃と数えているかは推定。',
-  'meter.doubleRateNote': 'DoubleHit フラグで集計。ダブルヒットのポイントとその率は相関するが、画面のダブルヒット数値とは一撃ずつ未照合のため推定。',
+  'meter.immuneHitsNote':
+    '無敵の対象への攻撃は 0 ダメージの一撃として数え、この率にも含む。ゲームが一撃と数えているかは推定。',
+  'meter.doubleRateNote':
+    'DoubleHit フラグで集計。ダブルヒットのポイントとその率は相関するが、画面のダブルヒット数値とは一撃ずつ未照合のため推定。',
   'meter.fightTime': '戦闘時間',
   'meter.markSelf': '自分としてマーク',
   'meter.ownerSkills': '{name} のスキル内訳',
@@ -669,22 +658,19 @@ export default {
   'settings.capture.restartsOnSave': '保存するとパケットの取得をやり直します（数秒止まります）。',
   'settings.capture.title': 'ネットワークキャプチャ',
   'settings.capture.traffic': 'ゲームの通信あり：{names}',
-  'settings.extensions.empty': '拡張コンポーネントはありません。',
-  'settings.extensions.folder': '拡張コンポーネントのフォルダ',
-  'settings.extensions.load': '拡張コンポーネントを読み込む',
-  'settings.extensions.loadHint':
-    '拡張コンポーネントはキャプチャしたデータを読み取れます。信頼できるものだけを入れてください。MMK の再起動後に反映されます。',
-  'settings.extensions.openFailed': '拡張コンポーネントのフォルダを開けません：{e}',
   'settings.dev.deadlock': 'デッドロックを検出',
-  'settings.dev.deadlockHint': 'キャプチャのループやウィンドウのスレッドが止まったとき、どのスレッドが待ち合っているかをログに書きます。',
+  'settings.dev.deadlockHint':
+    'キャプチャのループやウィンドウのスレッドが止まったとき、どのスレッドが待ち合っているかをログに書きます。',
   'settings.dev.forcedOff': '環境変数 {var} でオフになっているため、ここでは変更できません。',
   'settings.dev.forcedOn': '環境変数 {var} でオンになっているため、ここでは変更できません。',
   'settings.dev.stderr': 'ログを stderr にも出力',
   'settings.dev.stderrHint': 'ターミナルやデバッガから起動したとき、ログをそこにも表示します。',
   'settings.dev.webview': 'WebView のリモートデバッグを許可',
-  'settings.dev.webviewHint': 'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS で起動したとき、リモートデバッグの引数を残します。オンの間は、この PC 上のどのプログラムでもアプリのページを操作できます。再起動後に有効になります。',
+  'settings.dev.webviewHint':
+    'WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS で起動したとき、リモートデバッグの引数を残します。オンの間は、この PC 上のどのプログラムでもアプリのページを操作できます。再起動後に有効になります。',
   'settings.dev.replayAllow': 'リプレイを許可',
-  'settings.dev.replayAllowHint': 'パケットログをキャプチャの代わりに再生します（計測・テスト用）。MMK_DATA_DIR で別フォルダの指定が必要です。',
+  'settings.dev.replayAllowHint':
+    'パケットログをキャプチャの代わりに再生します（計測・テスト用）。MMK_DATA_DIR で別フォルダの指定が必要です。',
   'settings.fights.chartActors': 'DPS グラフの表示人数',
   'settings.fights.chartActorsHint': '上位のみ描画します。自分は必ず描画されます。',
   'settings.fights.chartStep': 'DPS グラフの細かさ',
@@ -765,7 +751,8 @@ export default {
   'settings.overlay.meterHint': '戦闘中のダメージランキングをゲームの上に固定します。',
   'settings.overlay.meterOpacity': 'ダメージランキングの不透明度',
   'settings.overlay.fps': 'オーバーレイの更新レート',
-  'settings.overlay.fpsHint': 'オーバーレイを描き直してデータを受け取る頻度です。低いほどゲームへの負担が軽くなります。',
+  'settings.overlay.fpsHint':
+    'オーバーレイを描き直してデータを受け取る頻度です。低いほどゲームへの負担が軽くなります。',
   'settings.overlay.mouseHook': 'クリックの即時判定（マウスフック）',
   'settings.overlay.mouseHookHint':
     'マウス操作のたびに、クリックをオーバーレイの下へ通すかどうかを判定します。カーソルがパネルに乗った直後のクリックがゲームに届かないようにするためのものです。システム全体の低レベルマウスフックを使うため、ゲームのアンチチートへの影響は不明です。オフのときは一定間隔で判定するため、カーソルがパネルに乗った直後のクリックがまれにゲームに届きます。',
@@ -814,7 +801,7 @@ export default {
   'settings.progress.hideMembership': 'メンバーシップ限定クエストを隠す',
   'settings.remote.admin': '管理モード',
   'settings.remote.adminHint':
-    'このリンクからも設定を変更できます（リモート表示、ネットワークアダプター、パケットログ、拡張コンポーネントを除く）。',
+    'このリンクからも設定を変更できます（リモート表示、ネットワークアダプター、パケットログを除く）。',
   'settings.remote.disable': '無効にする',
   'settings.remote.enable': 'リモート表示を有効にする',
   'settings.remote.enableHint': 'サイドメニューの「モバイル端末で開く」でリンクを取得します。',
@@ -887,7 +874,8 @@ export default {
   'status.waitingGame': 'ゲーム待機中',
   'status.warnRecording': 'パケットが記録されていません：{detail}',
   'status.warnStalled': 'キャプチャが {detail} 停止しています。MMK を再起動して報告してください',
-  'status.warnDrifted': 'ゲーム更新で {detail} 種類のメッセージ形式が変わった可能性があります。MMK の更新が必要かもしれません',
+  'status.warnDrifted':
+    'ゲーム更新で {detail} 種類のメッセージ形式が変わった可能性があります。MMK の更新が必要かもしれません',
   'status.warnUnreadable': '読み取れないゲームメッセージがあります（{detail}）',
   'status.unreadable': '読み取れないメッセージ',
 

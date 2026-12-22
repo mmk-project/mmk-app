@@ -3,18 +3,18 @@
 //!
 //! A record is a snapshot taken as the fight's first hit is about to be counted (the zone, who is who,
 //! skill grades, status effects on, skill uses just before), then the events of the fight that can change it or who is who in
-//! it, until it closes. Both are length-delimited `v1::Event`s; feeding them to a fresh [`Fights`] gives the
+//! it, until it closes. Both are length-delimited `wire::Event`s; feeding them to a fresh [`Fights`] gives the
 //! fight again ([`replay`]).
 
 use crate::{Fights, LEAD_IN};
 use mmk_proto::Message;
-use mmk_proto::v1::{self, ActorKind, event::Kind};
+use mmk_proto::wire::{self, ActorKind, event::Kind};
 use std::collections::HashSet;
 
 /// Version of the encoding of snapshots and events (1 was the core's own records; 3: contract 1.22 moved what a hit
 /// came from out of `Hit.skill`, so records of 2 would read every hit as of no skill).
 /// (Format counter, not a release version: CONTRIBUTING.md.)
-pub const CODEC_VERSION: u16 = 3;
+pub const CODEC_VERSION: u16 = 4;
 /// Version of how events turn into numbers: the fingerprint of the code that does it (build.rs), so what was worked
 /// out from records by other code (summaries) is worked out again. Compared for equality only: it has no order.
 pub const RULES_VERSION: u64 = include!(concat!(env!("OUT_DIR"), "/rules_version.rs"));
@@ -45,7 +45,7 @@ pub(crate) struct Recorder {
 }
 
 impl Recorder {
-    pub(crate) fn open(&mut self, id: u32, start: f64, snapshot: &[v1::Event]) {
+    pub(crate) fn open(&mut self, id: u32, start: f64, snapshot: &[wire::Event]) {
         self.close(true);
         self.out.push(Out::Open {
             id,
@@ -75,7 +75,7 @@ impl Recorder {
         self.open.as_ref().is_some_and(|o| o.0 == id)
     }
 
-    pub(crate) fn event(&mut self, e: &v1::Event) {
+    pub(crate) fn event(&mut self, e: &wire::Event) {
         if let Some((_, b, n)) = &mut self.open {
             e.encode_length_delimited(b).expect("a Vec grows");
             *n += 1;
@@ -118,11 +118,11 @@ impl Fights {
 
     /// Where the fight whose first hit comes at `t` starts from: the zone, who is who, grades, and the skill
     /// uses just before.
-    pub(crate) fn snapshot(&self, t: f64) -> Vec<v1::Event> {
-        let ev = |k| v1::Event { kind: Some(k) };
+    pub(crate) fn snapshot(&self, t: f64) -> Vec<wire::Event> {
+        let ev = |k| wire::Event { kind: Some(k) };
         let mut v = vec![];
         if let Some(z) = self.zone {
-            v.push(ev(Kind::Zone(v1::Zone { t, zone: z })));
+            v.push(ev(Kind::Zone(wire::Zone { t, zone: z })));
         }
         let r = &self.roster;
         let mut ids: Vec<u64> = r
@@ -142,12 +142,13 @@ impl Fights {
         ids.dedup();
         v.extend(ids.into_iter().map(|id| ev(Kind::Actor(r.actor(t, id)))));
         if !r.grades.is_empty() {
-            v.push(ev(Kind::SkillGrades(v1::SkillGrades {
+            v.push(ev(Kind::SkillGrades(wire::SkillGrades {
                 grades: r.grades.clone(),
             })));
         }
+        v.extend(self.health.values().map(|h| ev(Kind::TargetHealth(*h))));
         // Status effects already on, in the order they came.
-        let mut on: Vec<&v1::Effect> = self.effects.values().collect();
+        let mut on: Vec<&wire::Effect> = self.effects.values().collect();
         on.sort_by(|a, b| {
             a.t.total_cmp(&b.t)
                 .then(a.entity.cmp(&b.entity))
@@ -158,14 +159,14 @@ impl Fights {
             self.lead
                 .iter()
                 .filter(|l| t - l.0 <= LEAD_IN)
-                .map(|&(lt, src, skill)| ev(Kind::Cast(v1::Cast { t: lt, src, skill }))),
+                .map(|&(lt, src, skill)| ev(Kind::Cast(wire::Cast { t: lt, src, skill }))),
         );
         v
     }
 
     /// Add `e` (just handled) to the fight being recorded, when it can still change that fight's numbers or
     /// who is who in it. `corrected`: a HitCorrected that named one of its hits.
-    pub(crate) fn record(&mut self, e: &v1::Event, corrected: bool) {
+    pub(crate) fn record(&mut self, e: &wire::Event, corrected: bool) {
         let f = &self.current;
         if !self.rec.as_ref().is_some_and(|r| r.is_open(f.id)) {
             return;
@@ -184,7 +185,7 @@ impl Fights {
                     .any(|(pet, (owner, _))| owner == id && in_fight(pet))
         };
         let keep = match e.kind.as_ref() {
-            Some(Kind::Hit(_)) => true,
+            Some(Kind::Hit(_) | Kind::TargetHealth(_)) => true,
             Some(Kind::HitCorrected(_)) => corrected,
             Some(Kind::Cast(c)) => live(c.t),
             // For why a hit did what it did; they change no numbers. On anyone: who is hit later in the
@@ -226,9 +227,10 @@ impl Fights {
 
 /// When `e` happened (seconds, packet time); None for a kind that does not tell. Every kind is named, so one added to
 /// the contract does not compile until it is placed here.
-pub fn time(e: &v1::Event) -> Option<f64> {
+pub fn time(e: &wire::Event) -> Option<f64> {
     Some(match e.kind.as_ref()? {
         Kind::Zone(x) => x.t,
+        Kind::TargetHealth(x) => x.t,
         Kind::Actor(x) => x.t,
         Kind::IdChanged(x) => x.t,
         Kind::Hit(x) => x.t,
@@ -257,7 +259,7 @@ pub fn time(e: &v1::Event) -> Option<f64> {
     })
 }
 
-pub(crate) fn encode(events: &[v1::Event]) -> Vec<u8> {
+pub(crate) fn encode(events: &[wire::Event]) -> Vec<u8> {
     let mut b = vec![];
     for e in events {
         e.encode_length_delimited(&mut b).expect("a Vec grows");
@@ -266,11 +268,11 @@ pub(crate) fn encode(events: &[v1::Event]) -> Vec<u8> {
 }
 
 /// The events in `b`.
-pub fn decode(mut b: &[u8]) -> Result<Vec<v1::Event>, String> {
+pub fn decode(mut b: &[u8]) -> Result<Vec<wire::Event>, String> {
     let mut v = vec![];
     while !b.is_empty() {
         v.push(
-            v1::Event::decode_length_delimited(&mut b)
+            wire::Event::decode_length_delimited(&mut b)
                 .map_err(|e| format!("event {}: {e}", v.len()))?,
         );
     }
@@ -293,7 +295,7 @@ pub fn replay(snapshot: &[u8], events: &[u8], id: u32, idle: f64) -> Result<Figh
 /// `b`'s events with `change` applied to each Actor; None when none changed.
 fn map_actors(
     b: &[u8],
-    mut change: impl FnMut(&mut v1::Actor) -> bool,
+    mut change: impl FnMut(&mut wire::Actor) -> bool,
 ) -> Result<Option<Vec<u8>>, String> {
     let mut evs = decode(b)?;
     let mut changed = false;
@@ -313,7 +315,7 @@ pub fn name_self(
     name: &str,
     job: Option<u32>,
 ) -> Result<Option<(Vec<u8>, Vec<u8>)>, String> {
-    let mut f = |a: &mut v1::Actor| {
+    let mut f = |a: &mut wire::Actor| {
         if a.kind != ActorKind::Self_ as i32 || a.name.is_some() {
             return false;
         }
@@ -358,7 +360,7 @@ pub fn trim(snapshot: &[u8], events: &[u8]) -> Result<Vec<u8>, String> {
             }
         }
     }
-    let kept: Vec<v1::Event> = snap
+    let kept: Vec<wire::Event> = snap
         .into_iter()
         .filter(|e| match &e.kind {
             Some(Kind::Actor(a)) => used.contains(&a.id),
@@ -374,27 +376,95 @@ mod time_tests {
     use super::*;
 
     #[test]
+    fn health_record_roundtrip() {
+        let health = |t, target, current| wire::Event {
+            kind: Some(Kind::TargetHealth(wire::TargetHealth {
+                t,
+                target,
+                current,
+                maximum: Some(100),
+                unreadable: current.is_none(),
+            })),
+        };
+        let mut fights = Fights::new(10.);
+        fights.set_recording(true);
+        fights.event(&health(0., 9, Some(99)));
+        fights.event(&health(1., 9, Some(100)));
+        assert!(fights.current.is_empty());
+        assert!(fights.take_records().is_empty());
+        fights.event(&wire::Event {
+            kind: Some(Kind::Hit(wire::Hit {
+                src: 5,
+                dst: 9,
+                t: 2.,
+                amount: 20,
+                ..Default::default()
+            })),
+        });
+        fights.event(&health(2., 9, Some(80)));
+        fights.event(&wire::Event {
+            kind: Some(Kind::IdChanged(wire::IdChanged {
+                old: 9,
+                new: 10,
+                t: 2.5,
+            })),
+        });
+        fights.event(&health(3., 10, Some(0)));
+        fights.event(&health(4., 10, None));
+        let out = fights.take_records();
+        let [Out::Open { snapshot, .. }, Out::Events { bytes, .. }] = &out[..] else {
+            panic!("{out:?}")
+        };
+        let played = replay(snapshot, bytes, 1, 10.).unwrap();
+        for f in [&fights, &played] {
+            assert_eq!(f.current.active, 2.);
+            assert_eq!(f.current.actors[&5].total, 20);
+            let h = &f.current.health;
+            assert_eq!(
+                h.iter()
+                    .map(|x| (x.t, x.target, x.current))
+                    .collect::<Vec<_>>(),
+                [
+                    (1., 10, Some(100)),
+                    (2., 10, Some(80)),
+                    (3., 10, Some(0)),
+                    (4., 10, None)
+                ]
+            );
+            assert!(h.last().unwrap().unreadable);
+        }
+        assert_eq!(time(&health(4., 10, None)), Some(4.));
+        fights.restart();
+        assert!(
+            !fights
+                .snapshot(5.)
+                .iter()
+                .any(|e| matches!(e.kind, Some(Kind::TargetHealth(_))))
+        );
+    }
+
+    #[test]
     fn an_event_tells_its_time_or_none() {
-        let ev = |k| v1::Event { kind: Some(k) };
+        let ev = |k| wire::Event { kind: Some(k) };
         assert_eq!(
-            time(&ev(Kind::Cast(v1::Cast {
+            time(&ev(Kind::Cast(wire::Cast {
                 t: 2.5,
                 ..Default::default()
             }))),
             Some(2.5)
         );
         assert_eq!(
-            time(&ev(Kind::Missions(v1::Missions {
+            time(&ev(Kind::Missions(wire::Missions {
                 t: 7.0,
                 ..Default::default()
             }))),
             Some(7.0)
         );
         assert_eq!(
-            time(&ev(Kind::HitCorrected(v1::HitCorrected::default()))),
+            time(&ev(Kind::HitCorrected(wire::HitCorrected::default()))),
             None
         );
-        assert_eq!(time(&v1::Event { kind: None }), None);
+        assert_eq!(time(&wire::Event { kind: None }), None);
     }
 }
 
@@ -435,8 +505,8 @@ mod version_tests {
     /// makes records of the old codec read wrongly, so it needs a new `CODEC_VERSION`.
     #[test]
     fn a_change_of_the_encoding_needs_a_new_codec_version() {
-        let e = v1::Event {
-            kind: Some(Kind::SkillGrades(v1::SkillGrades {
+        let e = wire::Event {
+            kind: Some(Kind::SkillGrades(wire::SkillGrades {
                 grades: [(7, 3)].into(),
             })),
         };
@@ -446,7 +516,7 @@ mod version_tests {
                 mmk_proto::CONTRACT_MAJOR,
                 encode(&[e.clone(), e])
             ),
-            (3, 1, ENCODED.to_vec()),
+            (4, 3, ENCODED.to_vec()),
             "the encoding or the contract's major version changed: raise CODEC_VERSION, then set this test's \
              expected values to the new ones"
         );
@@ -595,11 +665,11 @@ mod version_tests {
         assert!(schema.contains("Hit: ["), "{schema}");
         assert_eq!(
             (CODEC_VERSION, format!("{h:016x}")),
-            (3, RECORD_SCHEMA_FNV.to_string()),
+            (4, RECORD_SCHEMA_FNV.to_string()),
             "the messages records hold changed: raise CODEC_VERSION, then set RECORD_SCHEMA_FNV to the new value.\n{schema}"
         );
     }
-    const RECORD_SCHEMA_FNV: &str = "5551ebc6a28884ed";
+    const RECORD_SCHEMA_FNV: &str = "85b61f1af05e3bb0";
 
     /// The guard above notices what moved C2: `Hit.skill` (5) as 1.21 had it.
     #[test]

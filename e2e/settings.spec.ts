@@ -1,6 +1,6 @@
 // The settings page: saving stays on the page, in the tab it was in, and says it saved.
 import { expect, open, test } from './lib'
-import { L, text } from './text'
+import { L } from './text'
 
 test('saving keeps the settings open', async ({ page }) => {
   await open(page)
@@ -39,44 +39,6 @@ test('a change that starts capture again is said before saving, and others are n
   await page.getByRole('button', { name: L('settings.general.save') }).click()
   await expect(page.getByRole('status').filter({ hasText: L('settings.general.saved') })).toBeVisible()
   await expect(note).toHaveCount(0)
-})
-
-test('the extension tab: the load setting’s text stops short of its switch', async ({ page }) => {
-  await open(page, { viewer: true, hostSettings: true })
-  await page.evaluate(() => (location.hash = '#/settings'))
-  await page.getByRole('switch', { name: L('common.hostSettings') }).click()
-  await page.getByRole('tab', { name: L('common.extensionComponents') }).click()
-  // The long folder path in the first row's text ran under its switch.
-  const first = page.locator('label', { hasText: L('settings.extensions.load') })
-  const hint = (await first.locator('small').boundingBox())!
-  const sw = (await first.getByRole('switch').boundingBox())!
-  expect(hint.x + hint.width).toBeLessThanOrEqual(sw.x)
-  expect(await first.locator('small').evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true)
-  const row = page.locator('[data-extension-row]')
-  await expect(row).toBeVisible()
-  const box = (await row.boundingBox())!
-  for (const el of await row.locator('span, button, div').all()) {
-    const b = await el.boundingBox()
-    if (b) expect(b.x + b.width).toBeLessThanOrEqual(box.x + box.width + 1)
-  }
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-})
-
-test('the extension tab: an extension’s name and hooks are its own texts, in the language shown', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('mmk.lang', JSON.stringify('ja')))
-  await open(page, { viewer: true, hostSettings: true })
-  await page.evaluate(() => (location.hash = '#/settings'))
-  await page.getByRole('switch', { name: text('ja', 'common.hostSettings') }).click()
-  await page.getByRole('tab', { name: text('ja', 'common.extensionComponents') }).click()
-  // The stand-in backend's extension (src/dev/fixture.ts): its texts say which language they are.
-  const row = page.locator('[data-extension-row=sample-ext]')
-  await expect(row).toContainText('Sample Extension (ja)')
-  await expect(row).toContainText('Sample Extension: provides extra features for MMK (ja)')
-  await expect(row).toContainText('Sample handler 1 (ja)')
-  await expect(row).toContainText('Sample handler for event 1 (ja)')
-  await expect(page.locator('main')).toContainText('Sample middleware (ja)')
-  // No key in their place.
-  await expect(row).not.toContainText(/\ba1\.about\b/)
 })
 
 test('the overlay tab: the panels’ rate is one of four, 30 at first, and kept once saved', async ({ page }) => {

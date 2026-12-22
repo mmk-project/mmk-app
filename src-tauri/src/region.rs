@@ -4,18 +4,18 @@
 //! - `<data>/profiles/<region>-<account>/` (fights, world, progress, guild lines, barter shops followed)
 //! - `<cache>/<region>/game` (the game data and icons read from that service's client)
 //!
-//! Settings, the log, the core, extensions and recordings (`<data>/captures`, unless the settings name a folder)
+//! Settings, the log, the core and recordings (`<data>/captures`, unless the settings name a folder)
 //! are shared. Which service: the setting (`Config::region`), or
 //! with it on auto, the one whose client runs (the client folder says which: [`of_folder`]), else the one
 //! followed last.
 use std::path::{Path, PathBuf};
 
-/// The services, by their stable short id (the contract's `Region`, in [`to_v1`] / [`of_v1`]).
+/// The services, by their stable short id (the contract's `Region`, in [`to_wire`] / [`of_wire`]).
 pub const REGIONS: [&str; 2] = ["tw", "jp"];
 
 /// The contract's value for a service id ([`REGIONS`]; any other: UNSPECIFIED).
-pub fn to_v1(id: &str) -> mmk_proto::v1::Region {
-    use mmk_proto::v1::Region as R;
+pub fn to_wire(id: &str) -> mmk_proto::wire::Region {
+    use mmk_proto::wire::Region as R;
     match known(id) {
         Some("tw") => R::Tw,
         Some("jp") => R::Jp,
@@ -24,8 +24,8 @@ pub fn to_v1(id: &str) -> mmk_proto::v1::Region {
 }
 
 /// The service id ([`REGIONS`]) of the contract's value; None for UNSPECIFIED.
-pub fn of_v1(r: mmk_proto::v1::Region) -> Option<&'static str> {
-    use mmk_proto::v1::Region as R;
+pub fn of_wire(r: mmk_proto::wire::Region) -> Option<&'static str> {
+    use mmk_proto::wire::Region as R;
     match r {
         R::Tw => Some("tw"),
         R::Jp => Some("jp"),
@@ -124,15 +124,15 @@ mod tests {
 
     #[test]
     fn each_service_is_its_own_contract_value_both_ways() {
-        use mmk_proto::v1::Region as R;
+        use mmk_proto::wire::Region as R;
         for (id, r) in [("tw", R::Tw), ("jp", R::Jp)] {
-            assert_eq!(to_v1(id), r);
-            assert_eq!(to_v1(&id.to_uppercase()), r);
-            assert_eq!(of_v1(r), Some(id));
+            assert_eq!(to_wire(id), r);
+            assert_eq!(to_wire(&id.to_uppercase()), r);
+            assert_eq!(of_wire(r), Some(id));
         }
-        assert_eq!(to_v1("kr"), R::Unspecified);
-        assert_eq!(to_v1(AUTO), R::Unspecified);
-        assert_eq!(of_v1(R::Unspecified), None);
+        assert_eq!(to_wire("kr"), R::Unspecified);
+        assert_eq!(to_wire(AUTO), R::Unspecified);
+        assert_eq!(of_wire(R::Unspecified), None);
     }
 
     #[test]

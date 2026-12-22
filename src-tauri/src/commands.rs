@@ -136,7 +136,12 @@ mod tests {
     #[test]
     fn names_are_without_the_module_and_only_once() {
         let names: Vec<&str> = crate::COMMANDS.iter().map(|c| c.name).collect();
-        assert!(names.contains(&"extensions") && names.contains(&"status"));
+        assert!(
+            names.contains(&"status")
+                && !names
+                    .iter()
+                    .any(|n| n.starts_with("ext_") || *n == "extensions")
+        );
         let mut once = names.clone();
         once.sort_unstable();
         once.dedup();
@@ -149,11 +154,9 @@ mod tests {
             "set_prefs",
             "delete_fights",
             "export_fight",
-            "ext_call",
             "install_update",
             "web_access",
             "open_records_dir",
-            "ext_open_dir",
         ] {
             assert!(find(name).is_some_and(|c| c.web.is_none()), "{name}");
         }

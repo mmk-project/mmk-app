@@ -1,7 +1,7 @@
 // The backend over HTTP, for the UI opened from another device: commands are POSTs to /api/<command>,
 // events arrive as server-sent events from /api/events. Read-only; the access key comes from the
 // opened link (?k=) and is remembered. It is sent in a header, never in an address: what the page loads by address
-// (events, icons, an extension's page) goes in with a cookie the app sets for it (`/api/session`).
+// (events, icons) goes in with a cookie the app sets for it (`/api/session`).
 import type { Backend } from '@/lib/backend'
 import { t } from '@/lib/i18n'
 import { deviceId } from '@/lib/notify'
@@ -163,7 +163,6 @@ export async function createWeb(): Promise<Backend> {
       return () => set.delete(h)
     },
     icon: (kind, name) => `/icon/${kind}/${name}.png`,
-    ext: (id, path) => `/ext/${id}/${path}`,
   }
 }
 

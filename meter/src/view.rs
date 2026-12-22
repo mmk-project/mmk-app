@@ -666,14 +666,14 @@ fn summaries_of<'a>(fights: &Fights, list: impl Iterator<Item = &'a Fight>) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mmk_proto::v1::{self, ActorKind as Kind, event::Kind as E};
+    use mmk_proto::wire::{self, ActorKind as Kind, event::Kind as E};
 
-    fn ev(k: E) -> v1::Event {
-        v1::Event { kind: Some(k) }
+    fn ev(k: E) -> wire::Event {
+        wire::Event { kind: Some(k) }
     }
 
-    fn hit(seq: u64, t: f64, src: u64, amount: u64) -> v1::Event {
-        ev(E::Hit(v1::Hit {
+    fn hit(seq: u64, t: f64, src: u64, amount: u64) -> wire::Event {
+        ev(E::Hit(wire::Hit {
             seq,
             t,
             src,
@@ -697,14 +697,14 @@ mod tests {
     fn only_the_top_actors_charted_and_our_own_always() {
         let mut f = Fights::new(20.0);
         // Us (id 4) last of four players, all hitting monster 9.
-        f.event(&ev(E::Actor(v1::Actor {
+        f.event(&ev(E::Actor(wire::Actor {
             id: 4,
             kind: Kind::Self_ as i32,
             name: Some("me".into()),
             ..Default::default()
         })));
         for id in 1..4 {
-            f.event(&ev(E::Actor(v1::Actor {
+            f.event(&ev(E::Actor(wire::Actor {
                 id,
                 kind: Kind::Player as i32,
                 name: Some(format!("p{id}")),
@@ -713,7 +713,7 @@ mod tests {
         }
         for (seq, (src, amount)) in [(1, 40), (2, 30), (3, 20), (4, 10)].into_iter().enumerate() {
             f.event(&hit(seq as u64, 0.1, src, amount));
-            f.event(&ev(E::Cast(v1::Cast {
+            f.event(&ev(E::Cast(wire::Cast {
                 t: 0.1,
                 src,
                 skill: 7,
@@ -753,26 +753,26 @@ mod tests {
     #[test]
     fn only_our_own_numbers_when_a_target_hides_its_hit_points() {
         let mut f = Fights::new(20.0);
-        f.event(&ev(E::Actor(v1::Actor {
+        f.event(&ev(E::Actor(wire::Actor {
             id: 4,
             kind: Kind::Self_ as i32,
             name: Some("me".into()),
             ..Default::default()
         })));
-        f.event(&ev(E::Actor(v1::Actor {
+        f.event(&ev(E::Actor(wire::Actor {
             id: 1,
             kind: Kind::Player as i32,
             name: Some("p1".into()),
             ..Default::default()
         })));
-        f.event(&ev(E::Actor(v1::Actor {
+        f.event(&ev(E::Actor(wire::Actor {
             id: 5,
             kind: Kind::Pet as i32,
             pet: Some(30),
             owner: Some(4),
             ..Default::default()
         })));
-        f.event(&ev(E::Actor(v1::Actor {
+        f.event(&ev(E::Actor(wire::Actor {
             id: 6,
             kind: Kind::Pet as i32,
             pet: Some(30),
@@ -785,7 +785,7 @@ mod tests {
         let v = meter_view(&f, &f.current, TICK, MAX_ACTORS);
         assert_eq!((v.personal_only, v.actors.len()), (false, 4));
         // Monster 9, hit by all, turns out to hide its hit points.
-        f.event(&ev(E::Actor(v1::Actor {
+        f.event(&ev(E::Actor(wire::Actor {
             id: 9,
             kind: Kind::Npc as i32,
             npc: Some(100),
@@ -885,7 +885,7 @@ mod tests {
     fn what_a_view_leaves_out_is_counted() {
         let mut f = Fights::new(20.0);
         let mut actor = |id: u64, kind: Kind| {
-            f.event(&ev(E::Actor(v1::Actor {
+            f.event(&ev(E::Actor(wire::Actor {
                 id,
                 kind: kind as i32,
                 name: Some(format!("p{id}")),
@@ -900,7 +900,7 @@ mod tests {
         let mut seq = 0;
         let mut at = |f: &mut Fights, src: u64, skill: u32, dst: u64, amount: u64| {
             seq += 1;
-            f.event(&ev(E::Hit(v1::Hit {
+            f.event(&ev(E::Hit(wire::Hit {
                 seq,
                 t: 0.1,
                 src,

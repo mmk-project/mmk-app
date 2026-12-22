@@ -7,7 +7,7 @@ use crate::mmk_core::{Core, Requests};
 use crate::progress::AlterStation;
 use crate::{log, tracker, web};
 use mmk_proto::Message;
-use mmk_proto::v1::{self, request, response};
+use mmk_proto::wire::{self, request, response};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -19,13 +19,13 @@ const FILE: &str = "game.pb";
 
 /// The game data of `region`'s installed client: from the cache in `dir` while the client is unchanged (handed to
 /// the core), otherwise read by the core (a few seconds) and cached. Game data of another service is refused.
-pub fn load(dec: &impl Requests, dir: &Path, region: &str) -> Result<v1::GameData, String> {
+pub fn load(dec: &impl Requests, dir: &Path, region: &str) -> Result<wire::GameData, String> {
     let g = read(dec, dir, region)?;
     of_service(&g, region)?;
     Ok(g)
 }
 
-fn read(dec: &impl Requests, dir: &Path, region: &str) -> Result<v1::GameData, String> {
+fn read(dec: &impl Requests, dir: &Path, region: &str) -> Result<wire::GameData, String> {
     let path = dir.join(FILE);
     let known = crate::fs::read("game data cache", &path)
         .and_then(|b| {
@@ -39,7 +39,7 @@ fn read(dec: &impl Requests, dir: &Path, region: &str) -> Result<v1::GameData, S
     if game.unchanged {
         if let Some(mut g) = cached(&path, &known) {
             g.icons_version = game.icons_version;
-            dec.ask(request::Kind::UseGameData(v1::UseGameData {
+            dec.ask(request::Kind::UseGameData(wire::UseGameData {
                 game: Some(g.clone()),
             }))?;
             return Ok(g);
@@ -55,25 +55,25 @@ fn read(dec: &impl Requests, dir: &Path, region: &str) -> Result<v1::GameData, S
 
 /// Asks for the game data of `region`'s client (`region::REGIONS`); `known`: the version of the copy kept, if any.
 pub fn load_request(known: String, region: &str) -> request::Kind {
-    request::Kind::LoadGameData(v1::LoadGameData {
+    request::Kind::LoadGameData(wire::LoadGameData {
         client_root: String::new(),
-        service: crate::region::to_v1(region) as i32,
+        service: crate::region::to_wire(region) as i32,
         known_version: known,
     })
 }
 
 /// Game data read from `region`'s client (`region::REGIONS`), not the other service's.
-fn of_service(g: &v1::GameData, region: &str) -> Result<(), String> {
-    if g.service() == crate::region::to_v1(region) && g.service() != v1::Region::Unspecified {
+fn of_service(g: &wire::GameData, region: &str) -> Result<(), String> {
+    if g.service() == crate::region::to_wire(region) && g.service() != wire::Region::Unspecified {
         return Ok(());
     }
     Err(format!(
         "the core read the {:?} client, not the {region} one; not used",
-        crate::region::of_v1(g.service())
+        crate::region::of_wire(g.service())
     ))
 }
 
-fn keep(path: &Path, game: v1::GameData) -> Result<v1::GameData, String> {
+fn keep(path: &Path, game: wire::GameData) -> Result<wire::GameData, String> {
     if !game.version.is_empty() {
         let mut b = format!("{}\n", game.version).into_bytes();
         game.encode(&mut b).map_err(|e| e.to_string())?;
@@ -85,7 +85,7 @@ fn keep(path: &Path, game: v1::GameData) -> Result<v1::GameData, String> {
     Ok(game)
 }
 
-fn cached(path: &Path, version: &str) -> Option<v1::GameData> {
+fn cached(path: &Path, version: &str) -> Option<wire::GameData> {
     let b = crate::fs::read("game data cache", path)?;
     let Some(nl) = b.iter().position(|&c| c == b'\n') else {
         crate::log::warn(format_args!(
@@ -97,7 +97,7 @@ fn cached(path: &Path, version: &str) -> Option<v1::GameData> {
     // Another version's cache is not a failure: it is made again.
     (&b[..nl] == version.as_bytes())
         .then(|| {
-            v1::GameData::decode(&b[nl + 1..])
+            wire::GameData::decode(&b[nl + 1..])
                 .map_err(|e| {
                     crate::log::warn(format_args!("game data cache: {}: {e}", path.display()))
                 })
@@ -141,9 +141,9 @@ fn read_dye_unknown(path: &Path) -> Result<Vec<String>, String> {
 
 /// Of `names`, those listed in `missed` (`[IconKind, name]` as kept in [`MISSED`]).
 fn still_missing<'a>(
-    names: &[(v1::IconKind, &'a str)],
+    names: &[(wire::IconKind, &'a str)],
     missed: &[(i32, String)],
-) -> Vec<(v1::IconKind, &'a str)> {
+) -> Vec<(wire::IconKind, &'a str)> {
     names
         .iter()
         .copied()
@@ -153,7 +153,7 @@ fn still_missing<'a>(
 
 /// Copy the client's icons into the cache unless they are current (the core reads them all once: tens of
 /// seconds). Returns how many were written.
-pub fn extract_icons(dec: &Core, game: &v1::GameData, dir: &Path) -> Result<usize, String> {
+pub fn extract_icons(dec: &Core, game: &wire::GameData, dir: &Path) -> Result<usize, String> {
     let dir = icon_dir(dir);
     let stamp = dir.join("stamp");
     if game.icons_version.is_empty() {
@@ -161,69 +161,69 @@ pub fn extract_icons(dec: &Core, game: &v1::GameData, dir: &Path) -> Result<usiz
     }
     // The givers of quests and jobs: every portrait the client has for an NPC.
     let portraits: Vec<&str> = game.npc_icons.values().map(String::as_str).collect();
-    let mut names: Vec<(v1::IconKind, &str)> = game
+    let mut names: Vec<(wire::IconKind, &str)> = game
         .skill_icons
         .values()
-        .map(|n| (v1::IconKind::Skill, n.as_str()))
+        .map(|n| (wire::IconKind::Skill, n.as_str()))
         .collect();
     names.extend(
         game.job_icons
             .values()
-            .map(|n| (v1::IconKind::Job, n.as_str())),
+            .map(|n| (wire::IconKind::Job, n.as_str())),
     );
     names.extend(
         game.buff_icons
             .values()
-            .map(|n| (v1::IconKind::Buff, n.as_str())),
+            .map(|n| (wire::IconKind::Buff, n.as_str())),
     );
     names.extend(
         game.rune_icons
             .values()
-            .map(|n| (v1::IconKind::Rune, n.as_str())),
+            .map(|n| (wire::IconKind::Rune, n.as_str())),
     );
     names.extend(
         game.abyss_groups
             .values()
             .filter(|g| !g.icon.is_empty())
-            .map(|g| (v1::IconKind::Abyss, g.icon.as_str())),
+            .map(|g| (wire::IconKind::Abyss, g.icon.as_str())),
     );
     names.extend(
         game.raid_groups
             .values()
             .filter(|g| !g.icon.is_empty())
-            .map(|g| (v1::IconKind::Raid, g.icon.as_str())),
+            .map(|g| (wire::IconKind::Raid, g.icon.as_str())),
     );
     names.extend(
         [&game.dimension_hole_icon, &game.summon_circle_icon]
             .into_iter()
             .filter(|n| !n.is_empty())
-            .map(|n| (v1::IconKind::Field, n.as_str())),
+            .map(|n| (wire::IconKind::Field, n.as_str())),
     );
     for s in &game.barter_shops {
-        names.push((v1::IconKind::Npc, s.npc_icon.as_str()));
+        names.push((wire::IconKind::Npc, s.npc_icon.as_str()));
         names.extend(
             s.products
                 .iter()
                 .flat_map(|p| [&p.item_icon, &p.price_icon])
-                .map(|n| (v1::IconKind::Item, n.as_str())),
+                .map(|n| (wire::IconKind::Item, n.as_str())),
         );
     }
-    names.extend(portraits.iter().map(|n| (v1::IconKind::Npc, *n)));
+    names.extend(portraits.iter().map(|n| (wire::IconKind::Npc, *n)));
     names.extend(
         game.altering_items
             .values()
-            .map(|x| (v1::IconKind::Item, x.icon.as_str())),
+            .map(|x| (wire::IconKind::Item, x.icon.as_str())),
     );
     names.extend(
         game.altering_facility_icons
             .values()
-            .map(|n| (v1::IconKind::Facility, n.as_str())),
+            .map(|n| (wire::IconKind::Facility, n.as_str())),
     );
     // The character page: what is worn, held and in the wallet.
     names.extend(
         game.equipment_icons
             .values()
-            .map(|n| (v1::IconKind::Item, n.as_str())),
+            .map(|n| (wire::IconKind::Item, n.as_str())),
     );
     names.extend(
         game.items
@@ -244,7 +244,7 @@ pub fn extract_icons(dec: &Core, game: &v1::GameData, dir: &Path) -> Result<usiz
     let missed_path = dir.join(MISSED);
     let current = crate::fs::read("icon cache", &stamp).is_some_and(|s| s == want.as_bytes());
     // Current: only those the core did not give last time are asked for again (the others are kept).
-    let (ask, mut dye_unknown): (Vec<(v1::IconKind, &str)>, Vec<String>) = if current {
+    let (ask, mut dye_unknown): (Vec<(wire::IconKind, &str)>, Vec<String>) = if current {
         let missed: Vec<(i32, String)> = match crate::fs::read_file(&missed_path) {
             Ok(b) => {
                 serde_json::from_slice(&b).map_err(|e| format!("{}: {e}", missed_path.display()))?
@@ -267,19 +267,19 @@ pub fn extract_icons(dec: &Core, game: &v1::GameData, dir: &Path) -> Result<usiz
     let mut why: Vec<String> = Vec::new();
     for (kind, name) in ask {
         let sub = match kind {
-            v1::IconKind::Skill => "skill",
-            v1::IconKind::Job => "job",
-            v1::IconKind::Abyss => "abyss",
-            v1::IconKind::Raid => "raid",
-            v1::IconKind::Field => "field",
-            v1::IconKind::Item => "item",
-            v1::IconKind::Npc => "npc",
-            v1::IconKind::Buff => "buff",
-            v1::IconKind::Rune => "rune",
-            v1::IconKind::Facility => "facility",
+            wire::IconKind::Skill => "skill",
+            wire::IconKind::Job => "job",
+            wire::IconKind::Abyss => "abyss",
+            wire::IconKind::Raid => "raid",
+            wire::IconKind::Field => "field",
+            wire::IconKind::Item => "item",
+            wire::IconKind::Npc => "npc",
+            wire::IconKind::Buff => "buff",
+            wire::IconKind::Rune => "rune",
+            wire::IconKind::Facility => "facility",
             // Every icon above is asked for with its kind; one that comes without is told and left out, not a
             // reason to stop the others.
-            v1::IconKind::Unspecified => {
+            wire::IconKind::Unspecified => {
                 crate::log::warn(format_args!("icons: {name}: no kind; not asked for"));
                 continue;
             }
@@ -294,7 +294,7 @@ pub fn extract_icons(dec: &Core, game: &v1::GameData, dir: &Path) -> Result<usiz
             unnamed += 1;
             continue;
         }
-        match dec.call(request::Kind::GetIcon(v1::GetIcon {
+        match dec.call(request::Kind::GetIcon(wire::GetIcon {
             kind: kind as i32,
             name: name.into(),
             ..Default::default()
@@ -413,10 +413,10 @@ pub struct GameNames {
     #[cfg_attr(test, ts(type = "Partial<Record<AlterStation, string>>"))]
     pub altering_facility_icons: HashMap<AlterStation, String>,
     /// Words in a quest's text as the game shows them, by the marker's kind and the argument that names it
-    /// (`v1::QuestWord`). Read by the rules here only, not sent to the UI.
+    /// (`wire::QuestWord`). Read by the rules here only, not sent to the UI.
     #[serde(skip)]
     #[cfg_attr(test, ts(skip))]
-    pub quest_words: HashMap<(v1::QuestWordKind, String), String>,
+    pub quest_words: HashMap<(wire::QuestWordKind, String), String>,
     /// The side quests' categories (`Epic`, `Guide`, …), by `QuestState.name`.
     pub quest_categories: HashMap<String, String>,
     /// Equipment names by item key.
@@ -493,9 +493,9 @@ pub enum Rarity {
     Unique,
 }
 
-impl From<v1::Rarity> for Rarity {
-    fn from(r: v1::Rarity) -> Self {
-        use v1::Rarity as R;
+impl From<wire::Rarity> for Rarity {
+    fn from(r: wire::Rarity) -> Self {
+        use wire::Rarity as R;
         match r {
             R::Unspecified => Self::Unknown,
             R::Common => Self::Common,
@@ -510,32 +510,32 @@ impl From<v1::Rarity> for Rarity {
     }
 }
 
-impl From<&v1::ItemLabel> for ItemLabel {
-    fn from(x: &v1::ItemLabel) -> Self {
+impl From<&wire::ItemLabel> for ItemLabel {
+    fn from(x: &wire::ItemLabel) -> Self {
         Self {
             name: x.name.clone(),
             icon: x.icon.clone(),
-            rune: item_icon_kind(x) == v1::IconKind::Rune,
+            rune: item_icon_kind(x) == wire::IconKind::Rune,
             rarity: x.rarity().into(),
         }
     }
 }
 
 /// Where an item's icon is kept: with the runes, or the items.
-fn item_icon_kind(x: &v1::ItemLabel) -> v1::IconKind {
-    if x.icon_kind() == v1::IconKind::Rune {
-        v1::IconKind::Rune
+fn item_icon_kind(x: &wire::ItemLabel) -> wire::IconKind {
+    if x.icon_kind() == wire::IconKind::Rune {
+        wire::IconKind::Rune
     } else {
-        v1::IconKind::Item
+        wire::IconKind::Item
     }
 }
 
 /// Which kind of icon a socketable's is.
-fn socketable_icon_kind(x: &v1::Socketable) -> v1::IconKind {
-    if x.icon_kind() == v1::IconKind::Rune {
-        v1::IconKind::Rune
+fn socketable_icon_kind(x: &wire::Socketable) -> wire::IconKind {
+    if x.icon_kind() == wire::IconKind::Rune {
+        wire::IconKind::Rune
     } else {
-        v1::IconKind::Item
+        wire::IconKind::Item
     }
 }
 
@@ -557,9 +557,9 @@ pub enum GearEffectKind {
     RapidDamage,
 }
 
-impl From<v1::GearEffectKind> for GearEffectKind {
-    fn from(k: v1::GearEffectKind) -> Self {
-        use v1::GearEffectKind as K;
+impl From<wire::GearEffectKind> for GearEffectKind {
+    fn from(k: wire::GearEffectKind) -> Self {
+        use wire::GearEffectKind as K;
         match k {
             K::GearEffectUnspecified => Self::Text,
             K::GearEffectAttack => Self::Attack,
@@ -585,8 +585,8 @@ pub struct GearEffect {
     pub value: f64,
 }
 
-impl From<&v1::GearEffect> for GearEffect {
-    fn from(e: &v1::GearEffect) -> Self {
+impl From<&wire::GearEffect> for GearEffect {
+    fn from(e: &wire::GearEffect) -> Self {
         Self {
             text: e.text.clone(),
             kind: e.kind().into(),
@@ -610,12 +610,12 @@ pub struct Socketable {
     pub effects: Vec<GearEffect>,
 }
 
-impl From<&v1::Socketable> for Socketable {
-    fn from(x: &v1::Socketable) -> Self {
+impl From<&wire::Socketable> for Socketable {
+    fn from(x: &wire::Socketable) -> Self {
         Self {
             name: x.name.clone(),
             icon: x.icon.clone(),
-            rune: socketable_icon_kind(x) == v1::IconKind::Rune,
+            rune: socketable_icon_kind(x) == wire::IconKind::Rune,
             rarity: x.rarity().into(),
             effects: x.effects.iter().map(GearEffect::from).collect(),
         }
@@ -878,7 +878,7 @@ pub struct MissionEntry {
 
 /// The places the core ships with (`GameData.place_spots`), as the app keeps them: what the pages are given and what
 /// learned places are checked against both come from here.
-pub fn shipped_places(g: &v1::GameData) -> HashMap<String, PlaceSpot> {
+pub fn shipped_places(g: &wire::GameData) -> HashMap<String, PlaceSpot> {
     g.place_spots
         .iter()
         .map(|(k, p)| {
@@ -895,8 +895,8 @@ pub fn shipped_places(g: &v1::GameData) -> HashMap<String, PlaceSpot> {
         .collect()
 }
 
-impl From<&v1::GameData> for GameNames {
-    fn from(g: &v1::GameData) -> Self {
+impl From<&wire::GameData> for GameNames {
+    fn from(g: &wire::GameData) -> Self {
         let m = |m: &BTreeMap<u32, String>| unordered(m);
         Self {
             skills: m(&g.skills),
@@ -1062,9 +1062,9 @@ impl From<&v1::GameData> for GameNames {
                     npc: s.npc.clone(),
                     name: s.name.clone(),
                     cycle: match s.cycle() {
-                        v1::BarterCycle::Daily => BarterCycle::Daily,
-                        v1::BarterCycle::Weekly => BarterCycle::Weekly,
-                        v1::BarterCycle::Unspecified => BarterCycle::Unknown,
+                        wire::BarterCycle::Daily => BarterCycle::Daily,
+                        wire::BarterCycle::Weekly => BarterCycle::Weekly,
+                        wire::BarterCycle::Unspecified => BarterCycle::Unknown,
                     },
                     products: s
                         .products
@@ -1077,9 +1077,9 @@ impl From<&v1::GameData> for GameNames {
                             price_item: p.price_item.clone(),
                             limit: p.limit,
                             scope: match p.scope() {
-                                v1::BarterScope::Character => BarterScope::Character,
-                                v1::BarterScope::Account => BarterScope::Account,
-                                v1::BarterScope::Unspecified => BarterScope::Unknown,
+                                wire::BarterScope::Character => BarterScope::Character,
+                                wire::BarterScope::Account => BarterScope::Account,
+                                wire::BarterScope::Unspecified => BarterScope::Unknown,
                             },
                             item_icon: p.item_icon.clone(),
                             price_icon: p.price_icon.clone(),
@@ -1142,12 +1142,12 @@ impl From<&v1::GameData> for GameNames {
 
 /// Quest words by (kind, id). A kind this build does not know is left out (logged): its markers are then told
 /// unknown (`rules::Drift`).
-fn quest_words(words: &[v1::QuestWord]) -> HashMap<(v1::QuestWordKind, String), String> {
+fn quest_words(words: &[wire::QuestWord]) -> HashMap<(wire::QuestWordKind, String), String> {
     let mut out = HashMap::new();
     let mut unknown = BTreeMap::<i32, usize>::new();
     for w in words {
-        match v1::QuestWordKind::try_from(w.kind) {
-            Ok(k) if k != v1::QuestWordKind::Unspecified => {
+        match wire::QuestWordKind::try_from(w.kind) {
+            Ok(k) if k != wire::QuestWordKind::Unspecified => {
                 out.insert((k, w.id.clone()), w.word.clone());
             }
             _ => *unknown.entry(w.kind).or_default() += 1,
@@ -1164,11 +1164,11 @@ fn quest_words(words: &[v1::QuestWord]) -> HashMap<(v1::QuestWordKind, String), 
 /// Rows whose opening time was not read, by kind: keyed as before contract 1.22 (the kind's name in snake case,
 /// `raid_schedule`, …) until the status bar takes the kinds themselves. A kind this build does not know (or none)
 /// is `unknown_<value>`, each its own (the status bar counts those as "other"), and logged.
-fn unread_start_rows(starts: &[v1::UnreadStart]) -> HashMap<String, u32> {
+fn unread_start_rows(starts: &[wire::UnreadStart]) -> HashMap<String, u32> {
     let mut out = HashMap::<String, u32>::new();
     for u in starts {
-        let key = match v1::UnreadKind::try_from(u.kind) {
-            Ok(k) if k != v1::UnreadKind::Unspecified => k
+        let key = match wire::UnreadKind::try_from(u.kind) {
+            Ok(k) if k != wire::UnreadKind::Unspecified => k
                 .as_str_name()
                 .trim_start_matches("UNREAD_KIND_")
                 .to_ascii_lowercase(),
@@ -1190,12 +1190,12 @@ fn unordered<K: Clone + Eq + std::hash::Hash, V: Clone>(m: &BTreeMap<K, V>) -> H
     m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
 }
 
-/// A map by v1::AlterStation number as one by AlterStation, those not known left out.
+/// A map by wire::AlterStation number as one by AlterStation, those not known left out.
 fn by_facility(m: &BTreeMap<u32, String>) -> HashMap<AlterStation, String> {
     m.iter()
         .filter_map(|(k, v)| {
             Some((
-                AlterStation::from_proto(v1::AlterStation::try_from(*k as i32).ok()?),
+                AlterStation::from_proto(wire::AlterStation::try_from(*k as i32).ok()?),
                 v.clone(),
             ))
         })
@@ -1203,19 +1203,19 @@ fn by_facility(m: &BTreeMap<u32, String>) -> HashMap<AlterStation, String> {
         .collect()
 }
 
-impl From<&v1::ArbeitInfo> for ArbeitInfo {
-    fn from(a: &v1::ArbeitInfo) -> Self {
+impl From<&wire::ArbeitInfo> for ArbeitInfo {
+    fn from(a: &wire::ArbeitInfo) -> Self {
         let kind = match a.kind() {
-            v1::ArbeitKind::Basic => ArbeitKind::Basic,
-            v1::ArbeitKind::DayOfWeek => ArbeitKind::DayOfWeek,
-            v1::ArbeitKind::Special => ArbeitKind::Special,
-            v1::ArbeitKind::Unspecified => ArbeitKind::Unknown,
+            wire::ArbeitKind::Basic => ArbeitKind::Basic,
+            wire::ArbeitKind::DayOfWeek => ArbeitKind::DayOfWeek,
+            wire::ArbeitKind::Special => ArbeitKind::Special,
+            wire::ArbeitKind::Unspecified => ArbeitKind::Unknown,
         };
         let difficulty = match a.difficulty() {
-            v1::PartTimeLevel::Easy => PartTimeLevel::Easy,
-            v1::PartTimeLevel::Normal => PartTimeLevel::Normal,
-            v1::PartTimeLevel::Hard => PartTimeLevel::Hard,
-            v1::PartTimeLevel::Unspecified => PartTimeLevel::Unknown,
+            wire::PartTimeLevel::Easy => PartTimeLevel::Easy,
+            wire::PartTimeLevel::Normal => PartTimeLevel::Normal,
+            wire::PartTimeLevel::Hard => PartTimeLevel::Hard,
+            wire::PartTimeLevel::Unspecified => PartTimeLevel::Unknown,
         };
         ArbeitInfo {
             title: a.title.clone(),
@@ -1230,12 +1230,12 @@ impl From<&v1::ArbeitInfo> for ArbeitInfo {
 
 /// The game data and the UI's copy of its names.
 pub struct Game {
-    pub data: v1::GameData,
+    pub data: wire::GameData,
     pub names: GameNames,
 }
 
-impl From<v1::GameData> for Game {
-    fn from(data: v1::GameData) -> Self {
+impl From<wire::GameData> for Game {
+    fn from(data: wire::GameData) -> Self {
         Self {
             names: GameNames::from(&data),
             data,
@@ -1320,8 +1320,8 @@ fn dyed_icon(path: &str, file: &Path) -> Option<Vec<u8>> {
     let dye = crate::character::dye_of(dye)?;
     let dec = crate::mmk_core::get()?;
     let response::Kind::Png(p) = dec
-        .call(request::Kind::GetIcon(v1::GetIcon {
-            kind: v1::IconKind::Item as i32,
+        .call(request::Kind::GetIcon(wire::GetIcon {
+            kind: wire::IconKind::Item as i32,
             name: name.into(),
             dye,
         }))
@@ -1358,13 +1358,13 @@ mod tests {
 
     #[test]
     fn a_shipped_moon_gate_stays_a_moon_gate_for_the_pages() {
-        let spot = |gate| v1::PlaceSpot {
+        let spot = |gate| wire::PlaceSpot {
             zone: 1,
             x: 2.0,
             y: 3.0,
             gate,
         };
-        let g = v1::GameData {
+        let g = wire::GameData {
             place_spots: [
                 ("Gate".to_string(), spot(true)),
                 ("Giver".to_string(), spot(false)),
@@ -1382,29 +1382,29 @@ mod tests {
 
     #[test]
     fn game_data_is_asked_for_and_taken_from_the_service_followed() {
-        for (region, r) in [("tw", v1::Region::Tw), ("jp", v1::Region::Jp)] {
+        for (region, r) in [("tw", wire::Region::Tw), ("jp", wire::Region::Jp)] {
             let request::Kind::LoadGameData(l) = load_request("v9".into(), region) else {
                 panic!()
             };
             assert_eq!((l.service(), l.known_version.as_str()), (r, "v9"));
-            let g = v1::GameData {
+            let g = wire::GameData {
                 service: r as i32,
                 ..Default::default()
             };
             assert_eq!(of_service(&g, region), Ok(()));
         }
-        let tw = v1::GameData {
-            service: v1::Region::Tw as i32,
+        let tw = wire::GameData {
+            service: wire::Region::Tw as i32,
             ..Default::default()
         };
         assert!(of_service(&tw, "jp").is_err());
-        assert!(of_service(&v1::GameData::default(), "tw").is_err());
+        assert!(of_service(&wire::GameData::default(), "tw").is_err());
         // No service told, for one not known: not taken as a match.
-        assert!(of_service(&v1::GameData::default(), "kr").is_err());
+        assert!(of_service(&wire::GameData::default(), "kr").is_err());
     }
 
     /// A core that answers LoadGameData with `0` and acks the rest.
-    struct Answers(v1::GameData);
+    struct Answers(wire::GameData);
 
     impl Requests for Answers {
         fn call(&self, k: request::Kind) -> Result<response::Kind, String> {
@@ -1418,23 +1418,23 @@ mod tests {
     #[test]
     fn game_data_of_another_service_is_not_loaded() {
         let dir = tempfile::tempdir().unwrap();
-        let of = |r: v1::Region| {
-            Answers(v1::GameData {
+        let of = |r: wire::Region| {
+            Answers(wire::GameData {
                 version: "v1".into(),
                 service: r as i32,
                 ..Default::default()
             })
         };
-        let g = load(&of(v1::Region::Tw), dir.path(), "tw").unwrap();
-        assert_eq!(g.service(), v1::Region::Tw);
-        let e = load(&of(v1::Region::Jp), dir.path(), "tw").unwrap_err();
+        let g = load(&of(wire::Region::Tw), dir.path(), "tw").unwrap();
+        assert_eq!(g.service(), wire::Region::Tw);
+        let e = load(&of(wire::Region::Jp), dir.path(), "tw").unwrap_err();
         assert!(e.contains("not the tw one"), "{e}");
     }
 
     #[test]
     fn quest_words_are_kept_by_kind_and_id_and_kinds_not_known_left_out() {
-        use v1::QuestWordKind as K;
-        let w = |kind: i32, id: &str, word: &str| v1::QuestWord {
+        use wire::QuestWordKind as K;
+        let w = |kind: i32, id: &str, word: &str| wire::QuestWord {
             kind,
             id: id.into(),
             word: word.into(),
@@ -1459,8 +1459,8 @@ mod tests {
 
     #[test]
     fn unread_rows_are_keyed_by_kind_and_kinds_not_known_do_not_take_each_others_place() {
-        use v1::UnreadKind as K;
-        let u = |kind: i32, rows| v1::UnreadStart { kind, rows };
+        use wire::UnreadKind as K;
+        let u = |kind: i32, rows| wire::UnreadStart { kind, rows };
         let got = unread_start_rows(&[
             u(K::Pet as i32, 2),
             u(K::ShopProduct as i32, 1),
@@ -1484,7 +1484,7 @@ mod tests {
 
     #[test]
     fn rarities_are_each_their_own_on_items_and_socketables() {
-        use v1::Rarity as R;
+        use wire::Rarity as R;
         for (r, want) in [
             (R::Unspecified, Rarity::Unknown),
             (R::Common, Rarity::Common),
@@ -1497,12 +1497,12 @@ mod tests {
             (R::Unique, Rarity::Unique),
         ] {
             assert_eq!(Rarity::from(r), want, "{r:?}");
-            let label = v1::ItemLabel {
+            let label = wire::ItemLabel {
                 rarity: r as i32,
                 ..Default::default()
             };
             assert_eq!(ItemLabel::from(&label).rarity, want);
-            let gem = v1::Socketable {
+            let gem = wire::Socketable {
                 rarity: r as i32,
                 ..Default::default()
             };
@@ -1512,7 +1512,7 @@ mod tests {
 
     #[test]
     fn only_the_icons_not_given_last_time_are_asked_for_again() {
-        use v1::IconKind::{Item, Skill};
+        use wire::IconKind::{Item, Skill};
         let names = [(Skill, "a"), (Item, "a"), (Item, "b")];
         let missed = vec![
             (Item as i32, "a".to_string()),
@@ -1547,7 +1547,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(&dir).unwrap();
-        let mut g = v1::GameData::default();
+        let mut g = wire::GameData::default();
         g.jobs.insert(3, "法師".into());
         g.named_effects.push(9);
         let mut b = b"11-1-2\n".to_vec();

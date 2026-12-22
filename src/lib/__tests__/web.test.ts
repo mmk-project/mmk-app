@@ -172,7 +172,7 @@ describe('the key', () => {
     expect(requests[0]).toEqual({ url: '/api/session', key: 'key' })
     expect(requests.find((r) => r.url.startsWith('/api/events'))).toBeDefined()
     expect(requests.find((r) => r.url === '/api/status')?.key).toBe('key')
-    const addresses = [...requests.map((r) => r.url), web.icon('item', 'x'), web.ext('e', 'index.html')]
+    const addresses = [...requests.map((r) => r.url), web.icon('item', 'x')]
     for (const a of addresses) expect(new URL(a, 'https://pc/').searchParams.has('k'), a).toBe(false)
   })
 })

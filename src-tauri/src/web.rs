@@ -2,7 +2,7 @@
 //!
 //! Off unless turned on in the settings. Listens on every interface (LAN, Tailscale, ...).
 //! `/api/<command>` answers the read-only commands and `/api/events` streams the UI events as
-//! server-sent events; both, and `/icon/...` and `/ext/...`, need the access key: commands in `x-mmk-key`, and what a
+//! server-sent events; both, and `/icon/...`, need the access key: commands in `x-mmk-key`, and what a
 //! page loads by address in the cookie `/api/session` sets for a page that gave it. Never in an address: the link that
 //! opens the page has it (`?k=`), and the page moves it out of the address bar first thing (src/lib/web.ts).
 //! `/health` says what is running (version, commit, capture state, whether a fight is going on) without the key,
@@ -863,7 +863,6 @@ fn router(app: AppHandle) -> Router {
         .route("/api/session", post(session))
         .route("/api/{cmd}", post(call))
         .route("/icon/{kind}/{name}", get(icon))
-        .route("/ext/{id}/{*path}", get(ext_file))
         .fallback(get(asset))
         .with_state(app)
 }
@@ -904,8 +903,7 @@ enum Carried {
     /// `x-mmk-key` only: commands, which a page sends itself. A cookie is not taken for them, so a page of another
     /// site (another port of this PC is the same site to a browser) cannot send one with ours.
     Header,
-    /// `x-mmk-key`, or the cookie of the server on `port`: what a page loads by address (events, icons, an extension's
-    /// files), which carries no header.
+    /// `x-mmk-key`, or the cookie of the server on `port`: what a page loads by address (events and icons), which carries no header.
     HeaderOrCookie { port: u16 },
 }
 
@@ -986,7 +984,7 @@ fn session_cookie(key: &str, conn: Conn) -> String {
     format!("{name}={key}; Path=/; Max-Age={COOKIE_SECS}; HttpOnly; SameSite=Strict{secure}")
 }
 
-/// A page opened with a key: answers with the cookie its events, icons and extension pages are loaded with.
+/// A page opened with a key: answers with the cookie its events and icons are loaded with.
 async fn session(
     AxState(app): AxState<AppHandle>,
     Extension(conn): Extension<Conn>,
@@ -1153,29 +1151,6 @@ async fn icon(
             [
                 (header::CONTENT_TYPE, "image/png"),
                 (header::CACHE_CONTROL, "max-age=86400"),
-            ],
-            b,
-        )
-            .into_response(),
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
-}
-
-/// A file of an extension's page (ext.rs); like the API, it needs the key.
-async fn ext_file(
-    AxState(app): AxState<AppHandle>,
-    Path((id, path)): Path<(String, String)>,
-    Extension(conn): Extension<Conn>,
-    headers: HeaderMap,
-) -> Response {
-    if !authorized(&app, &headers, conn) {
-        return denied();
-    }
-    match crate::ext::file(&app, &format!("/{id}/{path}")) {
-        Some((b, mime)) => (
-            [
-                (header::CONTENT_TYPE, mime),
-                (header::CACHE_CONTROL, "no-cache"),
             ],
             b,
         )

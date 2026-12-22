@@ -3,7 +3,7 @@
 
 use crate::calc::{self, CalcData, HitCalc, HitIn};
 use crate::{Fights, record};
-use mmk_proto::v1::{self, event::Kind};
+use mmk_proto::wire::{self, event::Kind};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -95,7 +95,7 @@ pub fn hit_log(
     events: &[u8],
     idle: f64,
     who: &HashSet<u64>,
-    game: Option<&v1::GameData>,
+    game: Option<&wire::GameData>,
 ) -> Result<HitLog, String> {
     let mut f = Fights::new(idle);
     f.keep_hits();
@@ -343,7 +343,7 @@ fn round(t: f64) -> f64 {
 mod tests {
     use super::*;
     use crate::calc::flag;
-    use mmk_proto::v1::Event;
+    use mmk_proto::wire::Event;
 
     fn ev(k: Kind) -> Event {
         Event { kind: Some(k) }
@@ -358,7 +358,7 @@ mod tests {
         absorbed: u64,
         flags: u64,
     ) -> Event {
-        ev(Kind::Hit(v1::Hit {
+        ev(Kind::Hit(wire::Hit {
             seq,
             t,
             src,
@@ -372,7 +372,7 @@ mod tests {
     }
 
     fn effect(t: f64, entity: u64, stacks: u32) -> Event {
-        ev(Kind::Effect(v1::Effect {
+        ev(Kind::Effect(wire::Effect {
             t,
             entity,
             instance: 100,
@@ -395,18 +395,18 @@ mod tests {
             effect(10.5, 9, 2),
             // Its skill told after.
             hit(2, 11.0, 1, 0, 70, 0, flag::POWERFUL | flag::CRITICAL),
-            ev(Kind::HitCorrected(v1::HitCorrected {
+            ev(Kind::HitCorrected(wire::HitCorrected {
                 seq: 2,
                 source: crate::source_of(6),
             })),
             hit(3, 11.0, 2, 5, 30, 0, 0),
-            ev(Kind::EffectEnd(v1::EffectEnd {
+            ev(Kind::EffectEnd(wire::EffectEnd {
                 t: 12.0,
                 entity: 9,
                 instance: 100,
             })),
             // Not on anyone near.
-            ev(Kind::Effect(v1::Effect {
+            ev(Kind::Effect(wire::Effect {
                 t: 12.0,
                 entity: 50,
                 instance: 101,
@@ -481,27 +481,27 @@ mod tests {
 
     #[test]
     fn hits_worked_out_with_the_effects_then() {
-        let mut calc = v1::CalcTables::default();
-        calc.coefs.insert(5, v1::Numbers { values: vec![2.0] });
+        let mut calc = wire::CalcTables::default();
+        calc.coefs.insert(5, wire::Numbers { values: vec![2.0] });
         calc.buffs.insert(
             77,
-            v1::BuffParams {
-                params: vec![v1::BuffParam {
-                    effect: v1::BuffEffect::Taken as i32,
+            wire::BuffParams {
+                params: vec![wire::BuffParam {
+                    effect: wire::BuffEffect::Taken as i32,
                     value: 0.1,
                     ..Default::default()
                 }],
             },
         );
         calc.buff_skills.insert(77, 40);
-        let game = v1::GameData {
+        let game = wire::GameData {
             calc: Some(calc),
             ..Default::default()
         };
         let ice = flag::ELEMENTS[4].0;
-        let snapshot = bytes(&[ev(Kind::Actor(v1::Actor {
+        let snapshot = bytes(&[ev(Kind::Actor(wire::Actor {
             id: 1,
-            kind: v1::ActorKind::Player as i32,
+            kind: wire::ActorKind::Player as i32,
             attack: Some(1000),
             ..Default::default()
         }))]);
@@ -568,16 +568,16 @@ mod tests {
     fn the_crit_multiplier_is_the_cores() {
         let evs = bytes(&[hit(1, 10.0, 1, 5, 50, 0, 0)]);
         let who = HashSet::from([1]);
-        let with = |rules: Option<v1::CalcRules>| v1::GameData {
-            calc: Some(v1::CalcTables {
+        let with = |rules: Option<wire::CalcRules>| wire::GameData {
+            calc: Some(wire::CalcTables {
                 rules,
                 ..Default::default()
             }),
             ..Default::default()
         };
-        let crit = |g: Option<&v1::GameData>| hit_log(&[], &evs, 20.0, &who, g).unwrap().crit;
-        let rules = v1::CalcRules {
-            crit: Some(v1::Fitted {
+        let crit = |g: Option<&wire::GameData>| hit_log(&[], &evs, 20.0, &who, g).unwrap().crit;
+        let rules = wire::CalcRules {
+            crit: Some(wire::Fitted {
                 value: 2.33,
                 ..Default::default()
             }),
@@ -591,26 +591,26 @@ mod tests {
     /// The fight's first hit is its first event: effects from the snapshot are on for it too.
     #[test]
     fn effects_on_before_the_fight_count_for_its_first_hit() {
-        let mut calc = v1::CalcTables::default();
-        calc.coefs.insert(5, v1::Numbers { values: vec![2.0] });
+        let mut calc = wire::CalcTables::default();
+        calc.coefs.insert(5, wire::Numbers { values: vec![2.0] });
         calc.buffs.insert(
             77,
-            v1::BuffParams {
-                params: vec![v1::BuffParam {
-                    effect: v1::BuffEffect::Taken as i32,
+            wire::BuffParams {
+                params: vec![wire::BuffParam {
+                    effect: wire::BuffEffect::Taken as i32,
                     value: 0.1,
                     ..Default::default()
                 }],
             },
         );
-        let game = v1::GameData {
+        let game = wire::GameData {
             calc: Some(calc),
             ..Default::default()
         };
         let snapshot = bytes(&[
-            ev(Kind::Actor(v1::Actor {
+            ev(Kind::Actor(wire::Actor {
                 id: 1,
-                kind: v1::ActorKind::Player as i32,
+                kind: wire::ActorKind::Player as i32,
                 attack: Some(1000),
                 ..Default::default()
             })),
@@ -639,7 +639,7 @@ mod tests {
     fn hits_and_effects_past_what_is_kept_are_counted() {
         let mut evs: Vec<Event> = (0..MAX_EFFECTS as u64 + 2)
             .map(|i| {
-                ev(Kind::Effect(v1::Effect {
+                ev(Kind::Effect(wire::Effect {
                     t: 1.0,
                     entity: 9,
                     instance: i,

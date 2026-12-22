@@ -38,8 +38,8 @@ run every spec. Playwright's own `--only-changed` can't do this: it follows only
 the app code its page loads.
 
 The smoke test (`@smoke`) runs on every pull request. Unit tests (`vitest`) always run in full because they take
-about a second. The app's Rust tests run on Windows when `src-tauri/`, `proto/`, `meter/`, `ext/` or `src/types.ts`
-changes; `proto/`, `meter/` and `ext/` are also tested on their own (Linux) when they change. `ci-ok`
+about a second. The app's Rust tests run on Windows when `src-tauri/`, `proto/`, `meter/` or `src/types.ts`
+changes; `proto/` and `meter/` are also tested on their own (Linux) when they change. `ci-ok`
 is the one required check.
 
 ## The layout rules, and where they are checked

@@ -24,7 +24,6 @@ tauri-build = { version = "2", features = [] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 mmk-testkit = { path = "../testkit" }
 mmk-meter = { path = "../meter", features = ["ts"] }
-mmk-ext = { path = "../ext", features = ["host", "ts"] }
 ts-rs = "12"
 # The app handle without a window (tauri::test::mock_app), for what is sent through it (web.rs).
 tauri = { version = "2", features = ["test"] }
@@ -35,8 +34,6 @@ mmk-meter = { path = "../meter" }
 # The contract with the core (../proto), which is loaded at run time (src/mmk_core.rs, src/core_dl.rs).
 mmk-proto = { path = "../proto" }
 libloading = "0.9"
-# Extensions (src/ext.rs, ../ext).
-mmk-ext = { path = "../ext", features = ["host"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Temporary files beside the file they replace, under a new name each time (src/fs.rs).

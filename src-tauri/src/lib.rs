@@ -9,8 +9,6 @@ mod dev;
 #[cfg(all(test, feature = "fixture-gen"))]
 mod e2e_fixtures;
 mod engine;
-mod ext;
-mod extra_dl;
 #[cfg(test)]
 mod fixture_shape;
 mod fs;
@@ -49,7 +47,7 @@ mod web;
 use crate::msg::Msg;
 use engine::{Engine, Source, Status};
 use mmk_meter::view::{self, FightSummary};
-use mmk_proto::v1::{self, request};
+use mmk_proto::wire::{self, request};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -148,8 +146,6 @@ struct App {
     gpu: bool,
     /// Saved fights viewers are playing again.
     replays: replay::Replays,
-    /// The folders of the extensions' pages, by id (ext.rs).
-    ext_ui: std::collections::HashMap<String, PathBuf>,
     /// What the game's rules could not work out so far, logged once each (`rules::Drift`).
     drift: Mutex<rules::Drift>,
     /// Capture is started one start at a time (`start_capture`).
@@ -167,14 +163,6 @@ fn save_config(app: &App) -> Result<(), Msg> {
     app.config.save()
 }
 
-/// The data folder (where `config.json` is).
-pub(crate) fn data_folder(app: &App) -> &std::path::Path {
-    app.config
-        .path()
-        .parent()
-        .unwrap_or(std::path::Path::new("."))
-}
-
 #[derive(Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -187,7 +175,7 @@ struct DeviceInfo {
 fn list_devices() -> Result<Vec<DeviceInfo>, Msg> {
     let d = mmk_core::get()
         .ok_or_else(mmk_core::missing)?
-        .devices(request::Kind::ListDevices(v1::ListDevices {}))?;
+        .devices(request::Kind::ListDevices(wire::ListDevices {}))?;
     Ok(d.into_iter()
         .map(|d| DeviceInfo {
             name: d.name,
@@ -197,10 +185,10 @@ fn list_devices() -> Result<Vec<DeviceInfo>, Msg> {
 }
 
 /// Physical adapters that see game traffic within ~2.5 s (the core probes them).
-fn find_devices(port: u16) -> Result<Vec<v1::Device>, Msg> {
+fn find_devices(port: u16) -> Result<Vec<wire::Device>, Msg> {
     mmk_core::get()
         .ok_or_else(mmk_core::missing)?
-        .devices(request::Kind::DetectDevices(v1::DetectDevices {
+        .devices(request::Kind::DetectDevices(wire::DetectDevices {
             wait_ms: 2500,
             port: port as u32,
         }))
@@ -1074,12 +1062,6 @@ commands::commands! {
         admin_only(&args)?;
         commands::ok(notify_try(app.clone(), args.get("channels")?))
     },
-    ext::extensions => |app, args| commands::ok(ext::extensions(app.state())),
-    ext::ext_call,
-    // Removing an extension: the app's own window only.
-    ext::ext_remove,
-    // Opening the folder: the app's own window only.
-    ext::ext_open_dir,
     open_captures_dir,
     web_access,
     web_https => |app, args| commands::ok(web_https(app)),
@@ -1154,7 +1136,7 @@ struct CoreBuild {
     version: String,
 }
 
-fn build_info_of(core: Option<&v1::CoreInfo>) -> BuildInfo {
+fn build_info_of(core: Option<&wire::CoreInfo>) -> BuildInfo {
     BuildInfo {
         version: env!("CARGO_PKG_VERSION").into(),
         commit: COMMIT.into(),
@@ -1339,9 +1321,6 @@ pub fn run() {
         )
         .plugin(tauri_plugin_notification::init())
         .register_uri_scheme_protocol("icon", |_, req| game::icon_response(req.uri().path()))
-        .register_uri_scheme_protocol("ext", |ctx, req| {
-            ext::response(ctx.app_handle(), req.uri().path())
-        })
         .setup(move |app| {
             // `--web on|off` and `--quit` are for an MMK already running; with none, there is nothing to do.
             let args: Vec<String> = std::env::args().collect();
@@ -1407,13 +1386,7 @@ pub fn run() {
                 config.history_days,
                 found.clone(),
             );
-            let (host, ext_ui) = ext::load(
-                &data_dir,
-                &cache_dir,
-                &config,
-                &app.package_info().version.to_string(),
-            );
-            let engine = Engine::with_settings(store, &config, host, &default_captures_dir);
+            let engine = Engine::with_settings(store, &config, &default_captures_dir);
             let game_dir = game::GAME_DIR.get_or_init(|| dirs.game()).clone();
             // The core: kept or downloaded (core_dl.rs); the game data is read through it once it is there.
             {
@@ -1424,21 +1397,6 @@ pub fn run() {
                     engine.tracker.clone(),
                     dirs.region,
                 );
-                // First install of mmk-extra: turn the extensions on (read at start, so from the next one).
-                let handle = app.handle().clone();
-                extra_dl::start(data_dir.clone(), move || {
-                    // The state is managed a moment after this runs; a first download is not that fast, but wait.
-                    let st = loop {
-                        if let Some(st) = handle.try_state::<App>() {
-                            break st;
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(200));
-                    };
-                    st.config.lock().extensions = true;
-                    if let Err(e) = save_config(&st) {
-                        log::warn(format_args!("extra: could not save the settings: {e}"));
-                    }
-                });
                 core_dl::start(data_dir.join("core"), move || {
                     game::load_game(
                         a.clone(),
@@ -1482,7 +1440,6 @@ pub fn run() {
                 barter: Mutex::new(None),
                 gpu,
                 replays: Default::default(),
-                ext_ui,
                 drift: Default::default(),
                 starter: Default::default(),
             };
@@ -1497,7 +1454,6 @@ pub fn run() {
                     vec![
                         ("config", st.config.is_locked()),
                         ("tracker", st.engine.tracker.is_locked()),
-                        ("extensions", st.engine.ext.is_locked()),
                         ("store", st.engine.store().is_locked()),
                         ("status", st.engine.status.is_locked()),
                     ]
@@ -1543,11 +1499,10 @@ pub fn run() {
                     log::warn(format_args!("window state: {e}"));
                 }
             }
-            // Keep the fight in progress; let the extensions keep what they keep.
+            // Keep the fight in progress.
             tauri::RunEvent::Exit => {
                 let st = app.state::<App>();
                 st.engine.shutdown();
-                *st.engine.ext.lock() = mmk_ext::host::Host::none();
             }
             _ => {}
         });
@@ -1706,7 +1661,7 @@ mod tests {
             (env!("CARGO_PKG_VERSION"), COMMIT)
         );
         assert!(none.core.is_none());
-        let info = v1::CoreInfo {
+        let info = wire::CoreInfo {
             core_version: "1.8.0".into(),
             major: 1,
             minor: 13,

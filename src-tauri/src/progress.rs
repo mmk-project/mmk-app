@@ -7,7 +7,7 @@
 //! are held until it comes.
 
 use crate::game::GearEffect;
-use mmk_proto::v1::{self, ActorKind, event::Kind};
+use mmk_proto::wire::{self, ActorKind, event::Kind};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -257,15 +257,15 @@ pub enum AlterStation {
 }
 
 impl AlterStation {
-    pub fn from_proto(f: v1::AlterStation) -> Self {
+    pub fn from_proto(f: wire::AlterStation) -> Self {
         match f {
-            v1::AlterStation::Metal => Self::Metal,
-            v1::AlterStation::Wood => Self::Wood,
-            v1::AlterStation::Cloth => Self::Cloth,
-            v1::AlterStation::Leather => Self::Leather,
-            v1::AlterStation::Medicine => Self::Medicine,
-            v1::AlterStation::Food => Self::Food,
-            v1::AlterStation::Unspecified => Self::Unknown,
+            wire::AlterStation::Metal => Self::Metal,
+            wire::AlterStation::Wood => Self::Wood,
+            wire::AlterStation::Cloth => Self::Cloth,
+            wire::AlterStation::Leather => Self::Leather,
+            wire::AlterStation::Medicine => Self::Medicine,
+            wire::AlterStation::Food => Self::Food,
+            wire::AlterStation::Unspecified => Self::Unknown,
         }
     }
 }
@@ -387,8 +387,8 @@ pub struct DimensionState {
     pub weekly: u32,
 }
 
-impl From<&v1::Records> for Records {
-    fn from(r: &v1::Records) -> Self {
+impl From<&wire::Records> for Records {
+    fn from(r: &wire::Records) -> Self {
         Records {
             updated: r.t,
             abyss_seasons: r
@@ -452,9 +452,9 @@ impl From<&v1::Records> for Records {
                         quest: j.quest,
                         title: j.title.clone(),
                         status: match j.status() {
-                            v1::ArbeitStatus::Accepted => ArbeitStatus::Accepted,
-                            v1::ArbeitStatus::Done => ArbeitStatus::Done,
-                            v1::ArbeitStatus::Open | v1::ArbeitStatus::Unspecified => {
+                            wire::ArbeitStatus::Accepted => ArbeitStatus::Accepted,
+                            wire::ArbeitStatus::Done => ArbeitStatus::Done,
+                            wire::ArbeitStatus::Open | wire::ArbeitStatus::Unspecified => {
                                 ArbeitStatus::Open
                             }
                         },
@@ -474,11 +474,11 @@ impl From<&v1::Records> for Records {
                         instance: q.instance,
                         quest: q.quest,
                         kind: match q.kind() {
-                            v1::QuestKind::Main => QuestKind::Main,
-                            v1::QuestKind::Side => QuestKind::Side,
-                            v1::QuestKind::SubMain => QuestKind::SubMain,
-                            v1::QuestKind::Event => QuestKind::Event,
-                            v1::QuestKind::Unspecified => QuestKind::Unknown,
+                            wire::QuestKind::Main => QuestKind::Main,
+                            wire::QuestKind::Side => QuestKind::Side,
+                            wire::QuestKind::SubMain => QuestKind::SubMain,
+                            wire::QuestKind::Event => QuestKind::Event,
+                            wire::QuestKind::Unspecified => QuestKind::Unknown,
                         },
                         name: q.name.clone(),
                         title: q.title.clone(),
@@ -486,9 +486,9 @@ impl From<&v1::Records> for Records {
                         npc: q.npc.clone(),
                         npc_icon: q.npc_icon.clone(),
                         status: match q.status() {
-                            v1::QuestStatus::Accepted => QuestStatus::Accepted,
-                            v1::QuestStatus::Done => QuestStatus::Done,
-                            v1::QuestStatus::Open | v1::QuestStatus::Unspecified => {
+                            wire::QuestStatus::Accepted => QuestStatus::Accepted,
+                            wire::QuestStatus::Done => QuestStatus::Done,
+                            wire::QuestStatus::Open | wire::QuestStatus::Unspecified => {
                                 QuestStatus::Open
                             }
                         },
@@ -556,10 +556,10 @@ impl From<&v1::Records> for Records {
                         key: e.key,
                         enhance: e.enhance,
                         place: match e.place() {
-                            v1::ItemPlace::Bag => ItemPlace::Bag,
-                            v1::ItemPlace::AccountChest => ItemPlace::AccountChest,
-                            v1::ItemPlace::CharacterChest => ItemPlace::CharacterChest,
-                            v1::ItemPlace::Unspecified => ItemPlace::Unknown,
+                            wire::ItemPlace::Bag => ItemPlace::Bag,
+                            wire::ItemPlace::AccountChest => ItemPlace::AccountChest,
+                            wire::ItemPlace::CharacterChest => ItemPlace::CharacterChest,
+                            wire::ItemPlace::Unspecified => ItemPlace::Unknown,
                         },
                         equipped: e.equipped,
                     })
@@ -599,8 +599,8 @@ pub struct Progress {
 pub struct Book {
     pub progress: Progress,
     /// Missions and records told before whose game it is was told.
-    pending: Option<v1::Missions>,
-    pending_records: Option<v1::Records>,
+    pending: Option<wire::Missions>,
+    pending_records: Option<wire::Records>,
     /// Our character's key on the connection in use, once told (`SelfIdentity`).
     me: Option<u64>,
     /// Its name, once told.
@@ -653,13 +653,13 @@ impl Book {
 
     /// Take in an event; true if what is kept changed, or (while the file could not be opened) missions or records
     /// were told at all: each is a chance to read the file again, since a snapshot told unchanged changes nothing.
-    pub fn event(&mut self, e: &v1::Event) -> bool {
+    pub fn event(&mut self, e: &wire::Event) -> bool {
         let told =
             matches!(e.kind, Some(Kind::Missions(_) | Kind::Records(_))) && self.me.is_some();
         self.take(e) || (self.unreadable && told)
     }
 
-    fn take(&mut self, e: &v1::Event) -> bool {
+    fn take(&mut self, e: &wire::Event) -> bool {
         match e.kind.as_ref() {
             Some(Kind::SelfIdentity(i)) => self.identified(i.character_id),
             Some(Kind::Missions(m)) => match self.me {
@@ -734,7 +734,7 @@ impl Book {
         &mut v[0]
     }
 
-    fn put_records(&mut self, id: u64, r: &v1::Records) -> bool {
+    fn put_records(&mut self, id: u64, r: &wire::Records) -> bool {
         let new = Records::from(r);
         let c = self.character(id);
         let old = c.records.replace(new.clone());
@@ -748,8 +748,8 @@ impl Book {
         })
     }
 
-    fn put(&mut self, id: u64, m: &v1::Missions) -> bool {
-        let list = |v: &[v1::Mission]| {
+    fn put(&mut self, id: u64, m: &wire::Missions) -> bool {
+        let list = |v: &[wire::Mission]| {
             v.iter()
                 .map(|x| MissionProgress {
                     key: x.key,
@@ -861,15 +861,15 @@ pub fn try_save(path: &Path, p: &Progress) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    fn ev(k: Kind) -> v1::Event {
-        v1::Event { kind: Some(k) }
+    fn ev(k: Kind) -> wire::Event {
+        wire::Event { kind: Some(k) }
     }
 
-    fn missions(t: f64, snapshot: bool, count: u32) -> v1::Event {
-        ev(Kind::Missions(v1::Missions {
+    fn missions(t: f64, snapshot: bool, count: u32) -> wire::Event {
+        ev(Kind::Missions(wire::Missions {
             t,
             snapshot,
-            daily: vec![v1::Mission {
+            daily: vec![wire::Mission {
                 key: 7,
                 count,
                 rewarded: false,
@@ -880,16 +880,16 @@ mod tests {
     }
 
     /// Whose game it is, by key.
-    fn id(character_id: u64) -> v1::Event {
-        ev(Kind::SelfIdentity(v1::SelfIdentity {
+    fn id(character_id: u64) -> wire::Event {
+        ev(Kind::SelfIdentity(wire::SelfIdentity {
             t: 0.0,
             character_id,
             realm: 0,
         }))
     }
 
-    fn named(name: &str) -> v1::Event {
-        ev(Kind::Actor(v1::Actor {
+    fn named(name: &str) -> wire::Event {
+        ev(Kind::Actor(wire::Actor {
             id: 1,
             kind: ActorKind::Self_ as i32,
             name: Some(name.into()),
@@ -946,7 +946,7 @@ mod tests {
         let mut b = Book::default();
         // A capture begun on a connection already open: a change, then our name, then no key yet.
         assert!(!b.event(&missions(1.0, false, 2)));
-        assert!(!b.event(&ev(Kind::SelfNamed(v1::SelfNamed {
+        assert!(!b.event(&ev(Kind::SelfNamed(wire::SelfNamed {
             t: 1.5,
             name: "甲".into(),
             job: None
@@ -961,15 +961,15 @@ mod tests {
         assert_eq!(b.me(), None);
     }
 
-    fn records(t: f64, snapshot: bool, today: u32) -> v1::Event {
-        let dimension = Some(v1::DimensionCounts {
+    fn records(t: f64, snapshot: bool, today: u32) -> wire::Event {
+        let dimension = Some(wire::DimensionCounts {
             available_today: today,
             ..Default::default()
         });
-        ev(Kind::Records(v1::Records {
+        ev(Kind::Records(wire::Records {
             t,
             snapshot,
-            raids: vec![v1::RaidClears {
+            raids: vec![wire::RaidClears {
                 key: 3,
                 clears: 1,
                 rewards_taken: 1,
@@ -1148,20 +1148,20 @@ mod tests {
 
     #[test]
     fn equipment_held_is_kept_with_its_place() {
-        let held = |id, place: v1::ItemPlace, equipped| v1::HeldEquipment {
+        let held = |id, place: wire::ItemPlace, equipped| wire::HeldEquipment {
             id,
             key: 7,
             enhance: 3,
             place: place as i32,
             equipped,
         };
-        let r = v1::Records {
-            inventory: Some(v1::InventoryRecords {
+        let r = wire::Records {
+            inventory: Some(wire::InventoryRecords {
                 equipment: vec![
-                    held(u64::MAX, v1::ItemPlace::Bag, true),
-                    held(2, v1::ItemPlace::AccountChest, false),
-                    held(3, v1::ItemPlace::CharacterChest, false),
-                    held(4, v1::ItemPlace::Unspecified, false),
+                    held(u64::MAX, wire::ItemPlace::Bag, true),
+                    held(2, wire::ItemPlace::AccountChest, false),
+                    held(3, wire::ItemPlace::CharacterChest, false),
+                    held(4, wire::ItemPlace::Unspecified, false),
                 ],
                 ..Default::default()
             }),

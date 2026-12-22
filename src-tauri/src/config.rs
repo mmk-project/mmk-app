@@ -86,14 +86,6 @@ pub struct Config {
     pub start_in_tray: bool,
     /// The language of the tray menu; the window follows it too (a viewer in another browser chooses its own).
     pub language: Language,
-    /// Load the extensions in the `extensions` folder of the data folder (src/ext.rs). Read at start only.
-    pub extensions: bool,
-    /// Extensions not to load, by id: listed in the settings, turned off. Read at start only.
-    pub extensions_off: Vec<String>,
-    /// The order the extensions' preprocessors and middleware run in, by `<extension id>/<hook id>`: those listed
-    /// first, the others after in load order.
-    pub extension_order: mmk_ext::host::Order,
-
     /// Which notifications are made, and when (src/notify.rs).
     pub notify: crate::notify::NotifyConfig,
     /// The floating windows over the game (src/overlay.rs).
@@ -257,9 +249,6 @@ impl Default for Config {
             close_action: CloseAction::Tray,
             start_in_tray: false,
             language: Language::Auto,
-            extensions: false,
-            extensions_off: vec![],
-            extension_order: Default::default(),
             notify: Default::default(),
             overlay: Default::default(),
         }
@@ -495,7 +484,7 @@ pub struct Setting {
     pub key: &'static str,
     /// A viewer opened with the admin key may change it. Not: what could lock the viewer out or reach beyond the app
     /// (the remote view itself: on, port, keys, https, admin mode; the adapter, which a viewer is not shown; the
-    /// recordings: what is kept and where, files are deleted there; the replay and deadlock settings, which are for the host; the extensions: code that runs in MMK), and the
+    /// recordings: what is kept and where, files are deleted there; the replay and deadlock settings, which are for the host ), and the
     /// floating windows on this PC's own screen.
     pub remote: bool,
     /// Capture starts again when it changes: what is captured (the adapter, the port). The recording's settings are
@@ -544,9 +533,6 @@ pub const SETTINGS: &[Setting] = &[
     s("closeAction", true, false),
     s("startInTray", true, false),
     s("language", true, false),
-    s("extensions", false, false),
-    s("extensionsOff", false, false),
-    s("extensionOrder", false, false),
     s("notify", true, false),
     s("overlay", false, false),
 ];
@@ -696,6 +682,23 @@ mod remote_tests {
     }
 
     #[test]
+    fn old_extension_keys_are_ignored() {
+        let mut obj = serde_json::to_value(Config::default()).unwrap();
+        obj["webEnabled"] = true.into();
+        obj["extensions"] = true.into();
+        obj["extensionsOff"] = serde_json::json!(["old"]);
+        obj["extensionOrder"] = serde_json::json!({});
+        let cfg: Config = serde_json::from_value(obj).unwrap();
+        assert!(cfg.web_enabled);
+        let saved = serde_json::to_value(cfg).unwrap();
+        assert!(
+            ["extensions", "extensionsOff", "extensionOrder"]
+                .iter()
+                .all(|k| saved.get(*k).is_none())
+        );
+    }
+
+    #[test]
     fn every_setting_is_listed_once() {
         let serde_json::Value::Object(all) = serde_json::to_value(Config::default()).unwrap()
         else {
@@ -712,7 +715,7 @@ mod remote_tests {
     }
 
     #[test]
-    fn a_viewer_cannot_change_the_remote_view_the_adapter_the_recordings_the_dev_features_the_extensions_or_the_windows()
+    fn a_viewer_cannot_change_the_remote_view_the_adapter_the_recordings_the_dev_features_or_the_windows()
      {
         let current = Config::default();
         for key in [
@@ -734,9 +737,6 @@ mod remote_tests {
             "deadlockDetection",
             "webviewDebugging",
             "logToStderr",
-            "extensions",
-            "extensionsOff",
-            "extensionOrder",
             "overlay",
         ] {
             let value = serde_json::to_value(&current).unwrap()[key].clone();

@@ -1,12 +1,12 @@
 use super::*;
-use mmk_proto::v1::ActorKind;
+use mmk_proto::wire::ActorKind;
 
-fn ev(k: Kind) -> v1::Event {
-    v1::Event { kind: Some(k) }
+fn ev(k: Kind) -> wire::Event {
+    wire::Event { kind: Some(k) }
 }
 
-fn hit(seq: u64, t: f64, src: u64, dst: u64, skill: u32, amount: u64, flags: u64) -> v1::Event {
-    ev(Kind::Hit(v1::Hit {
+fn hit(seq: u64, t: f64, src: u64, dst: u64, skill: u32, amount: u64, flags: u64) -> wire::Event {
+    ev(Kind::Hit(wire::Hit {
         seq,
         t,
         src,
@@ -18,12 +18,12 @@ fn hit(seq: u64, t: f64, src: u64, dst: u64, skill: u32, amount: u64, flags: u64
     }))
 }
 
-fn zone(t: f64, z: u32) -> v1::Event {
-    ev(Kind::Zone(v1::Zone { t, zone: z }))
+fn zone(t: f64, z: u32) -> wire::Event {
+    ev(Kind::Zone(wire::Zone { t, zone: z }))
 }
 
-fn actor(id: u64, kind: ActorKind, name: Option<&str>) -> v1::Actor {
-    v1::Actor {
+fn actor(id: u64, kind: ActorKind, name: Option<&str>) -> wire::Actor {
+    wire::Actor {
         id,
         kind: kind as i32,
         name: name.map(Into::into),
@@ -31,7 +31,7 @@ fn actor(id: u64, kind: ActorKind, name: Option<&str>) -> v1::Actor {
     }
 }
 
-fn run(f: &mut Fights, evs: &[v1::Event]) {
+fn run(f: &mut Fights, evs: &[wire::Event]) {
     for e in evs {
         f.event(e);
     }
@@ -65,7 +65,7 @@ fn a_skill_named_later_moves_the_hit() {
         &[
             hit(1, 0.0, 1, 9, 0, 50, 1),
             hit(2, 0.1, 1, 9, 0, 60, 0),
-            ev(Kind::HitCorrected(v1::HitCorrected {
+            ev(Kind::HitCorrected(wire::HitCorrected {
                 seq: 2,
                 source: crate::source_of(77),
             })),
@@ -82,7 +82,7 @@ fn a_skill_named_later_moves_the_hit() {
         &mut f,
         &[
             hit(3, 30.0, 1, 9, 5, 1, 0),
-            ev(Kind::HitCorrected(v1::HitCorrected {
+            ev(Kind::HitCorrected(wire::HitCorrected {
                 seq: 1,
                 source: crate::source_of(78),
             })),
@@ -93,14 +93,14 @@ fn a_skill_named_later_moves_the_hit() {
 
 #[test]
 fn hit_kinds_follow_a_hit_named_later() {
-    use mmk_proto::v1::HitMark as F;
+    use mmk_proto::wire::HitMark as F;
     let (p, d) = (1u64 << F::Powerful as u64, 1u64 << F::DoubleHit as u64);
     let mut f = Fights::new(20.0);
     run(
         &mut f,
         &[
             hit(1, 0.0, 1, 9, 0, 50, p | d),
-            ev(Kind::HitCorrected(v1::HitCorrected {
+            ev(Kind::HitCorrected(wire::HitCorrected {
                 seq: 1,
                 source: crate::source_of(77),
             })),
@@ -114,7 +114,7 @@ fn hit_kinds_follow_a_hit_named_later() {
 
 #[test]
 fn skill_uses_just_before_belong_to_the_fight_they_open() {
-    let cast = |t, skill| ev(Kind::Cast(v1::Cast { t, src: 1, skill }));
+    let cast = |t, skill| ev(Kind::Cast(wire::Cast { t, src: 1, skill }));
     let mut f = Fights::new(20.0);
     run(
         &mut f,
@@ -149,25 +149,25 @@ fn a_new_id_mid_fight_is_the_same_one() {
     run(
         &mut f,
         &[
-            ev(Kind::Actor(v1::Actor {
+            ev(Kind::Actor(wire::Actor {
                 pet: Some(30),
                 owner: Some(1),
                 ..actor(4, ActorKind::Pet, None)
             })),
             hit(1, 0.0, 1, 9, 5, 10, 0),
             hit(2, 0.5, 2, 9, 0, 3, 0),
-            ev(Kind::IdChanged(v1::IdChanged {
+            ev(Kind::IdChanged(wire::IdChanged {
                 t: 1.0,
                 old: 1,
                 new: 11,
             })),
             hit(3, 1.5, 11, 9, 5, 7, 0),
-            ev(Kind::IdChanged(v1::IdChanged {
+            ev(Kind::IdChanged(wire::IdChanged {
                 t: 1.6,
                 old: 2,
                 new: 12,
             })),
-            ev(Kind::HitCorrected(v1::HitCorrected {
+            ev(Kind::HitCorrected(wire::HitCorrected {
                 seq: 2,
                 source: crate::source_of(66),
             })),
@@ -297,7 +297,7 @@ fn field_fights() -> Fights {
     f.fields.insert(7);
     f.set_recording(true);
     let pet = |id, owner| {
-        ev(Kind::Actor(v1::Actor {
+        ev(Kind::Actor(wire::Actor {
             pet: Some(50),
             owner: Some(owner),
             ..actor(id, ActorKind::Pet, None)
@@ -366,12 +366,12 @@ fn in_a_field_what_comes_after_the_idle_time_is_not_the_fights() {
     run(
         &mut f,
         &[
-            ev(Kind::Cast(v1::Cast {
+            ev(Kind::Cast(wire::Cast {
                 t: 25.0,
                 src: 1,
                 skill: 6,
             })),
-            ev(Kind::Effect(v1::Effect {
+            ev(Kind::Effect(wire::Effect {
                 t: 25.0,
                 entity: 9,
                 instance: 1,
@@ -406,8 +406,8 @@ fn a_zone_not_known_is_no_zone() {
 #[test]
 fn a_zone_entered_again_starts_over() {
     let mut f = Fights::new(20.0);
-    let actor = |id: u64, kind: v1::ActorKind| {
-        ev(Kind::Actor(v1::Actor {
+    let actor = |id: u64, kind: wire::ActorKind| {
+        ev(Kind::Actor(wire::Actor {
             id,
             kind: kind as i32,
             name: Some("me".into()),
@@ -418,7 +418,7 @@ fn a_zone_entered_again_starts_over() {
         &mut f,
         &[
             zone(0.0, 7),
-            actor(1, v1::ActorKind::Self_),
+            actor(1, wire::ActorKind::Self_),
             hit(1, 1.0, 1, 9, 5, 10, 0),
             hit(11, 1.5, 1, 9, 5, 10, 0),
         ],
@@ -429,7 +429,7 @@ fn a_zone_entered_again_starts_over() {
         &mut f,
         &[
             zone(2.0, 7),
-            actor(3, v1::ActorKind::Self_),
+            actor(3, wire::ActorKind::Self_),
             hit(2, 3.0, 3, 9, 5, 10, 0),
         ],
     );
@@ -483,11 +483,11 @@ fn who_is_who_starts_over_in_each_zone_and_a_closed_fight_keeps_its_own() {
         &mut f,
         &[
             zone(0.0, 7),
-            ev(Kind::Actor(v1::Actor {
+            ev(Kind::Actor(wire::Actor {
                 job: Some(3),
                 ..actor(1, ActorKind::Self_, Some("me"))
             })),
-            ev(Kind::SkillGrades(v1::SkillGrades {
+            ev(Kind::SkillGrades(wire::SkillGrades {
                 grades: [(5, 20)].into(),
             })),
             hit(1, 0.1, 1, 9, 5, 5, 0),
@@ -510,7 +510,7 @@ fn a_pet_taken_for_ours_is_put_right() {
         &[
             ev(Kind::Actor(actor(4, ActorKind::Self_, None))),
             ev(Kind::Actor(actor(1, ActorKind::Self_, None))),
-            ev(Kind::Actor(v1::Actor {
+            ev(Kind::Actor(wire::Actor {
                 pet: Some(30),
                 owner: Some(1),
                 ..actor(4, ActorKind::Pet, None)
@@ -536,7 +536,7 @@ fn our_name_told_later_names_the_fights_before() {
             hit(2, 2.0, 2, 9, 5, 5, 0),
             hit(12, 2.5, 2, 9, 5, 5, 0),
             zone(3.0, 9),
-            ev(Kind::SelfNamed(v1::SelfNamed {
+            ev(Kind::SelfNamed(wire::SelfNamed {
                 t: 4.0,
                 name: "me".into(),
                 job: Some(3),
@@ -574,7 +574,7 @@ fn timelines_are_per_tick_from_the_first_hit() {
 
 #[test]
 fn powerful_and_rapid_hits_are_counted() {
-    use mmk_proto::v1::HitMark as F;
+    use mmk_proto::wire::HitMark as F;
     let (p, r) = (1u64 << F::Powerful as u64, 1u64 << F::Rapid as u64);
     let mut f = Fights::new(20.0);
     run(
@@ -591,7 +591,7 @@ fn powerful_and_rapid_hits_are_counted() {
 
 #[test]
 fn hit_kinds_are_counted_per_skill() {
-    use mmk_proto::v1::HitMark as F;
+    use mmk_proto::wire::HitMark as F;
     let (p, r, d) = (
         1u64 << F::Powerful as u64,
         1u64 << F::Rapid as u64,
@@ -620,10 +620,10 @@ mod records {
 
     /// A session with what records have to carry: who is who learned before the fight, skill uses just before
     /// it, grades, a skill named later, an id change, someone learned mid-fight, effects, a pause and a zone.
-    fn session() -> Vec<v1::Event> {
-        let cast = |t, src, skill| ev(Kind::Cast(v1::Cast { t, src, skill }));
+    fn session() -> Vec<wire::Event> {
+        let cast = |t, src, skill| ev(Kind::Cast(wire::Cast { t, src, skill }));
         let effect = |t, entity| {
-            ev(Kind::Effect(v1::Effect {
+            ev(Kind::Effect(wire::Effect {
                 t,
                 entity,
                 instance: 1,
@@ -634,26 +634,26 @@ mod records {
         };
         vec![
             zone(0.0, 7),
-            ev(Kind::Actor(v1::Actor {
+            ev(Kind::Actor(wire::Actor {
                 job: Some(3),
                 attack: Some(900),
                 ..actor(1, ActorKind::Self_, Some("me"))
             })),
-            ev(Kind::Actor(v1::Actor {
+            ev(Kind::Actor(wire::Actor {
                 npc: Some(100),
                 defence: Some(50),
                 ..actor(9, ActorKind::Npc, None)
             })),
-            ev(Kind::Actor(v1::Actor {
+            ev(Kind::Actor(wire::Actor {
                 npc: Some(101),
                 ..actor(8, ActorKind::Npc, None)
             })),
-            ev(Kind::Actor(v1::Actor {
+            ev(Kind::Actor(wire::Actor {
                 pet: Some(30),
                 owner: Some(1),
                 ..actor(4, ActorKind::Pet, None)
             })),
-            ev(Kind::SkillGrades(v1::SkillGrades {
+            ev(Kind::SkillGrades(wire::SkillGrades {
                 grades: [(5, 20)].into(),
             })),
             cast(0.5, 1, 1),
@@ -662,22 +662,22 @@ mod records {
             effect(3.1, 9),
             effect(3.1, 8),
             hit(2, 3.2, 4, 9, 0, 10, 4),
-            ev(Kind::HitCorrected(v1::HitCorrected {
+            ev(Kind::HitCorrected(wire::HitCorrected {
                 seq: 2,
                 source: crate::source_of(66),
             })),
-            ev(Kind::Actor(v1::Actor {
+            ev(Kind::Actor(wire::Actor {
                 name: Some("you".into()),
                 job: Some(4),
                 ..actor(2, ActorKind::Player, None)
             })),
             hit(3, 4.0, 2, 9, 7, 30, 0),
-            ev(Kind::IdChanged(v1::IdChanged {
+            ev(Kind::IdChanged(wire::IdChanged {
                 t: 4.5,
                 old: 9,
                 new: 10,
             })),
-            ev(Kind::Actor(v1::Actor {
+            ev(Kind::Actor(wire::Actor {
                 npc: Some(100),
                 defence: Some(50),
                 ..actor(10, ActorKind::Npc, None)
@@ -794,11 +794,11 @@ mod records {
             &mut live,
             &[
                 ev(Kind::Actor(actor(1, ActorKind::Self_, None))),
-                ev(Kind::Actor(v1::Actor {
+                ev(Kind::Actor(wire::Actor {
                     job: Some(4),
                     ..actor(2, ActorKind::Player, Some("friend"))
                 })),
-                ev(Kind::Actor(v1::Actor {
+                ev(Kind::Actor(wire::Actor {
                     job: Some(5),
                     ..actor(3, ActorKind::Player, Some("stranger"))
                 })),
@@ -953,7 +953,7 @@ fn a_fight_ours_never_hit_in_is_not_kept() {
 #[test]
 fn a_boss_met_after_a_wait_is_a_fight_of_its_own() {
     let npc = |id: u64, key: u32| {
-        ev(Kind::Actor(v1::Actor {
+        ev(Kind::Actor(wire::Actor {
             npc: Some(key),
             ..actor(id, ActorKind::Npc, None)
         }))
@@ -1023,13 +1023,13 @@ fn a_boss_met_after_a_wait_is_a_fight_of_its_own() {
 #[test]
 fn a_boss_killed_ends_its_fight() {
     let npc = |id: u64, key: u32| {
-        ev(Kind::Actor(v1::Actor {
+        ev(Kind::Actor(wire::Actor {
             npc: Some(key),
             ..actor(id, ActorKind::Npc, None)
         }))
     };
     let me = ev(Kind::Actor(actor(1, ActorKind::Self_, Some("me"))));
-    let killed = 1u64 << v1::HitMark::Killed as u64;
+    let killed = 1u64 << wire::HitMark::Killed as u64;
     let mut f = Fights::new(20.0);
     f.bosses.extend([900, 901]);
     f.field_bosses.insert(900);
@@ -1162,7 +1162,7 @@ fn our_name_told_later_drops_the_fights_kept_while_we_were_not_known() {
     f.take_records();
     run(
         &mut f,
-        &[ev(Kind::SelfNamed(v1::SelfNamed {
+        &[ev(Kind::SelfNamed(wire::SelfNamed {
             t: 31.0,
             name: "me".into(),
             job: None,
@@ -1241,12 +1241,12 @@ fn the_fights_waiting_for_our_name_are_only_those_still_kept() {
 
 #[test]
 fn a_hit_is_kept_under_the_skill_of_where_its_damage_comes_from() {
-    use v1::hit_source::Of;
-    let of = |o: Of| skill_of(Some(&v1::HitSource { of: Some(o) }));
+    use wire::hit_source::Of;
+    let of = |o: Of| skill_of(Some(&wire::HitSource { of: Some(o) }));
     assert_eq!(of(Of::Skill(5)), 5);
     assert_eq!(of(Of::Effect(5)), EFFECT_SKILL | 5);
-    assert_eq!(of(Of::Extra(v1::ExtraDamage {})), EXTRA_SKILL);
-    assert_eq!(skill_of(Some(&v1::HitSource { of: None })), 0);
+    assert_eq!(of(Of::Extra(wire::ExtraDamage {})), EXTRA_SKILL);
+    assert_eq!(skill_of(Some(&wire::HitSource { of: None })), 0);
     assert_eq!(skill_of(None), 0);
     // The other way (tests' hits): each back to where it came from.
     for skill in [5, EFFECT_SKILL | 5, EXTRA_SKILL] {
@@ -1267,7 +1267,7 @@ fn a_core_reset_closes_the_fight_and_forgets_who_is_who_but_not_the_grades() {
         &[
             zone(0.0, 8),
             ev(Kind::Actor(actor(1, ActorKind::Self_, Some("me")))),
-            ev(Kind::SkillGrades(v1::SkillGrades {
+            ev(Kind::SkillGrades(wire::SkillGrades {
                 grades: [(5, 3)].into(),
             })),
             hit(1, 1.0, 1, 9, 5, 10, 0),
@@ -1275,7 +1275,7 @@ fn a_core_reset_closes_the_fight_and_forgets_who_is_who_but_not_the_grades() {
         ],
     );
     let id = f.current.id;
-    let c = f.event(&ev(Kind::CoreReset(v1::CoreReset {
+    let c = f.event(&ev(Kind::CoreReset(wire::CoreReset {
         t: 2.0,
         error: "x".into(),
     })));
@@ -1285,6 +1285,6 @@ fn a_core_reset_closes_the_fight_and_forgets_who_is_who_but_not_the_grades() {
     assert!(f.roster.self_ids.is_empty() && f.roster.names.is_empty());
     assert_eq!(f.roster.grades, [(5, 3)].into());
     // Nothing going on: nothing to close.
-    let c = f.event(&ev(Kind::CoreReset(v1::CoreReset::default())));
+    let c = f.event(&ev(Kind::CoreReset(wire::CoreReset::default())));
     assert!(!c.closed);
 }

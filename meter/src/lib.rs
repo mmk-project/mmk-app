@@ -1,4 +1,4 @@
-//! Fights from the core's facts ([`mmk_proto::v1::Event`]): where one fight ends and the next begins, and
+//! Fights from the core's facts ([`mmk_proto::wire::Event`]): where one fight ends and the next begins, and
 //! each fight's numbers (per actor and skill, over time), breaks, skill uses and who was who in it.
 //!
 //! The core tells what happened; everything made of it is here.
@@ -14,7 +14,7 @@ pub mod view;
 pub use fight::{ActorStats, Fight, Hit, SkillStats};
 pub use roster::Roster;
 
-use mmk_proto::v1::{self, event::Kind};
+use mmk_proto::wire::{self, event::Kind};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -26,19 +26,19 @@ pub(crate) const LEAD_IN: f64 = 3.0;
 /// for everyone to come in, which the idle time alone does not always tell from a pause.
 pub const BOSS_WAIT: f64 = 10.0;
 /// Hit flag: the hit killed its target.
-const KILLED: u64 = 1 << v1::HitMark::Killed as u64;
+const KILLED: u64 = 1 << wire::HitMark::Killed as u64;
 /// Seconds past the idle time that [`Fights::close_idle`] waits (the clock there is not the packets').
 const IDLE_GRACE: f64 = 0.5;
 
 /// The skill id the meter keeps a hit under (`Hit.skill`, views, the UI's names) for extra damage of no skill or
-/// status effect ([`v1::HitSource`]'s `extra`).
+/// status effect ([`wire::HitSource`]'s `extra`).
 pub const EXTRA_SKILL: u32 = 1;
 /// Set in the skill id the meter keeps a status effect's damage under: the other bits are the effect's key.
 pub const EFFECT_SKILL: u32 = 1 << 31;
 
 /// The skill id the meter keeps a hit under, from where the core says its damage comes from (0: not known).
-pub fn skill_of(source: Option<&v1::HitSource>) -> u32 {
-    use v1::hit_source::Of;
+pub fn skill_of(source: Option<&wire::HitSource>) -> u32 {
+    use wire::hit_source::Of;
     match source.and_then(|s| s.of.as_ref()) {
         Some(Of::Skill(k)) => *k,
         Some(Of::Effect(k)) => EFFECT_SKILL | k,
@@ -50,15 +50,15 @@ pub fn skill_of(source: Option<&v1::HitSource>) -> u32 {
 /// Where a hit's damage comes from, for a skill id the meter keeps (the other way from [`skill_of`]). Only tests
 /// make hits by the meter's skill id; the app only reads the core's.
 #[cfg(test)]
-pub(crate) fn source_of(skill: u32) -> Option<v1::HitSource> {
-    use v1::hit_source::Of;
+pub(crate) fn source_of(skill: u32) -> Option<wire::HitSource> {
+    use wire::hit_source::Of;
     let of = match skill {
         0 => return None,
-        EXTRA_SKILL => Of::Extra(v1::ExtraDamage {}),
+        EXTRA_SKILL => Of::Extra(wire::ExtraDamage {}),
         s if s & EFFECT_SKILL != 0 => Of::Effect(s & !EFFECT_SKILL),
         s => Of::Skill(s),
     };
-    Some(v1::HitSource { of: Some(of) })
+    Some(wire::HitSource { of: Some(of) })
 }
 
 /// What an event changed.
@@ -120,7 +120,9 @@ pub struct Fights {
     /// Corrections of hits no longer in the current fight (left as they were).
     pub late: u32,
     /// Status effects on now, by (entity, instance), while recording: a record starts with them.
-    pub(crate) effects: HashMap<(u64, u64), v1::Effect>,
+    /// Most recent observation per zone-local entity, including unreadable values.
+    pub(crate) health: std::collections::BTreeMap<u64, wire::TargetHealth>,
+    pub(crate) effects: HashMap<(u64, u64), wire::Effect>,
 }
 
 impl Fights {
@@ -150,6 +152,7 @@ impl Fights {
             judged_idle: None,
             named: vec![],
             late: 0,
+            health: Default::default(),
             effects: HashMap::new(),
         }
     }
@@ -245,11 +248,12 @@ impl Fights {
         self.roster = Arc::default();
         self.lead.clear();
         self.effects.clear();
+        self.health.clear();
         self.unnamed.clear();
         closed
     }
 
-    pub fn event(&mut self, e: &v1::Event) -> Change {
+    pub fn event(&mut self, e: &wire::Event) -> Change {
         let mut corrected = false;
         let c = self.handle(e, &mut corrected);
         if self.rec.is_some() {
@@ -258,7 +262,7 @@ impl Fights {
         c
     }
 
-    fn handle(&mut self, e: &v1::Event, corrected: &mut bool) -> Change {
+    fn handle(&mut self, e: &wire::Event, corrected: &mut bool) -> Change {
         let mut c = Change::default();
         match e.kind.as_ref() {
             Some(Kind::Zone(z)) => {
@@ -276,6 +280,7 @@ impl Fights {
                 });
                 self.lead.clear();
                 self.effects.clear();
+                self.health.clear();
             }
             Some(Kind::CoreReset(_)) => {
                 // The core forgot who is who and where we are (as at the start of a capture): what it tells next
@@ -292,7 +297,15 @@ impl Fights {
                 });
                 self.lead.clear();
                 self.effects.clear();
+                self.health.clear();
                 self.unnamed.clear();
+            }
+            Some(Kind::TargetHealth(h)) => {
+                self.health.insert(h.target, *h);
+                if !self.current.is_empty() {
+                    self.current.health.push(*h);
+                    c.updated = true;
+                }
             }
             Some(Kind::Actor(a)) => {
                 Arc::make_mut(&mut self.roster).learn(a);
@@ -303,6 +316,10 @@ impl Fights {
                 if x.old != x.new {
                     Arc::make_mut(&mut self.roster).rename(x.old, x.new);
                     self.current.rename(x.old, x.new);
+                    if let Some(mut h) = self.health.remove(&x.old) {
+                        h.target = x.new;
+                        self.health.insert(x.new, h);
+                    }
                     if self.field_bosses_hit.remove(&x.old) {
                         self.field_bosses_hit.insert(x.new);
                     }
@@ -388,6 +405,10 @@ impl Fights {
                 }
                 self.take_lead(h.t);
                 let first = self.current.is_empty();
+                if first {
+                    self.current.health.extend(self.health.values().copied());
+                    self.current.health.sort_by(|a, b| a.t.total_cmp(&b.t));
+                }
                 let going = self.keeps_going(h);
                 self.current.hit(h);
                 if first || going {
@@ -433,7 +454,7 @@ impl Fights {
     /// field or on a field's boss map only the hits of our own character and its pets do, once which one is ours
     /// is known: other players fighting nearby, and monsters hitting us, do not keep a fight of ours going.
     /// Elsewhere every hit does.
-    fn keeps_going(&self, h: &v1::Hit) -> bool {
+    fn keeps_going(&self, h: &wire::Hit) -> bool {
         let open = self.in_field() || self.in_field_boss_zone();
         !(open && self.self_known(&self.current)) || self.roster.is_ours(h.src)
     }
