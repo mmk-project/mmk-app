@@ -116,8 +116,7 @@ export async function connect() {
     if (scope !== meter.scopeVersion) return
     meter.history = history
     const cur = meter.current
-    if (!cur) return
-    const v = await api.fight(cur.id)
+    const v = await api.fight(cur?.id ?? 0)
     if (scope !== meter.scopeVersion) return
     const j = v && meter.join(v)
     if (j) show(j)

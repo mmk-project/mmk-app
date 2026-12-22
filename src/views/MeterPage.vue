@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef } from 'vue'
+import TargetCard from '@/components/meter/TargetCard.vue'
+import { useMeterStore } from '@/stores/meter'
 import SummaryCards from '@/components/meter/SummaryCards.vue'
 import ActorTable from '@/components/meter/ActorTable.vue'
 import DpsChart from '@/components/meter/DpsChart.vue'
@@ -17,6 +19,7 @@ const split = ref(clamp(stored.value || DEFAULT))
 // (fr factors add up to at least 1, to take all of it), each row with the least it needs.
 const style = computed(() => ({ gridTemplateRows: `auto minmax(calc(var(--spacing) * 37.5), ${split.value * 2}fr) 0 minmax(calc(var(--spacing) * 42.5), ${(1 - split.value) * 2}fr)` }))
 
+const meter = useMeterStore()
 const row = useTemplateRef('row')
 const detail = useTemplateRef('detail')
 
@@ -70,6 +73,9 @@ function reset() {
     >
       <i w-11 h-1 rounded-full bg-line transition-colors class="group-hover:bg-muted group-active:bg-muted"></i>
     </div>
-    <DetailPanel ref="detail" class="portrait:(flex-1 min-h-40) max-sm:(shrink-0 min-h-40) short:(shrink-0 min-h-40)" />
+    <section flex gap-2 min-h-0 min-w-0 class="portrait:(flex-col flex-1) max-sm:(flex-col shrink-0) short:(flex-col shrink-0)">
+      <DetailPanel ref="detail" min-w-0 flex-1 class="portrait:min-h-40 max-sm:min-h-40 short:min-h-40" />
+      <TargetCard v-if="meter.viewingId === null && meter.live?.target" :key="meter.live.target.id" :target="meter.live.target" />
+    </section>
   </main>
 </template>

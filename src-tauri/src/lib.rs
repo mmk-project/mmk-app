@@ -554,6 +554,12 @@ fn fight_view(app: &AppHandle, id: u32, stream: web::Stream) -> Option<web::Upda
     let scope = st.combat_scope();
     {
         let tracker = st.engine.tracker.lock();
+        // A target can be selected before there is a fight in history.
+        let id = if id == 0 {
+            tracker.fights.current.id
+        } else {
+            id
+        };
         if let Some(e) = tracker.fights.get(id) {
             let live = e.id == tracker.fights.current.id;
             return Some(web::whole(app, stream, live, || {

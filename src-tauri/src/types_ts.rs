@@ -51,8 +51,8 @@ use crate::{
 use mmk_meter::calc::{CalcGap, CalcNote, CalcSource, CalcStep, HitCalc, StepKind};
 use mmk_meter::hits::{EffectSpan, HitLog, HitView};
 use mmk_meter::view::{
-    ActorSeries, ActorView, FightSummary, HealthPoint, HitPoint, MeterView, Role, SkillSeries, SkillView,
-    TimelineDetail,
+    ActorSeries, ActorView, FightSummary, HealthPoint, HitPoint, MeterView, Role, SkillSeries,
+    SkillView, TimelineDetail,
 };
 
 const HEADER: &str = "// Shapes of what the backend sends, generated from the Rust types (src-tauri/src/types_ts.rs).\n// Do not edit: change the Rust types and run `npm run types`.\n";
@@ -79,6 +79,7 @@ fn generate() -> String {
         HitPoint,
         ActorView,
         HealthPoint,
+        mmk_meter::view::TargetView,
         MeterView,
         Update,
         SkillSeries,

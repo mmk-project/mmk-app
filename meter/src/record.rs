@@ -221,6 +221,8 @@ impl Fights {
                 | Kind::MapObjectGone(_)
                 | Kind::PlaceSeen(_)
                 | Kind::PositionGone(_)
+                | Kind::TargetStatus(_)
+                | Kind::AimChange(_)
                 | Kind::QuestChange(_)
                 | Kind::CoreReset(_),
             )
@@ -266,6 +268,7 @@ pub fn time(e: &wire::Event) -> Option<f64> {
         Kind::PlaceSeen(x) => x.t,
         Kind::PositionGone(x) => x.t,
         Kind::CoreReset(x) => x.t,
+        Kind::AimChange(_) | Kind::TargetStatus(_) => return None,
         Kind::QuestChange(x) => x.t,
         Kind::Status(_)
         | Kind::HitCorrected(_)
@@ -724,7 +727,7 @@ mod version_tests {
         Some((ty.trim(), num))
     }
 
-    /// The added QuestChange variant and ArbeitJob.instance are not fight data.
+    /// AimChange, QuestChange and ArbeitJob.instance are not fight data.
     /// Check both the opening snapshot and the events written during a fight.
     #[test]
     fn quest_updates_leave_codec_four_record_bytes_unchanged() {
@@ -745,6 +748,24 @@ mod version_tests {
                                 ..Default::default()
                             }),
                             ..Default::default()
+                        })),
+                    });
+                    fights.event(&wire::Event {
+                        kind: Some(Kind::TargetStatus(wire::TargetStatus {
+                            entity: 9,
+                            effects: vec![wire::Effect {
+                                entity: 9,
+                                instance: 5,
+                                key: 7,
+                                ..Default::default()
+                            }],
+                            gone: false,
+                        })),
+                    });
+                    fights.event(&wire::Event {
+                        kind: Some(Kind::AimChange(wire::AimChange {
+                            t,
+                            target: Some(9),
                         })),
                     });
                     fights.event(&wire::Event {
@@ -794,7 +815,7 @@ mod version_tests {
     }
     // The Event-wide fingerprint includes non-recorded quest fields. The byte comparison
     // above covers these additions without invalidating existing codec 4 fights.
-    const RECORD_SCHEMA_FNV: &str = "b6b2cfa42b11af73";
+    const RECORD_SCHEMA_FNV: &str = "657272e801584e2f";
 
     /// The guard above notices what moved C2: `Hit.skill` (5) as 1.21 had it.
     #[test]

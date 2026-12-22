@@ -1346,6 +1346,18 @@ impl Ctx {
             }
         }
         self.heartbeat.pause();
+        // A stopped capture cannot confirm a live selection. Leave the fight itself intact.
+        let cleared = self.tracker.lock().fights.event(&wire::Event {
+            kind: Some(wire::event::Kind::AimChange(wire::AimChange::default())),
+        });
+        if cleared.updated {
+            let scope = self.app.state::<crate::App>().combat_scope();
+            let tracker = self.tracker.lock();
+            let (step, actors) = chart(&self.step_ms, &self.chart_actors);
+            let view = meter_view_for(&tracker.fights, &tracker.fights.current, step, actors, &scope);
+            drop(tracker);
+            crate::web::emit_meter(&self.app, view);
+        }
         let mut s = self.status.lock();
         s.state = State::Idle;
         s.in_combat = false;

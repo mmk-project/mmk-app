@@ -1359,6 +1359,7 @@ mod tests {
 
     fn fight(actors: Vec<ActorView>) -> MeterView {
         MeterView {
+            target: None,
             health: vec![],
             health_count: 0,
             id: 7,

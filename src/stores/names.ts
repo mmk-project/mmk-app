@@ -20,6 +20,7 @@ const EMPTY: GameNames = {
   jobIcons: {},
   buffs: {},
   hiddenBuffs: [],
+  debuffs: [],
   missions: {},
   abyssSeasons: {},
   raidGroups: {},
@@ -136,6 +137,7 @@ export const useNamesStore = defineStore('names', () => {
     a.job != null ? names.value.jobs[a.job] || undefined : a.companion != null ? t('common.npc') : a.pet ? t('common.pet') : undefined
   const buffName = (key: number) => names.value.buffs[key] || t('common.effectLabel', { key })
   /** Status effects whose icon the game hides, as a set (shown without one). */
+  const debuffs = computed(() => new Set(names.value.debuffs))
   const hiddenBuffs = computed(() => new Set(names.value.hiddenBuffs))
   const skillSlot = (id: number) => names.value.slots[id]
   const skillIcon = (id: number) => {
@@ -175,6 +177,7 @@ export const useNamesStore = defineStore('names', () => {
     jobName,
     buffName,
     hiddenBuffs,
+    debuffs,
     skillSlot,
     skillIcon,
     effectIcon,

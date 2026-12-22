@@ -338,7 +338,7 @@ mod tests {
             (core.info.major, core.info.minor),
             (CONTRACT_MAJOR, CONTRACT_MINOR)
         );
-        assert_eq!(core.info.core_version, "3.1.0");
+        assert_eq!(core.info.core_version, "3.2.0");
         assert!(
             core.call(request::Kind::Hello(wire::Hello { major: 2, minor: 0 }))
                 .is_err()
@@ -539,8 +539,8 @@ mod tests {
     // The two halves count Event oneof tags on frame batches and on controls.
     #[derive(Default)]
     struct Delivery {
-        framed: [u64; 29],
-        controls: [u64; 29],
+        framed: [u64; 32],
+        controls: [u64; 32],
         known_hp: u64,
         damage: u64,
         bytes: Vec<u8>,
