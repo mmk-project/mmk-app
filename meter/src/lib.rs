@@ -47,9 +47,7 @@ pub fn skill_of(source: Option<&wire::HitSource>) -> u32 {
     }
 }
 
-/// Where a hit's damage comes from, for a skill id the meter keeps (the other way from [`skill_of`]). Only tests
-/// make hits by the meter's skill id; the app only reads the core's.
-#[cfg(test)]
+/// Convert a recorded skill id back to its source (the inverse of [`skill_of`]).
 pub(crate) fn source_of(skill: u32) -> Option<wire::HitSource> {
     use wire::hit_source::Of;
     let of = match skill {

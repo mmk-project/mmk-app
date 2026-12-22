@@ -12,8 +12,9 @@
 //! whole, compressed, and the `.part` file removed. One left behind (MMK did not end normally) is
 //! finished on the next start, up to its last whole block.
 //!
-//! Records of an earlier codec are not read or listed. They are kept as long as a fight is (the days of history
-//! kept, by when the file was written), then deleted; the log says how many are there.
+//! Older recordings are imported once before indexing. Only current files enter playback and retention.
+
+mod migrate;
 
 use crate::fs::Lock;
 use crate::msg::Msg;
@@ -221,6 +222,16 @@ pub struct Parsed {
     pub damaged: bool,
 }
 
+impl Parsed {
+    fn continues(&self, old: &Self) -> bool {
+        old.codec == self.codec
+            && old.meta == self.meta
+            && self.events.starts_with(&old.events)
+            && (old.snapshot == self.snapshot
+                || record::trim(&self.snapshot, &old.events).is_ok_and(|s| s == old.snapshot))
+    }
+}
+
 fn take<'a>(b: &'a [u8], pos: &mut usize, n: usize) -> Option<&'a [u8]> {
     let s = b.get(*pos..pos.checked_add(n)?)?;
     *pos += n;
@@ -291,7 +302,7 @@ fn parse_within(b: &[u8], max: usize) -> Result<Parsed, Msg> {
                 (take_u32(b, &mut pos)? == crc && count == p.count).then_some(())?;
                 serde_json::from_slice(json).ok()
             })();
-            p.damaged = summary.is_none();
+            p.damaged = summary.is_none() || pos != b.len();
             p.summary = summary;
             break;
         }
@@ -460,24 +471,20 @@ pub struct History {
 
 impl History {
     pub fn open(dir: PathBuf, keep_days: u32, region: &str, found: &crate::fs::Found) -> Arc<Self> {
+        let (current, imported) = migrate::directory(&dir);
         // One that does not read is set aside and logged; the fights it listed are found again from their files below.
         let index = crate::fs::load_json::<Vec<Saved>>("history index", &dir.join(INDEX), found);
-        let mut saved: Vec<Saved> = index
-            .or_default()
-            .into_iter()
-            .filter(|s| s.file.ends_with(&format!(".{EXT}")) && dir.join(&s.file).is_file())
-            .collect();
+        let mut saved = index.or_default();
+        let before = saved.len();
+        saved.retain(|s| {
+            s.codec == CODEC_VERSION && current.contains(&s.file) && !imported.contains_key(&s.file)
+        });
+        let mut found = saved.len() < before || !imported.is_empty();
+        saved.extend(imported.into_values());
         // Files the index does not list (it was lost, or MMK ended before writing it): from their trailers.
         let listed: HashSet<String> = saved.iter().map(|s| s.file.clone()).collect();
-        // Records of another codec are not read (nor listed).
-        let before = saved.len();
-        saved.retain(|s| s.codec == CODEC_VERSION);
-        let mut found = saved.len() < before;
-        for path in files_with(&dir, &format!(".{EXT}")) {
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            if listed.contains(&name) {
-                continue;
-            }
+        for name in current.difference(&listed) {
+            let path = dir.join(name);
             match crate::fs::read_file(&path)
                 .map_err(Msg::text)
                 .and_then(|b| parse(&b).map(|p| (p, b.len())))
@@ -492,7 +499,7 @@ impl History {
                     });
                     if let Some(summary) = summary {
                         saved.push(Saved {
-                            file: name,
+                            file: name.clone(),
                             summary,
                             codec: p.codec,
                             rules: p.meta.rules,
@@ -568,6 +575,20 @@ impl History {
             };
             match replay(&p) {
                 Ok(e) if !e.current.is_empty() => {
+                    // A checkpoint of this fight may already exist. Never replace an unimported
+                    // record or a different fight when finishing an interrupted current recording.
+                    let dest = self.dir.join(file_name(p.meta.start, p.meta.id));
+                    if e.current.id != p.meta.id
+                        || self.path(p.meta.id).is_some_and(|other| other != dest)
+                        || (dest.exists()
+                            && !self.parsed(p.meta.id).is_some_and(|old| p.continues(&old)))
+                    {
+                        crate::log::warn(format_args!(
+                            "history: keeping conflicting {}",
+                            part.file_name().unwrap().to_string_lossy()
+                        ));
+                        continue;
+                    }
                     let summary = summary_of(&e, &e.current);
                     crate::log::info(format_args!(
                         "history: finished fight {} from {} events left over",
@@ -2030,28 +2051,25 @@ mod tests {
         index[0].summary.total = 1;
         std::fs::write(dir.join(INDEX), serde_json::to_vec(&index).unwrap()).unwrap();
         let again = History::open(dir.clone(), 30, "tw", &crate::fs::Found::default());
-        for _ in 0..200 {
-            if again.summaries(vec![])[0].total == 10 {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let index = current_index(&dir);
         assert_eq!(again.summaries(vec![])[0].total, 10);
-        // And the index is written with it.
-        let read = || -> Vec<Saved> {
-            serde_json::from_slice(&std::fs::read(dir.join(INDEX)).unwrap()).unwrap()
-        };
-        for _ in 0..200 {
-            if read()[0].rules == RULES_VERSION {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let index = read();
         assert_eq!(
             (index[0].rules, index[0].summary.total),
             (RULES_VERSION, 10)
         );
+    }
+
+    // A current recording from a previous build can have a background recount in flight.
+    fn current_index(dir: &Path) -> Vec<Saved> {
+        for _ in 0..200 {
+            let index: Vec<Saved> =
+                serde_json::from_slice(&crate::fs::read_file(dir.join(INDEX)).unwrap()).unwrap();
+            if index.iter().all(|s| s.rules == RULES_VERSION) {
+                return index;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("index still uses the old rules");
     }
 
     #[test]
@@ -2078,6 +2096,431 @@ mod tests {
     }
 
     const DAY: Duration = Duration::from_secs(86_400);
+
+    fn old_fight(id: u32, start: f64, version: Option<&str>, count: u32) -> (Vec<u8>, Saved) {
+        use mmk_proto::Message;
+        let meta = Meta {
+            source: Source {
+                protocol_version: version.map(str::to_owned),
+                ..Default::default()
+            },
+            app: "previous".into(),
+            rules: 17,
+            id,
+            start,
+            zone: Some(50),
+            idle: 20.0,
+            record_fields: true,
+            anonymized: true,
+            region: "tw".into(),
+        };
+        let snapshot = fact(start, &Msg::Player(5, "A", None))
+            .unwrap()
+            .encode_length_delimited_to_vec();
+        let events = fact(start, &dmg(5, 20))
+            .unwrap()
+            .encode_length_delimited_to_vec();
+        let f = record::replay(&snapshot, &events, id, meta.idle).unwrap();
+        let summary = summary_of(&f, &f.current);
+        let mut data = header(&meta, 3, &snapshot);
+        data.extend(block(&events, count, false));
+        data.extend(trailer(&summary, count));
+        let saved = Saved {
+            file: file_name(start, id),
+            summary,
+            codec: 3,
+            rules: meta.rules,
+            events: count,
+            bytes: data.len() as u64,
+        };
+        (data, saved)
+    }
+
+    #[test]
+    fn migration_replaces_index_once() {
+        let tmp = temp_dir();
+        let dir = tmp.path();
+        let backup = dir.join("migration-backup");
+        std::fs::create_dir(&backup).unwrap();
+        let (original, row) = old_fight(7, 1_800_000_000., None, 1);
+        let file = dir.join(&row.file);
+        std::fs::write(&file, &original).unwrap();
+        // Interrupted after making the backup.
+        std::fs::write(backup.join(&row.file), &original).unwrap();
+        let index = serde_json::to_vec(&[row]).unwrap();
+        std::fs::write(dir.join(INDEX), &index).unwrap();
+        let (mut part, row) = old_fight(8, 1_700_000_000., Some("explicit"), 1);
+        part.truncate(part.len() - trailer(&row.summary, 1).len());
+        part.extend_from_slice(&[5, 0, 0]);
+        std::fs::write(dir.join("cut.mmkr.part"), &part).unwrap();
+        let open = || History::open(dir.to_owned(), 5000, "tw", &crate::fs::Found::default());
+        let h = open();
+        h.wait();
+        assert_eq!(h.summaries(vec![]).len(), 2);
+        let p = h.parsed(7).unwrap();
+        assert_eq!(p.codec, 4);
+        let mut expected = parse(&original).unwrap();
+        expected.meta.source.protocol_version = Some("pre-2026-12-16".into());
+        assert_eq!(p.meta, expected.meta);
+        assert_eq!(p.snapshot, expected.snapshot);
+        assert_eq!(p.events, expected.events);
+        assert_eq!(p.summary.unwrap().total, 20);
+        let changed = std::fs::read(&file).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(
+            &changed[12..12 + u32::from_le_bytes(changed[8..12].try_into().unwrap()) as usize],
+        )
+        .unwrap();
+        assert_eq!(json["protocolVersion"], "pre-2026-12-16");
+        for k in ["coreVersion", "contractVersion", "clientVersion"] {
+            assert_eq!(json.get(k), Some(&serde_json::Value::Null));
+        }
+        let p = h.parsed(8).unwrap();
+        assert_eq!(p.meta.source.protocol_version.as_deref(), Some("explicit"));
+        assert_eq!(p.count, 1);
+        assert!(!dir.join("cut.mmkr.part").exists());
+        assert_eq!(std::fs::read(backup.join("cut.mmkr.part")).unwrap(), part);
+        assert_eq!(h.path(8).unwrap(), dir.join(file_name(p.meta.start, 8)));
+        drop(h);
+        // Interrupted after replacement and before committing the index.
+        std::fs::write(dir.join(INDEX), index).unwrap();
+        std::fs::write(dir.join("cut.mmkr.part"), &part).unwrap();
+        written_ago(&file, 2 * DAY);
+        let modified = file.metadata().unwrap().modified().unwrap();
+        let h = open();
+        h.wait();
+        assert_eq!(h.summaries(vec![]).len(), 2);
+        assert!(h.load(7, 1., 6).is_some());
+        assert_eq!(file.metadata().unwrap().modified().unwrap(), modified);
+        assert_eq!(std::fs::read(&file).unwrap(), changed);
+        assert!(!dir.join("cut.mmkr.part").exists());
+        assert_eq!(files(&backup).len(), 2);
+    }
+
+    #[test]
+    fn migration_protects_sources() {
+        let tmp = temp_dir();
+        let dir = tmp.path();
+        let backup = dir.join("migration-backup");
+        std::fs::create_dir(&backup).unwrap();
+        let start = t(-3 * 86_400_000_000);
+        let (valid, row) = old_fight(9, start, None, 1);
+        let mut bad_crc = valid.clone();
+        *bad_crc.last_mut().unwrap() ^= 1;
+        let (wrong_count, _) = old_fight(10, start, None, 2);
+        let end = valid.len() - trailer(&row.summary, 1).len();
+        let final_name = file_name(start, 9);
+        let parsed = parse(&wrong_count).unwrap();
+        let mut interrupted = header(&parsed.meta, CODEC_VERSION, &parsed.snapshot);
+        interrupted.extend(block(&parsed.events, 1, false));
+        let failed = file_name(start, parsed.meta.id);
+        let sources = [
+            ("empty.mmkr.part", &[][..]),
+            ("crc.mmkr", &bad_crc),
+            ("no-trailer.mmkr", &valid[..end]),
+            ("conflict.mmkr", &valid),
+            (failed.as_str(), &wrong_count),
+            ("current.mmkr.part", &interrupted),
+            ("other.mmkr.part", &valid[..end]),
+            (final_name.as_str(), b"another fight"),
+        ];
+        for (name, bytes) in sources {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        std::fs::write(backup.join("conflict.mmkr"), b"different").unwrap();
+        std::fs::write(dir.join("expired.mmkr"), &valid).unwrap();
+        crate::log::take_logged();
+        let h = History::open(dir.to_owned(), 1, "tw", &crate::fs::Found::default());
+        h.wait();
+        let logs = crate::log::take_logged().join("\n");
+        assert!(logs.contains("empty.mmkr.part"));
+        assert!(!logs.contains(dir.to_string_lossy().as_ref()));
+        assert!(h.summaries(vec![]).is_empty());
+        assert!(!dir.join("expired.mmkr").exists());
+        assert_eq!(std::fs::read(backup.join("expired.mmkr")).unwrap(), valid);
+        assert_eq!(
+            std::fs::read(backup.join("conflict.mmkr")).unwrap(),
+            b"different"
+        );
+        for (name, bytes) in sources {
+            assert_eq!(std::fs::read(dir.join(name)).unwrap(), bytes);
+        }
+    }
+
+    fn same_v2(mut old: &[u8], new: &[u8]) -> bool {
+        use mmk_proto::Message;
+        // Look up the old tag directly, independently of the importer's message types.
+        fn old_skill(mut event: &[u8], field: u32) -> u32 {
+            use prost::encoding::{decode_key, decode_varint, skip_field};
+            decode_key(&mut event).unwrap();
+            let len = prost::decode_length_delimiter(&mut event).unwrap();
+            let mut hit = &event[..len];
+            while !hit.is_empty() {
+                let (tag, ty) = decode_key(&mut hit).unwrap();
+                if tag == field {
+                    return decode_varint(&mut hit).unwrap().try_into().unwrap();
+                }
+                skip_field(ty, tag, &mut hit, Default::default()).unwrap();
+            }
+            0
+        }
+        for mut now in record::decode(new).unwrap() {
+            if old.is_empty() {
+                return false;
+            }
+            let len = prost::decode_length_delimiter(&mut old).unwrap();
+            let (event, rest) = old.split_at(len);
+            old = rest;
+            let before = wire::Event::decode(event).unwrap();
+            let source = match &mut now.kind {
+                Some(Kind::Hit(h)) => Some((5, h.source.take())),
+                Some(Kind::HitCorrected(c)) => Some((2, c.source.take())),
+                _ => None,
+            };
+            if let Some((tag, source)) = source
+                && old_skill(event, tag) != mmk_meter::skill_of(source.as_ref())
+            {
+                return false;
+            }
+            if before != now {
+                return false;
+            }
+        }
+        old.is_empty()
+    }
+
+    #[test]
+    fn migration_comparison_checks_old_sources() {
+        let old = [6, 42, 4, 8, 7, 40, 9, 6, 50, 4, 8, 7, 16, 1];
+        let new = record::import_v2(&old).unwrap();
+        assert!(same_v2(&old, &new));
+        assert!(!same_v2(&old, &record::import_v2(&old[..7]).unwrap()));
+        for i in [6, 13] {
+            let mut wrong = old;
+            wrong[i] = 3;
+            assert!(!same_v2(&wrong, &new));
+        }
+    }
+
+    #[test]
+    // shortcut-ok(C10): requires local, isolated copies separated by profile and a current control.
+    #[ignore] // shortcut-ok(C13): run explicitly with MMK_TEST_RECORDS outside the portable suite.
+    fn migration_corpus() {
+        use std::fs::{copy, read};
+
+        fn snapshot(dir: &Path) -> Vec<(PathBuf, std::time::SystemTime, Vec<u8>)> {
+            [dir.to_owned(), dir.join("migration-backup")]
+                .into_iter()
+                .filter(|d| d.is_dir())
+                .flat_map(|d| files(&d).into_iter().map(move |name| d.join(name)))
+                .filter(|f| f.is_file())
+                .map(|f| {
+                    let time = f.metadata().unwrap().modified().unwrap();
+                    let bytes = read(&f).unwrap();
+                    (f, time, bytes)
+                })
+                .collect()
+        }
+
+        let root =
+            PathBuf::from(std::env::var_os("MMK_TEST_RECORDS").expect("isolated samples required"));
+        let mut dirs = vec![root.join("reference")];
+        for profile in files(&root) {
+            for sub in ["fights.pre-rebuild-1211", "fights"] {
+                let d = root.join(&profile).join(sub);
+                if d.is_dir() {
+                    dirs.push(d);
+                }
+            }
+        }
+        let mut totals = [(0, 0u64); 5];
+        let (mut partials, mut empty) = (vec![], 0);
+        for source in dirs {
+            let tmp = temp_dir();
+            let dir = tmp.path();
+            let names: Vec<_> = files(&source)
+                .into_iter()
+                .filter(|n| n.ends_with(".mmkr") || n.ends_with(".mmkr.part"))
+                .collect();
+            assert!(!names.is_empty());
+            for name in &names {
+                copy(source.join(name), dir.join(name)).unwrap();
+            }
+            if source.join(INDEX).is_file() {
+                copy(source.join(INDEX), dir.join(INDEX)).unwrap();
+            }
+            let open =
+                || History::open(dir.to_owned(), 100_000, "tw", &crate::fs::Found::default());
+            let start = Instant::now();
+            let h = open();
+            h.wait();
+            let index = current_index(dir);
+            let list = h.summaries(vec![]);
+            eprintln!(
+                "{} inputs, {} indexed in {:?}",
+                names.len(),
+                index.len(),
+                start.elapsed()
+            );
+            assert_eq!(index.len(), list.len());
+            let mut count = 0;
+            let mut backups = 0;
+            let mut control = None;
+            for name in names {
+                let original = read(source.join(&name)).unwrap();
+                if original.is_empty() {
+                    assert!(read(dir.join(&name)).unwrap().is_empty());
+                    empty += 1;
+                    continue;
+                }
+                let mut before = parse(&original).unwrap();
+                let id = before.meta.id;
+                let path = h.path(id).expect("missing imported fight");
+                if name.ends_with(".part") {
+                    assert_eq!(path, dir.join(file_name(before.meta.start, id)));
+                    assert!(!dir.join(&name).exists());
+                    partials.push(before.count);
+                } else {
+                    assert_eq!(path, dir.join(&name));
+                    assert!(!before.damaged && before.summary.is_some());
+                    let total = &mut totals[before.codec as usize];
+                    total.0 += 1;
+                    total.1 += u64::from(before.count);
+                }
+                if before.codec != CODEC_VERSION {
+                    backups += 1;
+                    assert!(read(dir.join("migration-backup").join(&name)).unwrap() == original);
+                    before
+                        .meta
+                        .source
+                        .protocol_version
+                        .get_or_insert_with(|| "pre-2026-12-16".into());
+                } else {
+                    assert!(read(&path).unwrap() == original);
+                    control = Some(h.load(id, 1., 6).unwrap());
+                }
+                let p = h.parsed(id).unwrap();
+                assert_eq!((p.codec, p.count, p.damaged), (4, before.count, false));
+                assert!(p.meta == before.meta);
+                if before.codec == 2 {
+                    assert!(same_v2(&before.snapshot, &p.snapshot));
+                    assert!(same_v2(&before.events, &p.events));
+                } else {
+                    assert!(p.snapshot == before.snapshot && p.events == before.events);
+                }
+                let file = playable(&path).unwrap();
+                assert_eq!(
+                    record::decode(&file.events).unwrap().len(),
+                    p.count as usize
+                );
+                let f = record::replay(&file.snapshot, &file.events, file.id, file.idle).unwrap();
+                let actual = summary_of(&f, &f.current);
+                let row = index.iter().find(|s| s.summary.id == id).unwrap();
+                assert_eq!(dir.join(&row.file), path);
+                assert_eq!(
+                    (row.codec, row.rules, row.events, row.bytes),
+                    (4, RULES_VERSION, p.count, path.metadata().unwrap().len())
+                );
+                for s in [
+                    &row.summary,
+                    list.iter().find(|s| s.id == id).unwrap(),
+                    p.summary.as_ref().unwrap(),
+                ] {
+                    assert_eq!(
+                        (s.id, s.hits, s.total),
+                        (actual.id, actual.hits, actual.total)
+                    );
+                }
+                count += 1;
+            }
+            assert_eq!(count, list.len());
+            assert_eq!(
+                files_with(&dir.join("migration-backup"), ".mmkr").len()
+                    + files_with(&dir.join("migration-backup"), ".mmkr.part").len(),
+                backups
+            );
+            drop(h);
+            let state = snapshot(dir);
+            let start = Instant::now();
+            let h = open();
+            h.wait();
+            assert_eq!(h.summaries(vec![]).len(), count);
+            eprintln!("{count} fights reopened in {:?}", start.elapsed());
+            if let Some(live) = control {
+                check_health_replay(&h, &live);
+            }
+            assert!(snapshot(dir) == state, "unexpected write on reopen");
+        }
+        eprintln!(
+            "codec 2 {:?}, codec 3 {:?}, current {:?}, partials {partials:?}, empty {empty}",
+            totals[2], totals[3], totals[4]
+        );
+        assert_eq!(totals[2], (293, 2_398_613));
+        assert_eq!(totals[3], (537, 1_533_255));
+        assert_eq!(totals[4].0, 1);
+        assert_eq!(partials, [31]);
+        assert_eq!(empty, 2);
+    }
+
+    #[test]
+    fn migration_keeps_an_original_that_would_replay_as_two_fights() {
+        use mmk_proto::Message;
+        let tmp = temp_dir();
+        let (bytes, mut row) = old_fight(7, t(0), None, 1);
+        let mut p = parse(&bytes).unwrap();
+        fact(p.meta.start + p.meta.idle + 1., &dmg(5, 2))
+            .unwrap()
+            .encode_length_delimited(&mut p.events)
+            .unwrap();
+        row.summary.hits += 1;
+        row.summary.total += 2;
+        let mut original = header(&p.meta, 3, &p.snapshot);
+        original.extend(block(&p.events, 2, false));
+        original.extend(trailer(&row.summary, 2));
+        let path = tmp.path().join(row.file);
+        std::fs::write(&path, &original).unwrap();
+        let h = History::open(tmp.path().to_owned(), 30, "tw", &Default::default());
+        h.wait();
+        assert!(h.summaries(vec![]).is_empty());
+        assert!(std::fs::read(path).unwrap() == original);
+    }
+
+    #[test]
+    fn migration_recovery_checks_the_checkpoint_snapshot() {
+        use mmk_proto::Message;
+        let tmp = temp_dir();
+        let dir = tmp.path();
+        let start = t(0);
+        let (bytes, row) = old_fight(12, start, None, 1);
+        let p = parse(&bytes).unwrap();
+        let path = dir.join(row.file);
+        let saved = encode(&p.meta, &p.snapshot, &p.events, 1, &row.summary);
+        std::fs::write(&path, &saved).unwrap();
+        let part = path.with_extension(PART);
+        for player in [5, 88] {
+            let mut snapshot = if player == 5 {
+                vec![]
+            } else {
+                p.snapshot.clone()
+            };
+            fact(start, &Msg::Player(player, "B", None))
+                .unwrap()
+                .encode_length_delimited(&mut snapshot)
+                .unwrap();
+            let mut data = header(&p.meta, CODEC_VERSION, &snapshot);
+            data.extend(block(&p.events, 1, false));
+            std::fs::write(&part, &data).unwrap();
+            let h = History::open(dir.to_owned(), 30, "tw", &Default::default());
+            h.wait();
+            // Another participant name conflicts. An extra bystander is just a trimmed checkpoint.
+            if player == 5 {
+                assert!(part.exists());
+                assert!(std::fs::read(&path).unwrap() == saved);
+            } else {
+                assert!(!part.exists());
+                assert_eq!(h.parsed(12).unwrap().snapshot, p.snapshot);
+            }
+        }
+    }
 
     #[test]
     fn other_codecs_are_left_for_import() {
