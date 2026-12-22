@@ -205,7 +205,7 @@ test('combat rows scale at both short-edge limits and portrait tablet stacks the
         const table = page.locator('main [data-detail-table]')
         expect(await table.evaluate(el => el.parentElement!.scrollWidth - el.parentElement!.clientWidth)).toBe(0)
         const chart = (await page.locator('canvas[touch-pan-y]').first().boundingBox())!
-        const rank = (await page.locator('main table').first().boundingBox())!
+        const rank = (await page.locator('.combat-ranking .card').boundingBox())!
         expect(width < height ? chart.y >= rank.y + rank.height : chart.x >= rank.x + rank.width).toBe(true)
       }
     }
@@ -232,6 +232,7 @@ test('target card stays put and floats the active effect above a scrollable list
   const tip = page.getByRole('tooltip')
   const icon = card.getByRole('button').first()
   await expect(card).toHaveText('未鎖定目標', { timeout: 2000 })
+  expect(await card.evaluate(el => getComputedStyle(el).padding)).toBe('0px')
   await card.scrollIntoViewIfNeeded()
   await settle(page)
   const initial = await detail.boundingBox()
@@ -252,6 +253,12 @@ test('target card stays put and floats the active effect above a scrollable list
   expect(await icon.boundingBox()).toEqual(before)
   await expect(tip).toBeVisible()
   await expect(card.getByRole('tooltip')).toHaveCount(0)
+  expect(await tip.evaluate(el => {
+    const layer = el.closest('[data-reka-popper-content-wrapper]')!
+    const r = layer.getBoundingClientRect()
+    const underneath = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)
+    return !!underneath && !layer.contains(underneath)
+  }), 'the floating tooltip lets the pointer reach the app').toBe(true)
   await page.keyboard.press('Escape')
   await expect(tip).toHaveCount(0)
   await card.getByRole('button').last().focus()
@@ -277,6 +284,9 @@ test('target card stays put and floats the active effect above a scrollable list
   const fixed = card.getByText('Target 2')
   const header = await fixed.boundingBox()
   expect(await list.evaluate(e => e.scrollHeight > e.clientHeight && e.clientHeight > 0)).toBe(true)
+  await card.getByRole('button').last().focus()
+  await settle(page)
+  await expect(tip).toBeVisible({ timeout: 1200 })
   await list.evaluate(e => { e.scrollTop = e.scrollHeight })
   await expect(card.getByRole('button').last()).toBeInViewport()
   expect(await fixed.boundingBox()).toEqual(header)

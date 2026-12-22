@@ -177,3 +177,17 @@ test('combat and barter follow the effective viewport at high zoom', async ({pag
   await page.evaluate(() => location.hash = '#/shops')
   await expect(page.locator('main [data-tabs]')).toBeVisible()
 })
+
+test('compact zoom can reset at its upper limit', async ({ page }) => {
+  test.skip(page.viewportSize()!.width < 1000)
+  await page.setViewportSize({ width: 1920, height: 1440 })
+  await page.addInitScript(() => localStorage.setItem('mmk.zoom', '225'))
+  await open(page)
+  await page.getByRole('button', { name: L('zoom.label'), exact: true }).click()
+  const buttons = page.getByRole('group', { name: L('zoom.label') })
+  await buttons.getByRole('button', { name: L('zoom.in') }).click()
+  await expect(buttons).toContainText('250%')
+  await expect(buttons.getByRole('button', { name: L('zoom.in') })).toBeDisabled()
+  await buttons.getByText('250%').click()
+  await expect(page.locator('html')).toHaveAttribute('data-zoom', '100')
+})

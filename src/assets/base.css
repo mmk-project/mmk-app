@@ -23,6 +23,8 @@
 .combat-panels:has(.combat-target) {
   grid-template-rows: max-content calc(var(--spacing) * 48) calc(var(--spacing) * 44) minmax(calc(var(--spacing) * 40), 1fr);
 }
+/* The portalled tooltip's positioning box must also let clicks and scrolling through. */
+[data-reka-popper-content-wrapper]:has(> .target-effect-tip) { pointer-events: none; }
 .combat-plot { grid-row: 2; }
 .combat-target { grid-row: 3; }
 .combat-skills { grid-row: -2; }

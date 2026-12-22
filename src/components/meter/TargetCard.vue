@@ -19,6 +19,14 @@ watch(effects, (next, prev) => {
   if (tooltip.value != null && next[tooltip.value] !== prev[tooltip.value]) tooltip.value = null
 })
 
+// Focusing an offscreen effect scrolls its list. Reka closes on that scroll.
+function focusEffect(event: FocusEvent, index: number) {
+  const el = event.currentTarget as HTMLElement
+  requestAnimationFrame(() => {
+    if (el === document.activeElement && el.matches(':focus-visible')) tooltip.value = index
+  })
+}
+
 function toggleTooltip(index: number, open: boolean) {
   if (open) tooltip.value = index
   else if (tooltip.value === index) tooltip.value = null
@@ -33,12 +41,12 @@ const percent = computed(() => {
 </script>
 
 <template>
-  <aside class="card" flex flex-col min-w-0 p-3 overflow-hidden data-testid="current-target">
+  <aside class="card" flex flex-col min-w-0 gap-1 overflow-hidden data-testid="current-target">
     <div v-if="!target" m-auto text-muted text-sm>{{ t('meter.noTarget') }}</div>
     <template v-else>
       <div shrink-0>
         <div font-bold text-strong truncate :title="target.name || names.targetName(target.id, target.npc)">{{ target.name || names.targetName(target.id, target.npc) }}</div>
-        <div flex items-baseline justify-between gap-2 my-2 font-mono text-sm>
+        <div flex items-baseline justify-between gap-2 font-mono text-sm>
           <span break-all>{{ number(target.current) }} / {{ number(target.maximum) }}</span>
           <strong v-if="percent != null" text-accent>{{ percent }}%</strong>
         </div>
@@ -46,18 +54,18 @@ const percent = computed(() => {
           <div h-full bg-accent rounded-full :style="{ width: Math.min(100, percent) + '%' }"></div>
         </div>
       </div>
-      <div v-if="effects.length" :key="target.id" data-effects flex flex-wrap content-start gap-1 mt-3 min-h-0 overflow-y-auto @scroll="tooltip = null">
+      <div v-if="effects.length" :key="target.id" data-effects flex flex-wrap content-start gap-1 min-h-0 overflow-y-auto>
         <TooltipProvider :delay-duration="0" disable-hoverable-content disable-closing-trigger>
           <TooltipRoot v-for="(key, i) in effects" :key="i + ':' + key" :open="tooltip === i"
             @update:open="toggleTooltip(i, $event)">
             <TooltipTrigger size-7 rounded-md border overflow-hidden
               :class="names.debuffs.has(key) ? 'border-red-400' : 'border-line'"
-              :aria-label="names.buffName(key)" :data-effect="key" @click="tooltip = i">
+              :aria-label="names.buffName(key)" :data-effect="key" @focus="focusEffect($event, i)" @click="tooltip = i">
               <img v-if="names.effectIcon(key)" :src="names.effectIcon(key)" alt="" size-full object-contain />
               <span v-else text-sm>{{ Array.from(names.buffName(key))[0] }}</span>
             </TooltipTrigger>
             <TooltipPortal v-if="tooltip === i">
-              <TooltipContent side="top" :side-offset="6" :collision-padding="8" class="pop" z-50 px-2 py-1 max-w-60 break-words pointer-events-none>
+              <TooltipContent side="top" :side-offset="6" :collision-padding="8" class="pop target-effect-tip" z-50 px-2 py-1 max-w-60 break-words>
                 {{ names.buffName(key) }}
               </TooltipContent>
             </TooltipPortal>
