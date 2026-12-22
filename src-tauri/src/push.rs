@@ -456,21 +456,23 @@ impl Sink for WebPush {
             .0
             .try_state::<Push>()
             .ok_or_else(|| Undelivered::whole("push not ready"))?;
-        let subs: Vec<_> = push
-            .subs()
-            .into_iter()
-            .filter(|(id, _)| targets.is_none_or(|t| t.contains(id)))
-            .collect();
-        deliver_to(&self.0, &push, subs, n)
+        deliver_to(&push, n, targets, |id, json| {
+            crate::notice_for(&self.0, Some(id), json)
+        })
     }
 }
 
 fn deliver_to(
-    app: &AppHandle,
     push: &Push,
-    subs: Vec<(String, Subscription)>,
     n: &Notice,
+    targets: Option<&[String]>,
+    render: impl Fn(&str, &str) -> String,
 ) -> Result<(), Undelivered> {
+    let subs: Vec<_> = push
+        .subs()
+        .into_iter()
+        .filter(|(id, _)| targets.is_none_or(|t| t.contains(id)))
+        .collect();
     if subs.is_empty() {
         return Ok(());
     }
@@ -483,11 +485,7 @@ fn deliver_to(
     };
     for (id, sub) in subs {
         // The phone's own language, as it is now.
-        let message = match serde_json::from_str::<serde_json::Value>(&crate::notice_for(
-            app,
-            Some(&id),
-            &json,
-        )) {
+        let message = match serde_json::from_str::<serde_json::Value>(&render(&id, &json)) {
             Ok(shown) => message_of(&shown, &format!("mmk-{}", n.id), n.id == 0),
             Err(e) => {
                 failed.targets.push(id);
@@ -563,7 +561,7 @@ pub fn try_device(app: &AppHandle, id: &str) -> Result<(), Msg> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 
@@ -858,6 +856,71 @@ mod tests {
         ));
         assert_eq!(std::fs::read(&path).unwrap(), br#"{"vapid":"k"}"#);
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    /// Exercise the normal subscription filtering, retry selection and HTTP delivery on loopback.
+    pub(crate) struct LocalPush(pub Push);
+    impl Sink for LocalPush {
+        fn channel(&self) -> Channel {
+            Channel::Push
+        }
+        fn deliver(
+            &self,
+            n: &Notice,
+            _: &HashMap<String, Device>,
+            targets: Option<&[String]>,
+        ) -> Result<(), Undelivered> {
+            deliver_to(&self.0, n, targets, |_, _| {
+                r#"{"title":"processing12","body":"done"}"#.into()
+            })
+        }
+    }
+
+    pub(crate) fn local_subscriptions(
+        path: PathBuf,
+        second_status: u16,
+    ) -> (LocalPush, impl FnOnce()) {
+        let push = Push::load(path, &crate::fs::Found::default());
+        let mut checks = Vec::new();
+        for (id, status) in [("a", 201), ("b", second_status)] {
+            let (url, receiver) = fake_service(status);
+            let phone = Phone::new();
+            push.file
+                .lock()
+                .subs
+                .insert(id.into(), (phone.subscription(&url), 0.));
+            checks.push((phone, receiver));
+        }
+        (LocalPush(push), move || {
+            for (mut phone, rx) in checks {
+                let (_, body) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                let payload = phone.open(&body);
+                assert!(String::from_utf8(payload).unwrap().contains("processing12"));
+            }
+        })
+    }
+
+    pub(crate) fn retry_subscription(path: PathBuf) -> (LocalPush, impl FnOnce()) {
+        let push = Push::load(path, &crate::fs::Found::default());
+        let (url, rx) = fake_service(201);
+        let mut phone = Phone::new();
+        push.file
+            .lock()
+            .subs
+            .insert("b".into(), (phone.subscription(&url), 0.));
+        // The first subscription has already succeeded. Calling it again would fail this retry.
+        push.file.lock().subs.insert(
+            "a".into(),
+            (Phone::new().subscription("http://127.0.0.1:0/unused"), 0.),
+        );
+        (LocalPush(push), move || {
+            let (_, body) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(
+                String::from_utf8(phone.open(&body))
+                    .unwrap()
+                    .contains("processing12")
+            );
+        })
     }
 
     /// A push service of our own on a local port: it keeps what it is sent, and answers with `status`.

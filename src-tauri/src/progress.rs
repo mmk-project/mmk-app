@@ -70,6 +70,10 @@ pub struct Records {
     pub inventory: Option<InventoryState>,
     /// What the altering (processing) facilities are making, once told.
     pub altering: Option<AlterStationState>,
+    /// Quest updates must not make a character's stale processing board look newer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(skip))]
+    pub altering_updated: Option<f64>,
     /// The quests the game's quest log lists (not the part-time jobs), once told.
     pub quests: Option<Vec<QuestState>>,
 }
@@ -450,6 +454,21 @@ impl From<&wire::QuestState> for QuestState {
     }
 }
 
+impl Records {
+    pub fn board_time(&self) -> f64 {
+        self.altering_updated.unwrap_or(self.updated)
+    }
+
+    fn keep_board(&mut self, old: &Self) {
+        if old.altering.is_some()
+            && (self.altering.is_none() || self.board_time() < old.board_time())
+        {
+            self.altering = old.altering.clone();
+            self.altering_updated = Some(old.board_time());
+        }
+    }
+}
+
 impl From<&wire::Records> for Records {
     fn from(r: &wire::Records) -> Self {
         Records {
@@ -570,6 +589,7 @@ impl From<&wire::Records> for Records {
                     })
                     .collect(),
             }),
+            altering_updated: r.altering.as_ref().map(|_| r.t),
             altering: r.altering.as_ref().map(|a| AlterStationState {
                 queues: a
                     .queues
@@ -749,6 +769,9 @@ impl Book {
             }
             None => return false,
         }
+        if r.altering.is_some() {
+            r.altering_updated.get_or_insert(r.updated);
+        }
         r.updated = delta.t;
         true
     }
@@ -804,8 +827,29 @@ impl Book {
     }
 
     fn put_records(&mut self, id: u64, r: &wire::Records) -> bool {
-        let new = Records::from(r);
+        let mut new = Records::from(r);
+        // Returning to a character can confirm a clear even when its own previous board was empty.
+        let unchanged = new.altering.as_ref().is_some_and(|board| {
+            self.progress
+                .characters
+                .iter()
+                .filter_map(|c| {
+                    let account = crate::profile::account_of(c.id.parse().ok()?);
+                    let old = c.records.as_ref()?;
+                    (account == crate::profile::account_of(id))
+                        .then_some((old.board_time(), old.altering.as_ref()?))
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .is_some_and(|(_, latest)| latest == board)
+        });
         let c = self.character(id);
+        if let Some(old) = &c.records {
+            if unchanged && new.altering == old.altering {
+                new.altering_updated = Some(old.board_time());
+            } else {
+                new.keep_board(old);
+            }
+        }
         let old = c.records.replace(new.clone());
         // Told again unchanged on each new connection: not worth saving again.
         old.is_none_or(|o| {
@@ -864,8 +908,21 @@ pub fn join(a: Progress, b: Progress) -> Progress {
     let mut all = a.characters;
     for c in b.characters {
         match all.iter().position(|x| x.id == c.id) {
-            Some(i) if all[i].updated >= c.updated => {}
-            Some(i) => all[i] = c,
+            Some(i) => {
+                let mut other = c;
+                if all[i].updated < other.updated {
+                    std::mem::swap(&mut all[i], &mut other);
+                }
+                if let Some(r) = other.records {
+                    if let Some(new) = &mut all[i].records {
+                        new.keep_board(&r);
+                    } else if r.altering.is_some() {
+                        let mut board = Records::default();
+                        board.keep_board(&r);
+                        all[i].records = Some(board);
+                    }
+                }
+            }
             None => all.push(c),
         }
     }
@@ -1083,6 +1140,104 @@ mod tests {
             dimension,
             ..Default::default()
         }))
+    }
+
+    #[test]
+    fn processing12_board_keeps_its_own_clock_and_an_explicit_clear() {
+        let mut b = Book::default();
+        let board = |t: f64, empty: bool| wire::Records {
+            t,
+            altering: Some(wire::AlteringBoard {
+                queues: if empty {
+                    vec![]
+                } else {
+                    vec![wire::AlteringQueue {
+                        facility: 1,
+                        works: vec![wire::AlteringWork {
+                            item: 7,
+                            start: 1.,
+                            end: 50.,
+                        }],
+                    }]
+                },
+            }),
+            ..Default::default()
+        };
+        b.put_records(101, &board(1., false));
+        b.put_records(
+            102,
+            &wire::Records {
+                t: 2.,
+                ..Default::default()
+            },
+        );
+        b.put_records(103, &board(3., false));
+        b.put_records(103, &board(9., false));
+        assert_eq!(
+            b.progress.characters[0]
+                .records
+                .as_ref()
+                .unwrap()
+                .board_time(),
+            3.
+        );
+        let old = b.progress.clone();
+        b.put_records(101, &board(4., true));
+        b.put_records(
+            101,
+            &wire::Records {
+                t: 6.,
+                ..Default::default()
+            },
+        );
+        let latest = b.progress.characters[0].records.as_ref().unwrap();
+        assert_eq!(latest.board_time(), 4.);
+        assert!(
+            latest
+                .altering
+                .as_ref()
+                .is_some_and(|a| a.queues.is_empty())
+        );
+        let read: Progress =
+            serde_json::from_slice(&serde_json::to_vec(&b.progress).unwrap()).unwrap();
+        let joined = join(old, read);
+        let a = joined
+            .characters
+            .iter()
+            .find(|c| c.id == "101")
+            .unwrap()
+            .records
+            .as_ref()
+            .unwrap();
+        assert!(a.altering.as_ref().is_some_and(|a| a.queues.is_empty()));
+        assert_eq!(a.board_time(), 4.);
+
+        b.put_records(102, &board(7., false));
+        assert!(b.put_records(101, &board(8., true)));
+        assert_eq!(
+            b.progress.characters[0]
+                .records
+                .as_ref()
+                .unwrap()
+                .board_time(),
+            8.
+        );
+    }
+
+    #[test]
+    fn processing12_join_does_not_restore_unrelated_records() {
+        let mut b = Book::default();
+        b.put_records(
+            101,
+            &wire::Records {
+                t: 1.,
+                ..Default::default()
+            },
+        );
+        let mut newer = b.progress.clone();
+        newer.characters[0].updated = 2.;
+        newer.characters[0].records = None;
+        assert!(join(b.progress, newer).characters[0].records.is_none());
     }
 
     #[test]

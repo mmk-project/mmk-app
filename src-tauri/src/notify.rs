@@ -314,6 +314,7 @@ pub struct Notice {
 /// Every notice to come of `p`, as the settings `rules` say and as things stand at `now`. Followed barter products
 /// are `barter.tracked`.
 pub fn plan(
+    region: &str,
     p: &Progress,
     names: &GameNames,
     barter: Option<&BarterTrack>,
@@ -326,7 +327,7 @@ pub fn plan(
         rules.lead(NoticeKind::AlteringAll),
     );
     if one.is_some() || all.is_some() {
-        altering(p, names, one, all, &mut out);
+        altering(region, p, names, one, all, &mut out);
     }
     for kind in [NoticeKind::Daily, NoticeKind::Weekly] {
         if let Some(lead) = rules.lead(kind) {
@@ -349,16 +350,29 @@ pub fn plan(
 /// done (`all`). The last work's own notice is left out when the queue's falls at the same moment (the same lead, both
 /// on), so a lone last item is told once, as the queue being done.
 fn altering(
+    region: &str,
     p: &Progress,
     names: &GameNames,
     one: Option<f64>,
     all: Option<f64>,
     out: &mut Vec<Planned>,
 ) {
+    // A character switch repeats the same account-wide board. An explicit empty board wins too.
+    let mut latest = std::collections::BTreeMap::new();
     for c in &p.characters {
-        let Some(a) = c.records.as_ref().and_then(|r| r.altering.as_ref()) else {
+        let (Ok(id), Some(r)) = (c.id.parse(), &c.records) else {
             continue;
         };
+        let Some(a) = &r.altering else { continue };
+        let entry = latest
+            .entry(crate::profile::account_of(id))
+            .or_insert((r.board_time(), c, a));
+        if r.board_time() > entry.0 {
+            *entry = (r.board_time(), c, a);
+        }
+    }
+    for (account, (_, c, a)) in latest {
+        let profile = crate::profile::key(region, account);
         for q in &a.queues {
             let facility = names
                 .altering_facilities
@@ -378,7 +392,10 @@ fn altering(
             };
             if let Some(lead) = all {
                 out.push(Planned {
-                    key: format!("alteringAll:{}:{:?}:{}", c.id, q.facility, last.end as i64),
+                    key: format!(
+                        "alteringAll:{profile}:{:?}:{}:{}:0:{}",
+                        q.facility, last.item, lead, last.end as i64
+                    ),
                     at: last.end - lead,
                     until: last.end + LATE,
                     character: c.name.clone(),
@@ -391,15 +408,24 @@ fn altering(
                 });
             }
             let Some(lead) = one else { continue };
-            for w in &works {
-                if all == Some(lead) && w.end == last.end {
+            let mut repeats = HashMap::new();
+            for &w in &works {
+                if all == Some(lead) && std::ptr::eq(w, *last) {
                     continue;
                 }
+                // Use the same tolerance as sent_before, including across whole seconds.
+                let (previous, slot) = repeats.entry(w.item).or_insert((w.end, 0u32));
+                if (w.end - *previous).abs() >= 1.0 {
+                    *slot = 0;
+                }
+                *previous = w.end;
+                let key = format!(
+                    "altering:{profile}:{:?}:{}:{}:{}:{}",
+                    q.facility, w.item, lead, slot, w.end as i64
+                );
+                *slot += 1;
                 out.push(Planned {
-                    key: format!(
-                        "altering:{}:{:?}:{}:{}",
-                        c.id, q.facility, w.item, w.end as i64
-                    ),
+                    key,
                     at: w.end - lead,
                     until: w.end + LATE,
                     character: c.name.clone(),
@@ -985,6 +1011,56 @@ pub struct Due {
 }
 
 impl Store {
+    fn sent_before(&self, p: &Planned) -> bool {
+        if self.sent.contains_key(&p.key) {
+            return true;
+        }
+        if !matches!(
+            p.subject,
+            Subject::Altering { .. } | Subject::AlteringAll { .. }
+        ) {
+            return false;
+        }
+        // End times reconstructed on reconnect can cross a second boundary.
+        let Some((prefix, _)) = p.key.rsplit_once(':') else {
+            return false;
+        };
+        self.sent.iter().any(|(key, until)| {
+            if (until - p.until).abs() >= 1.0 {
+                return false;
+            }
+            let Some((prior, _)) = key.rsplit_once(':') else {
+                return false;
+            };
+            if prior == prefix {
+                return true;
+            }
+            // Older installations stored the character key, without the region or lead.
+            let mut fields = prior.split(':');
+            let (Some(kind), Some(id), Some(facility)) =
+                (fields.next(), fields.next(), fields.next())
+            else {
+                return false;
+            };
+            let Ok(id) = id.parse::<u64>() else {
+                return false;
+            };
+            let mut next = prefix.split(':');
+            if next.next() != Some(kind)
+                || !next.next().is_some_and(|profile| {
+                    profile.ends_with(&format!("-{:x}", crate::profile::account_of(id)))
+                })
+                || next.next() != Some(facility)
+            {
+                return false;
+            }
+            if kind == "altering" && next.next() != fields.next() {
+                return false;
+            }
+            prefix.ends_with(":0")
+        })
+    }
+
     /// The notices of `plan` due at `now` and not sent yet, now kept in the list (their keys marked, so they are made
     /// once), going where `rules` say; `quiet`: in quiet hours. Each is then to be delivered (`attempts`), and what was
     /// not delivered is kept to be tried again (`delivered`).
@@ -1001,7 +1077,7 @@ impl Store {
         self.sent.retain(|_, until| *until > now);
         let mut out = vec![];
         for p in plan {
-            if p.at > now || now >= p.until || p.at < self.since || self.sent.contains_key(&p.key) {
+            if p.at > now || now >= p.until || p.at < self.since || self.sent_before(p) {
                 continue;
             }
             self.sent.insert(p.key.clone(), p.until);
@@ -1134,7 +1210,7 @@ impl Store {
         let items = self.log.iter().rev().map(|n| n.shown(lang)).collect();
         let upcoming = plan
             .iter()
-            .filter(|p| p.at > now && !self.sent.contains_key(&p.key))
+            .filter(|p| p.at > now && !self.sent_before(p))
             .take(UPCOMING_MAX)
             .map(|p| p.shown(lang))
             .collect();
@@ -1529,8 +1605,8 @@ mod tests {
             weekly: off,
             ..Default::default()
         };
-        let plan = plan(&p, &names(), None, &rules, NOW);
-        assert_eq!(keys(&plan), ["altering:101:Metal:5:1800000600"]);
+        let plan = plan("tw", &p, &names(), None, &rules, NOW);
+        assert_eq!(keys(&plan), ["altering:tw-0:Metal:5:0:0:1800000600"]);
         assert_eq!(plan[0].at, NOW + 600.0);
         assert_eq!(
             words(&plan[0].subject, "甲", plan[0].at, Language::ZhTw),
@@ -1541,7 +1617,7 @@ mod tests {
             altering: NotifyRule::new(10),
             ..rules.clone()
         };
-        let plan = super::plan(&p, &names(), None, &early, NOW);
+        let plan = super::plan("tw", &p, &names(), None, &early, NOW);
         assert_eq!(plan[0].at, NOW);
         assert_eq!(
             words(&plan[0].subject, "甲", plan[0].at, Language::En).0,
@@ -1552,7 +1628,7 @@ mod tests {
             enabled: false,
             ..rules
         };
-        assert!(super::plan(&p, &names(), None, &off, NOW).is_empty());
+        assert!(super::plan("tw", &p, &names(), None, &off, NOW).is_empty());
     }
 
     fn metal(ends: &[f64]) -> Progress {
@@ -1597,16 +1673,153 @@ mod tests {
     }
 
     #[test]
+    fn processing12_similar_jobs_remain_independent_across_a_second_boundary() {
+        let rules = only_altering(Some(0), None);
+        let jobs = plan(
+            "tw",
+            &metal(&[NOW + 60.8, NOW + 61.3]),
+            &names(),
+            None,
+            &rules,
+            NOW,
+        );
+        let mut store = Store {
+            since: NOW,
+            ..Default::default()
+        };
+        assert_eq!(store.due(&jobs, &rules, NOW + 61., false).len(), 1);
+        assert_eq!(
+            store.list(&jobs, NOW + 61., Language::ZhTw).upcoming.len(),
+            1
+        );
+        assert_eq!(store.due(&jobs, &rules, NOW + 62., false).len(), 1);
+        assert!(store.due(&jobs, &rules, NOW + 63., false).is_empty());
+    }
+
+    #[test]
+    fn processing12_both_subscriptions_succeed_once() {
+        let rules = only_altering(Some(0), None);
+        let jobs = plan("tw", &metal(&[NOW + 60.]), &names(), None, &rules, NOW);
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("notify.json");
+        let found = crate::fs::Found::default();
+        let (push, received) =
+            crate::push::tests::local_subscriptions(tmp.path().join("push.json"), 201);
+        let n = Notifier::new(path.clone(), vec![Box::new(push)], &found);
+        assert_eq!(n.tick(&jobs, &rules, NOW, false), 0);
+        assert_eq!(n.tick(&jobs, &rules, NOW + 61., false), 1);
+        received();
+        assert!(n.store.lock().retries.is_empty());
+        written(&path, &n.store.lock());
+        let reopened = Notifier::new(path, vec![], &found);
+        assert_eq!(reopened.tick(&jobs, &rules, NOW + 62., false), 0);
+        assert!(reopened.store.lock().retries.is_empty());
+    }
+
+    #[test]
+    fn processing12_delivery() {
+        let mut p = metal(&[NOW + 60.8]);
+        for id in ["102", "103"] {
+            let mut c = p.characters[0].clone();
+            c.id = id.to_string();
+            p.characters.push(c);
+        }
+        let rules = only_altering(Some(0), None);
+        let queue = |p: &Progress| plan("tw", p, &names(), None, &rules, NOW);
+        let jobs = queue(&p);
+        assert_ne!(
+            jobs[0].key,
+            plan("jp", &p, &names(), None, &rules, NOW)[0].key
+        );
+        assert_ne!(
+            jobs[0].key,
+            plan("tw", &p, &names(), None, &only_altering(Some(5), None), NOW)[0].key
+        );
+        assert_eq!(jobs.len(), 1);
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("notify.json");
+        let found = crate::fs::Found::default();
+        let (push, received) =
+            crate::push::tests::local_subscriptions(tmp.path().join("push.json"), 503);
+        let n = Notifier::new(path.clone(), vec![Box::new(push)], &found);
+        assert_eq!(n.tick(&jobs, &rules, NOW, false), 0);
+        assert_eq!(
+            n.store
+                .lock()
+                .list(&jobs, NOW, Language::ZhTw)
+                .upcoming
+                .len(),
+            1
+        );
+        assert_eq!(n.tick(&jobs, &rules, NOW + 61., false), 1);
+        received();
+        assert_eq!(n.store.lock().retries[0].targets, ["b"]);
+        written(&path, &n.store.lock());
+        let (retry, success) =
+            crate::push::tests::retry_subscription(tmp.path().join("retry.json"));
+        let reopened = Notifier::new(path.clone(), vec![Box::new(retry)], &found);
+        assert_eq!(
+            reopened.store.lock().retries_due(NOW + 122.).attempts[0].targets,
+            Some(vec!["b".into()])
+        );
+        let drift = queue(&metal(&[NOW + 61.3]));
+        assert_eq!(reopened.tick(&drift, &rules, NOW + 62., false), 0);
+        assert!(
+            reopened
+                .store
+                .lock()
+                .list(&drift, NOW, Language::ZhTw)
+                .upcoming
+                .is_empty()
+        );
+        assert_eq!(reopened.tick(&drift, &rules, NOW + 122., false), 0);
+        success();
+        assert!(reopened.store.lock().retries.is_empty());
+        written(&path, &reopened.store.lock());
+        assert_eq!(queue(&metal(&[NOW + 60., NOW + 60.])).len(), 2);
+        let both = plan(
+            "tw",
+            &metal(&[NOW + 60., NOW + 60.]),
+            &names(),
+            None,
+            &only_altering(Some(0), Some(0)),
+            NOW,
+        );
+        assert_eq!(both.len(), 2);
+        assert_ne!(both[0].key, both[1].key);
+        let mut legacy = Store {
+            since: NOW,
+            ..Default::default()
+        };
+        legacy
+            .sent
+            .insert("altering:102:Metal:5:1800000060".into(), NOW + 60.8 + LATE);
+        assert!(legacy.due(&drift, &rules, NOW + 62., false).is_empty());
+        p.characters[2].id = "65537".into();
+        assert_eq!(queue(&p).len(), 2);
+        p.characters[1].records.as_mut().unwrap().altering = Some(AlterStationState::default());
+        p.characters[1].records.as_mut().unwrap().altering_updated = Some(NOW + 1.);
+        assert_eq!(queue(&p).len(), 1);
+    }
+
+    #[test]
     fn a_queue_done_is_told_apart_from_a_work_done() {
         let p = metal(&[NOW + 600.0, NOW + 1200.0, NOW + 1800.0]);
         // Both on: the first two works one each, the last one told as the queue being done (not twice).
-        let both = plan(&p, &names(), None, &only_altering(Some(0), Some(0)), NOW);
+        let both = plan(
+            "tw",
+            &p,
+            &names(),
+            None,
+            &only_altering(Some(0), Some(0)),
+            NOW,
+        );
         assert_eq!(
             keys(&both),
             [
-                "altering:101:Metal:5:1800000600",
-                "altering:101:Metal:5:1800001200",
-                "alteringAll:101:Metal:1800001800",
+                "altering:tw-0:Metal:5:0:0:1800000600",
+                "altering:tw-0:Metal:5:0:0:1800001200",
+                "alteringAll:tw-0:Metal:5:0:0:1800001800",
             ]
         );
         assert_eq!(
@@ -1618,24 +1831,39 @@ mod tests {
         );
         assert_eq!(both[2].subject.kind(), NoticeKind::AlteringAll);
         // Only works: every one, the last too. Only the queue: one.
-        let one = plan(&p, &names(), None, &only_altering(Some(0), None), NOW);
+        let one = plan("tw", &p, &names(), None, &only_altering(Some(0), None), NOW);
         assert_eq!(one.len(), 3);
-        let all = plan(&p, &names(), None, &only_altering(None, Some(0)), NOW);
-        assert_eq!(keys(&all), ["alteringAll:101:Metal:1800001800"]);
+        let all = plan("tw", &p, &names(), None, &only_altering(None, Some(0)), NOW);
+        assert_eq!(keys(&all), ["alteringAll:tw-0:Metal:5:0:0:1800001800"]);
         // Other leads: the last work's notice is its own moment, so both are told.
-        let apart = plan(&p, &names(), None, &only_altering(Some(5), Some(0)), NOW);
+        let apart = plan(
+            "tw",
+            &p,
+            &names(),
+            None,
+            &only_altering(Some(5), Some(0)),
+            NOW,
+        );
         assert_eq!(apart.len(), 4);
         // A lone work with both on: once.
         let lone = plan(
+            "tw",
             &metal(&[NOW + 60.0]),
             &names(),
             None,
             &only_altering(Some(0), Some(0)),
             NOW,
         );
-        assert_eq!(keys(&lone), ["alteringAll:101:Metal:1800000060"]);
+        assert_eq!(keys(&lone), ["alteringAll:tw-0:Metal:5:0:0:1800000060"]);
         // Ahead of time, in each language.
-        let soon = plan(&p, &names(), None, &only_altering(None, Some(10)), NOW);
+        let soon = plan(
+            "tw",
+            &p,
+            &names(),
+            None,
+            &only_altering(None, Some(10)),
+            NOW,
+        );
         assert_eq!(
             words(&soon[0].subject, "甲", soon[0].at, Language::En).0,
             "All processing almost done: 金屬加工"
@@ -1678,7 +1906,7 @@ mod tests {
         let p = Progress {
             characters: vec![c, old],
         };
-        let plan = plan(&p, &names(), None, &NotifyConfig::default(), NOW);
+        let plan = plan("tw", &p, &names(), None, &NotifyConfig::default(), NOW);
         let daily: Vec<&Planned> = plan
             .iter()
             .filter(|x| x.subject.kind() == NoticeKind::Daily)
@@ -1735,7 +1963,14 @@ mod tests {
             tracked: vec![10, 11],
             ..Default::default()
         };
-        let plan = plan(&p, &names(), Some(&track), &NotifyConfig::default(), NOW);
+        let plan = plan(
+            "tw",
+            &p,
+            &names(),
+            Some(&track),
+            &NotifyConfig::default(),
+            NOW,
+        );
         let mut barter: Vec<&Planned> = plan
             .iter()
             .filter(|x| x.subject.kind() == NoticeKind::Barter)
@@ -1791,16 +2026,22 @@ mod tests {
             p.characters.reverse();
             p.characters[0].updated = NOW - first;
             p.characters[1].updated = NOW - later;
-            let again: Vec<Planned> =
-                super::plan(&p, &names(), Some(&track), &NotifyConfig::default(), NOW)
-                    .into_iter()
-                    .filter(|x| x.character.is_empty())
-                    .collect();
+            let again: Vec<Planned> = super::plan(
+                "tw",
+                &p,
+                &names(),
+                Some(&track),
+                &NotifyConfig::default(),
+                NOW,
+            )
+            .into_iter()
+            .filter(|x| x.character.is_empty())
+            .collect();
             assert_eq!(keys(&again), ["barter::1800003600"]);
             assert_eq!(again[0].subject, barter[1].subject);
         }
         assert!(
-            super::plan(&p, &names(), None, &NotifyConfig::default(), NOW)
+            super::plan("tw", &p, &names(), None, &NotifyConfig::default(), NOW)
                 .iter()
                 .all(|x| x.subject.kind() != NoticeKind::Barter),
             "nothing followed"
@@ -1840,7 +2081,7 @@ mod tests {
         let p = Progress {
             characters: vec![with_records(character("甲"), r)],
         };
-        let plan: Vec<Planned> = plan(&p, &names(), None, &NotifyConfig::default(), NOW)
+        let plan: Vec<Planned> = plan("tw", &p, &names(), None, &NotifyConfig::default(), NOW)
             .into_iter()
             .filter(|x| x.subject.kind() == NoticeKind::Quest)
             .collect();
@@ -1903,7 +2144,7 @@ mod tests {
         let p = Progress {
             characters: vec![a, b],
         };
-        let plan = plan(&p, &names(), None, &NotifyConfig::default(), NOW);
+        let plan = plan("tw", &p, &names(), None, &NotifyConfig::default(), NOW);
         assert_eq!(
             keys(&plan),
             ["job:101:8:1800007200", "job:102:8:1800007200"],
@@ -2241,7 +2482,7 @@ mod tests {
         rules.altering_all.channels = vec![];
         rules.altering.channels = vec![];
         assert!(
-            plan(&p, &names(), None, &rules, NOW)
+            plan("tw", &p, &names(), None, &rules, NOW)
                 .iter()
                 .all(|x| x.subject.kind() != NoticeKind::Altering)
         );
@@ -2254,7 +2495,7 @@ mod tests {
             vec![Box::new(Kept::new(&kept))],
             &crate::fs::Found::default(),
         );
-        let plan = plan(&p, &names(), None, &rules, NOW);
+        let plan = plan("tw", &p, &names(), None, &rules, NOW);
         n.tick(&plan, &rules, NOW - 1.0, false);
         assert_eq!(n.tick(&plan, &rules, NOW + 600.0, false), 1);
         assert_eq!(kept.lock()[0].channels, [App, Native]);

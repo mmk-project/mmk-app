@@ -813,7 +813,14 @@ fn notice_plan(app: &AppHandle, now: f64) -> Option<Vec<notify::Planned>> {
     let rules = st.config.lock().notify.clone();
     let barter = st.barter.lock().clone();
     let progress = st.engine.tracker.lock().progress.progress.clone();
-    let plan = notify::plan(&progress, &game.names, barter.as_ref(), &rules, now);
+    let plan = notify::plan(
+        st.region.region,
+        &progress,
+        &game.names,
+        barter.as_ref(),
+        &rules,
+        now,
+    );
     let mut unknown = std::collections::BTreeMap::new();
     for p in &plan {
         if let notify::Subject::Quest { title, .. } = &p.subject {
