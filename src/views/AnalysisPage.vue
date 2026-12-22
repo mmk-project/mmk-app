@@ -8,14 +8,13 @@ import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import RosterTable from '@/components/analysis/RosterTable.vue'
 import HitCauses from '@/components/analysis/HitCauses.vue'
-import Rotation from '@/components/analysis/Rotation.vue'
 import SkillBars from '@/components/analysis/SkillBars.vue'
 import StatTiles from '@/components/analysis/StatTiles.vue'
 import TrendChart from '@/components/analysis/TrendChart.vue'
-import { analysisRows, buildFight, folded, sideText, rotation, skillRows, spanOf, selectedSeconds, statLines, stats, type SkillRow, type Span } from '@/lib/analysis'
+import { analysisRows, buildFight, folded, sideText, skillRows, spanOf, selectedSeconds, statLines, stats, type SkillRow, type Span } from '@/lib/analysis'
 import { api } from '@/lib/backend'
 import type { TimeView, ValueView } from '@/lib/chart/view'
-import { bossHealth, detailActors, detailFrom, detailStamp, healthRange, healthText, joinDetail } from '@/lib/detail'
+import { bossHealth, detailActors, detailFrom, detailStamp, joinDetail } from '@/lib/detail'
 import { hitsAt } from '@/lib/hits'
 import { actorColors } from '@/lib/colors'
 import { dur, fmt } from '@/lib/format'
@@ -159,11 +158,6 @@ const applied = computed<[number, number] | null>(() => {
   return s ? (s.actors ? [s.from, s.to] : null) : range.value
 })
 const health = computed(() => bossHealth(detail.value?.health, names.bosses))
-const trendHealth = computed(() =>
-  healthRange(health.value, applied.value, snapshot.value?.at)
-    .map(([first, last]) => `${names.targetName(last.target, last.kind)} ${healthText(first) || '—'} → ${healthText(last)}`)
-    .join(' · '),
-)
 const span = computed<Span>(() => {
   const f = fight.value
   if (!f) return [0, 0]
@@ -236,20 +230,17 @@ const nameOf = computed(() => {
   }
   return (id: number) => m.get(id) ?? names.targetName(id, null)
 })
-const lanes = computed(() => (who.value ? rotation(who.value) : []))
 /** What the fight's lists and marks leave out (meter/src/view.rs, fight.rs), said where they are shown. */
 const leftOut = computed(() => ({
   actors: (detail.value?.actorsLeftOut ?? 0) + list.value.length - rows.value.length,
   breaks: meter.view?.breaksLeftOut ?? 0,
-  // The timeline draws the uses of the one picked (not its pets': `folded` keeps its own `uses`).
-  casts: who.value?.actor.castsLeftOut ?? 0,
 }))
 const page = useTemplateRef<HTMLElement>('page')
 const pane = ref<HTMLElement | null>(null)
 const narrow = useNarrow()
-type Tab = 'trend' | 'hits' | 'rotation'
+type Tab = 'trend' | 'hits'
 const tab = ref<Tab>('trend')
-const TABS: [Tab, Key][] = [['trend', N('analysis.trend')], ['hits', N('analysis.hitsTab')], ['rotation', N('analysis.timeline')]]
+const TABS: [Tab, Key][] = [['trend', N('analysis.trend')], ['hits', N('analysis.hitsTab')]]
 useTabSwipe(page, () => TABS.map(([key]) => key), tab, narrow, pane)
 
 const hitSkill = shallowRef<SkillRow | null>(null)
@@ -279,11 +270,10 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
             <TabsTrigger v-for="[key, label] in TABS" :key="key" :value="key" class="tab-item @max-2xl:(gap-1 px-2)">
               <svg aria-hidden="true" viewBox="0 0 20 20" size-4 shrink-0 fill-none stroke-current stroke-width="1.6">
                 <path v-if="key === 'trend'" d="M1 12h4l3-8 4 13 3-9 2 4h2" />
-                <g v-else-if="key === 'hits'">
+                <g v-else>
                   <circle cx="4" cy="13" r="2" /><circle cx="11" cy="5" r="2" /><circle cx="16" cy="12" r="2" />
                   <path d="m5 11 5-4m2 0 3 3" />
                 </g>
-                <path v-else d="M2 4h9M7 10h11M3 16h12" />
               </svg>
               {{ t(label) }}
             </TabsTrigger>
@@ -320,7 +310,6 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
                 @view="(v) => (view = v)"
                 @y-view="(v) => (trendY = v)"
               />
-              <span v-if="trendHealth" class="plot-health">{{ trendHealth }}</span>
               <div v-if="compare.length || view || trendY || range" absolute bottom-6 right-1 left-1 pointer-events-none flex flex-wrap gap-1 justify-end>
                 <button v-if="compare.length" type="button" class="btn pointer-events-auto" py-0.5 text-xs whitespace-nowrap @click="compareIds = []">{{ t('analysis.clearComparison') }}</button>
                 <button v-if="view || trendY" type="button" class="btn pointer-events-auto" py-0.5 text-xs whitespace-nowrap @click="unzoom">{{ t('analysis.resetZoom') }}</button>
@@ -363,17 +352,6 @@ const empty = computed(() => (!meter.view?.hits ? t('common.noFights') : detail.
             <p v-else class="empty">{{ host(hitNote) }}</p>
           </TabsContent>
 
-          <TabsContent v-if="who" value="rotation" overflow-auto min-h-0 flex flex-col>
-            <div class="card-head" justify-start>
-              <h2 class="card-title">{{ t('analysis.skillTimeline') }}</h2>
-              <span class="hint @max-lg:hidden" truncate>{{ t('analysis.castLinesHint') }}</span>
-              <span flex-1></span>
-              <button v-if="view" type="button" class="btn" py-0.5 text-xs whitespace-nowrap @click="unzoom">{{ t('analysis.resetZoom') }}</button>
-            </div>
-            <p v-if="leftOut.casts" class="hint" px-2 data-left-out>{{ t('chart.castsLeftOut', { n: fmt(leftOut.casts) }) }}</p>
-            <Rotation v-if="lanes.length" :fight="fight" :lanes="lanes" :color="who.color" :gaps="numbers?.gaps ?? []" :range="range" :view="view" @view="(v) => (view = v)" />
-            <p v-else class="empty">{{ t('analysis.noCastRecordTop', { name: who.name }) }}</p>
-          </TabsContent>
         </div>
       </section>
 

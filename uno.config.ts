@@ -160,7 +160,6 @@ export default defineConfig({
     'tab-bar': 'flex bg-panel border-b border-line overflow-x-auto',
     'tab-item':
       'flex items-center justify-center gap-1.5 px-3.5 py-2 max-sm:(flex-1 py-1) short:py-1.5 text-sm font-semibold whitespace-nowrap text-muted cursor-pointer hover:bg-hover focus-visible:(outline-2 -outline-offset-2 outline-accent/60) aria-[selected=true]:(bg-accent/10 text-accent shadow-[inset_0_-2px_currentColor])',
-    'plot-health': 'absolute top-1 left-12 right-2 truncate pointer-events-none text-muted text-xs tabular-nums text-shadow-sm',
     // Text fields.
     field: 'rounded-lg border border-line bg-bg px-2 py-1 text-text min-w-0 focus:(outline-2 outline-accent/40 border-accent) disabled:opacity-50',
     // What a time chart's tip, and the status bar's details, sit on.

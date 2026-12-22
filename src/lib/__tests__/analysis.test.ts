@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { smooth, smoothPoints } from '@/lib/series'
 import { chartActors, liveParty, skillRates } from '@/lib/party'
-import { groupAverage, analysisRows, inRange, statLines, best, buildFight, folded, gaps, hitKindRates, perSecond, rotation, skillRows, spanOf, spanSecs, stats, type Naming } from '@/lib/analysis'
+import { groupAverage, analysisRows, inRange, statLines, best, buildFight, folded, gaps, hitKindRates, perSecond, skillRows, spanOf, spanSecs, stats, type Naming } from '@/lib/analysis'
 import type { ActorSeries, ActorView, MeterView, TimelineDetail } from '@/types'
-import { detailStamp, healthRange } from '@/lib/detail'
+import { detailStamp, healthAt } from '@/lib/detail'
 
 const actor = (id: number, over: Partial<ActorView> = {}): ActorView => ({
   id, name: null, kind: 'player', job: null, npc: null, companion: null, pet: null,
@@ -34,18 +34,15 @@ it('refreshes a snapshot when a teammate is identified after the last hit', () =
   }
 })
 
-it('shares boss observations across actors and clips the selection at the replay cursor', () => {
+it('tracks replay inputs and retrieves boss HP at the selected hit', () => {
   const health = [0, 10, 12, 32].map((t, i) => ({ t, target: 9, kind: 1, current: ['100', '80', '90', '0'][i]!, maximum: null, unreadable: false }))
   const v = { ...view, health: health.slice(-1), healthCount: 4 }
   expect(detailStamp(v)).not.toBe(detailStamp({ ...v, healthCount: 6 }))
   expect(detailStamp(v, 12)).not.toBe(detailStamp(v, 10))
   expect(detailStamp(v)).not.toBe(detailStamp({ ...v, actors: [a2] }))
   expect(detailStamp(v, 12, [0, 1])).not.toBe(detailStamp(v, 12, [1, 2]))
-  expect(healthRange(health, [10, 12])).toEqual([[health[1], health[2]]])
-  expect(healthRange(health, null)).toEqual([[health[0], health[3]]])
-  expect(healthRange(health, [10, 12], 11)).toEqual([[health[1], health[1]]])
-  expect(healthRange(health, [10, 12], 8)).toEqual([])
-  expect(healthRange(health.slice(1), [5, 11])).toEqual([[undefined, health[1]]])
+  expect(healthAt(health, 9, 11)).toBe(health[1])
+  expect(healthAt(health, 9, 12)).toBe(health[2])
 })
 
 const detail: TimelineDetail = {
@@ -221,15 +218,6 @@ describe('skillRows', () => {
       ['2:s20', 'c2', null, 70],
       ['1:s10', 'c1', 2, 20],
       ['1:s11', 'c1', 0, 5],
-    ])
-  })
-})
-
-describe('rotation', () => {
-  it('gives a lane per skill used, damage order first', () => {
-    expect(rotation(fight().actors[1]!)).toEqual([
-      { name: 's10', ids: [10, 13], times: [0, 3] },
-      { name: 's99', ids: [], times: [4] },
     ])
   })
 })

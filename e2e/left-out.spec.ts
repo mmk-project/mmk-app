@@ -1,9 +1,9 @@
 // What a fight's lists and marks leave out (meter/src/view.rs, fight.rs, hits.rs: each past a limit) is said where
-// they are shown: the meter's skill list and chart, and the analysis page's list, trend, hits and timeline.
+// they are shown: the meter's skill list and chart, and the analysis page's list, trend and hits.
 import { EFFECTS, expect, fixture, open, pick, players, show, tab, test, toAnalysis } from './lib'
 import { L, pattern } from './text'
 
-const N = { breaks: 7, skills: 2, targets: 3, casts: 4, actors: 5, hits: 6, effects: 8 }
+const N = { breaks: 7, skills: 2, targets: 3, actors: 5, hits: 6, effects: 8 }
 
 /** The fight with something left out of each list. */
 function cut() {
@@ -11,7 +11,7 @@ function cut() {
   for (const fr of f.frames) {
     fr.view.breaksLeftOut = N.breaks
     for (const a of fr.view.actors)
-      Object.assign(a, { skillsLeftOut: N.skills, targetsLeftOut: N.targets, castsLeftOut: N.casts })
+      Object.assign(a, { skillsLeftOut: N.skills, targetsLeftOut: N.targets })
   }
   f.detail.actorsLeftOut = N.actors
   for (const h of f.hits) Object.assign(h.log, { hitsLeftOut: N.hits, effectsLeftOut: N.effects })
@@ -27,7 +27,6 @@ test('what a list leaves out is said where it is shown', async ({ page }, info) 
   // Everyone in the ranking summed: each actor's left out, added up.
   await expect(notes.filter({ hasText: pattern('meter.skillsLeftOut') })).toBeVisible()
   await expect(notes.filter({ hasText: L('chart.breaksLeftOut', { n: N.breaks }) })).toBeVisible()
-  await expect(notes.filter({ hasText: pattern('chart.castsLeftOut') })).toHaveCount(0)
   await info.attach('meter', { body: await page.screenshot(), contentType: 'image/png' })
   const detail = page.locator('section.card:has([data-detail-table])')
   await expect(detail.getByRole('switch')).toHaveCount(0)
@@ -43,8 +42,6 @@ test('what a list leaves out is said where it is shown', async ({ page }, info) 
   await expect(notes.filter({ hasText: L('analysis.effectsLeftOut', { n: N.effects }) })).toBeVisible()
   await expect(notes.filter({ hasText: L('chart.breaksLeftOut', { n: N.breaks }) })).toBeVisible()
   await info.attach('analysis-hits', { body: await page.screenshot(), contentType: 'image/png' })
-  await tab(page, L('analysis.timeline'))
-  await expect(notes.filter({ hasText: L('chart.castsLeftOut', { n: N.casts }) })).toBeVisible()
 })
 
 test('with nothing left out, nothing is said', async ({ page }) => {
@@ -54,7 +51,7 @@ test('with nothing left out, nothing is said', async ({ page }) => {
   await toAnalysis(page)
   const who = players(EFFECTS).find((p) => p.hits)!
   await pick(page, who.name)
-  for (const t of [L('analysis.hitsTab'), L('analysis.timeline')]) {
+  for (const t of [L('analysis.hitsTab'), L('analysis.trend')]) {
     await tab(page, t)
     await expect(page.locator('[data-left-out]')).toHaveCount(0)
   }

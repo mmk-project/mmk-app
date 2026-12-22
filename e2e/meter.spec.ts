@@ -12,6 +12,9 @@ import {
   checkSkills,
   checkHeight,
   toAnalysis,
+  pick,
+  players,
+  tab,
   measureRanking,
   measureReplayBar,
   open,
@@ -94,11 +97,13 @@ test('live six metrics and five lines', async ({ page }) => {
   await checkSummary(page)
 })
 
-test('boss HP stays on the live and trend plots without a title row', async ({ page }) => {
+test('boss HP stays in hit details and off both DPS plots', async ({ page }) => {
   const fight = fixture(DUNGEON)
+  const player = players(DUNGEON).find(p => p.hits)!
   const boss = { target: 777, kind: 777, maximum: '900', unreadable: false }
   const last = { ...boss, t: 1, current: '600' }
   fight.frames.at(-1)!.view.health = [last]
+  for (const entry of fight.hits) for (const hit of entry.log.hits) hit.dst = boss.target
   fight.detail.health = [{ ...boss, t: 0, current: '900' }, last]
   await page.route('**/e2e/fixtures/names.json', async (route) => {
     const names = await (await route.fetch()).json()
@@ -108,11 +113,12 @@ test('boss HP stays on the live and trend plots without a title row', async ({ p
   await open(page, { fights: [DUNGEON] })
   await show(page, DUNGEON)
   const hp = page.locator('main .plot-health')
-  await expect(hp).toContainText('HP 600/900')
-  await expect(hp).toHaveCSS('position', 'absolute')
+  await expect(hp).toHaveCount(0)
   await toAnalysis(page)
-  await expect(hp).toContainText('HP 900/900 → HP 600/900')
-  await expect(hp).toHaveCSS('position', 'absolute')
+  await expect(hp).toHaveCount(0)
+  await pick(page, player.name)
+  await tab(page, L('analysis.hitsTab'))
+  await expect(page.locator('main [data-hit-detail]')).toContainText(/HP (600|900)\/900/)
 })
 
 test('the number cards stay legible, nothing cut', async ({ page }) => {

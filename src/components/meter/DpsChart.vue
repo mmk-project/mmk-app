@@ -10,7 +10,6 @@ import { drawBreaks, drawXLabels, drawYGrid } from '@/lib/chart/axes'
 import { useCanvas } from '@/lib/chart/canvas'
 import { useTimeGestures } from '@/lib/chart/timeGestures'
 import type { Tip } from '@/lib/chart/tip'
-import { bossHealth, healthText } from '@/lib/detail'
 import { compact, fmt, units } from '@/lib/format'
 import { at, scaleTop, smooth, smoothPoints } from '@/lib/series'
 import { theme } from '@/lib/theme'
@@ -47,13 +46,6 @@ const lines = computed(() => {
     }))
 })
 
-const health = computed(() => {
-  const view = meter.view
-  if (meter.replay && meter.replay.id !== view?.id) return ''
-  return bossHealth(view?.health, names.bosses, meter.replay?.at)
-    .map((p) => names.targetName(p.target, p.kind) + ' ' + healthText(p))
-    .join(' · ')
-})
 const breaksLeftOut = computed(() => meter.view?.breaksLeftOut ?? 0)
 
 const valueAt = (line: (typeof lines.value)[number], i: number) => line.pts[i] ?? 0
@@ -236,7 +228,6 @@ onBeforeUnmount(() => {
         select-none
         :class="{ 'cursor-grab active:cursor-grabbing': movable }"
       ></canvas>
-      <span v-if="health" class="plot-health">{{ health }}</span>
       <ChartTip v-if="tip" :tip="tip" :width="width" />
     </div>
   </div>

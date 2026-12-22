@@ -10,7 +10,7 @@
 
 1. Install [Npcap][npcap] on 64-bit Windows 10 or 11. Run [MMK.exe][release] while online.
 2. Enter the game world. Look for **Capturing** in the lower left.
-3. Attack an enemy in a dungeon and open **Damage meter**.
+3. Attack an enemy in a dungeon and open **Live combat**.
 
 <table>
   <thead><tr><th width="86">Task</th><th>Steps</th></tr></thead>

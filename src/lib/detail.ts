@@ -29,16 +29,6 @@ export function healthText(p: HealthPoint | undefined): string {
   return `HP ${p.current ?? '—'}${p.maximum == null ? '' : '/' + p.maximum}`
 }
 
-/** The whole fight includes observations after the last hit. A selection ends at its own boundary. */
-export function healthRange(points: readonly HealthPoint[], range: [number, number] | null, at = Infinity) {
-  const [start, end] = range ?? [0, Infinity]
-  const last = new Map<number, HealthPoint>()
-  if (start <= at) {
-    for (const p of points) if (p.t <= end && p.t <= at) last.set(p.target, p)
-  }
-  return [...last.values()].map((p) => [healthAt(points, p.target, start), p] as const)
-}
-
 /** Where to have the next fetch of `d` start: its last point, which may still grow. */
 export function detailFrom(d: TimelineDetail | null): number | undefined {
   if (!d) return undefined

@@ -1,5 +1,5 @@
 // The fight analysis's numbers: each actor's damage per point, the time it did no damage, its best
-// stretch, and its skills over any span of the fight; and the skill uses for the rotation lanes.
+// stretch, and its skills over any span of the fight.
 // Plain functions of their inputs.
 import { rateLines, skillUses, smooth, smoothPoints } from '@/lib/series'
 import { t } from '@/lib/i18n'
@@ -454,27 +454,6 @@ export function skillRows(f: Fight, who: Who | null, span: Span, whole: boolean)
   const all = rows.reduce((s, r) => s + r.dmg, 0)
   if (all) for (const r of rows) r.share = r.dmg / all
   return rows.sort((x, y) => y.dmg - x.dmg)
-}
-
-export interface RotationLane {
-  name: string
-  ids: number[]
-  times: number[]
-}
-
-/** One lane per skill `who` used: those that did damage in their order of damage, then the rest by name. */
-export function rotation(who: Who): RotationLane[] {
-  const byName = new Map<string, number[]>()
-  for (const u of who.uses) {
-    const l = byName.get(u.name)
-    if (l) l.push(u.t)
-    else byName.set(u.name, [u.t])
-  }
-  const order = new Map(who.skills.map((g, i) => [g.name, i]))
-  const idsOf = new Map(who.skills.map((g) => [g.name, g.ids]))
-  return [...byName]
-    .sort(([x], [y]) => (order.get(x) ?? Infinity) - (order.get(y) ?? Infinity) || x.localeCompare(y))
-    .map(([name, times]) => ({ name, ids: idsOf.get(name) ?? [], times }))
 }
 
 /** The same trailing rate as the live cards, up to this replay cursor. */

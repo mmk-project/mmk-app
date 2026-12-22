@@ -10,7 +10,7 @@
 
 1. 在 64 位元 Windows 10／11 安裝 [Npcap][npcap]，連網執行 [MMK.exe][release]。
 2. 進入遊戲，確認左下角顯示「擷取中」。
-3. 進副本攻擊敵人，開啟 **傷害統計**。
+3. 進副本攻擊敵人，開啟 **即時戰鬥**。
 
 <table>
   <thead><tr><th width="86">功能</th><th>操作路徑</th></tr></thead>

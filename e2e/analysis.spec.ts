@@ -80,8 +80,7 @@ for (const id of [BOSS, EFFECTS]) {
     await checkPage(page, 'trend')
 
     await checkSkills(page, 'skills on trend')
-    await tab(page, L('analysis.timeline'))
-    await checkPage(page, 'timeline')
+    await expect(page.getByRole('tab')).toHaveCount(2)
     await tab(page, L('analysis.hitsTab'))
     await checkPage(page, L('analysis.hitsTab'))
     // The biggest hit is picked at first, and what came before it listed.
@@ -245,7 +244,7 @@ test(`fight ${EFFECTS}: a shatter lists the hits whose stacks it used, and the c
   await expect.poll(async () => Buffer.compare(await c.screenshot(), before)).not.toBe(0)
   await checkPage(page, 'hits zoomed up and down')
   // The same stretch on the other time charts; the button zooms all back out, the damage too.
-  await tab(page, L('analysis.timeline'))
+  await tab(page, L('analysis.trend'))
   await expect(reset).toBeVisible()
   await reset.click()
   await expect(reset).toHaveCount(0)
@@ -363,10 +362,10 @@ test('hit navigation uses sequence for equal times and stops at both ends', asyn
 test('trend combines the roster, skills and six metrics with five lines', async ({page}) => {
   await withRates(page)
   await toAnalysis(page)
-  await expect(page.getByRole('tab')).toHaveText(['走勢', '逐擊分析', '時間軸'], {timeout: 2000})
+  await expect(page.getByRole('tab')).toHaveText(['走勢', '逐擊分析'], {timeout: 2000})
   await expect(page.locator('main .card-head')).toHaveCount(1)
   await expect(page.locator('main .card-head + [data-skills]')).toBeVisible()
-  await expect(page.locator('[role=tab] svg')).toHaveCount(3)
+  await expect(page.locator('[role=tab] svg')).toHaveCount(2)
   const active = page.getByRole('tab', { selected: true })
   await expect(active).toHaveCSS('box-shadow', /inset.*-2px|-2px.*inset/)
   await expect(active).toHaveCSS('border-radius', '0px')
