@@ -25,7 +25,9 @@
 }
 /* Share spare width on one row. Once the 7-unit icons wrap, keep one gap for every row. */
 .combat-target [data-effects] {
-  column-gap: max(var(--spacing), (100% - var(--effect-count) * 7 * var(--spacing)) / (var(--effect-count) + 1));
+  --effect-size: calc(7 * var(--spacing));
+  grid-template-columns: repeat(auto-fit, var(--effect-size));
+  column-gap: max(var(--spacing), (100% - var(--effect-count) * var(--effect-size)) / (var(--effect-count) + 1));
 }
 /* The portalled tooltip's positioning box must also let clicks and scrolling through. */
 [data-reka-popper-content-wrapper]:has(> .target-effect-tip) { pointer-events: none; }

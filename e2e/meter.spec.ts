@@ -244,16 +244,19 @@ test('target card stays put and floats the active effect above a scrollable list
   await expect(card.getByRole('button')).toHaveCount(2)
   await expect(icon).toHaveAccessibleName('Poison')
   const checkSpread = async () => {
-    const { centred, gaps } = await card.locator('[data-effects]').evaluate(list => {
+    const { centred, aligned, gaps } = await card.locator('[data-effects]').evaluate(list => {
       const rects = Array.from(list.querySelectorAll('button'), b => b.getBoundingClientRect())
       const centre = list.getBoundingClientRect().left + list.clientWidth / 2
       const rows = [...new Set(rects.map(r => r.top))].map(y => rects.filter(r => r.top === y))
+      const first = rows[0]!
       return {
-        centred: rows.every(row => Math.abs((row[0]!.left + row[row.length - 1]!.right) / 2 - centre) < 1),
+        centred: Math.abs((first[0]!.left + first[first.length - 1]!.right) / 2 - centre) < 1,
+        aligned: rows.every(row => Math.abs(row[0]!.left - first[0]!.left) < 1),
         gaps: rows.flatMap(row => row.slice(1).map((r, i) => r.left - row[i]!.right)),
       }
     })
     expect(centred).toBe(true)
+    expect(aligned).toBe(true)
     if (gaps.length > 1) expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(1)
   }
   await checkSpread()

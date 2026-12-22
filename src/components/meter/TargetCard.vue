@@ -69,7 +69,7 @@ const percent = computed(() => {
           <div h-full bg-accent rounded-full :style="{ width: Math.min(100, percent) + '%' }"></div>
         </div>
       </div>
-      <div v-if="effects.length" :key="target.id" data-effects flex flex-wrap content-start justify-center gap-y-1 min-h-0 overflow-y-auto
+      <div v-if="effects.length" :key="target.id" data-effects grid content-start justify-center gap-y-1 min-h-0 overflow-y-auto
         :style="{ '--effect-count': effects.length }">
         <TooltipProvider :delay-duration="0" disable-hoverable-content disable-closing-trigger>
           <TooltipRoot v-for="{ instance, key, timer } in effects" :key="instance" :open="tooltip === instance"
