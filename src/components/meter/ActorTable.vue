@@ -69,10 +69,10 @@ const COL = {
 </script>
 
 <template>
-  <div class="card @container" relative overflow-hidden>
-    <!-- The header stays on top while the rows scroll; its own table, so the columns are fixed widths. -->
-    <table ref="table" :aria-label="[t('meter.damageRanking'), count].join(' ')" block overflow-auto w-full text-xs class="ranking-scroll border-separate border-spacing-0">
-      <thead sticky top-0 z-1 table w-full table-fixed bg-panel>
+  <div class="card @container ranking-scroll" relative overflow-auto box-content>
+    <!-- One column grid for the sticky header and body, including when the scrollbar disappears. -->
+    <table ref="table" :aria-label="[t('meter.damageRanking'), count].join(' ')" w-full table-fixed text-xs class="border-separate border-spacing-0">
+      <thead sticky top-0 z-1 bg-panel>
         <tr text-muted text-left>
           <th :class="[TH, COL.rank]" :style="widths.rank" data-col="rank">#</th>
           <th :class="TH">{{ t('common.characterDamage') }}</th>
@@ -83,7 +83,7 @@ const COL = {
           <th :class="[TH, COL.max, 'text-right']" :style="widths.max" data-col="max">{{ t('common.max') }}</th>
         </tr>
       </thead>
-      <tbody table w-full table-fixed>
+      <tbody>
         <tr
           v-for="r in rows"
           :key="r.id"
