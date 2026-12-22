@@ -30,7 +30,9 @@ const panel = inject(PANEL)!
   >
     <Icon name="grip" :size="14" text-muted pointer-events-none />
     <span flex-1 text-xs text-muted pointer-events-none>{{ t('common.dragMove') }}</span>
-    <button type="button" class="btn" h-6 px-2 text-xs data-overlay-pin @pointerdown.stop @click="$emit('pin')">
+    <button type="button" class="btn" h-6 px-2 text-xs data-overlay-pin
+      :style="{ transform: 'translateX(' + panel.pinShift.value + 'px)', visibility: panel.hidePin.value ? 'hidden' : undefined }"
+      @pointerdown.stop @click="$emit('pin')">
       <Icon name="pin" :size="12" />
       {{ t('common.pin') }}
     </button>
