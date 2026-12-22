@@ -16,9 +16,9 @@ async function send(page: Page, n: Partial<Notification> = {}) {
       id: 9,
       kind: 'altering',
       at,
-      character: '冒險家',
+      character: '',
       title: '加工完成：皮革',
-      body: '冒險家・皮革加工',
+      body: '皮革加工',
       quiet: false,
       channels: ['app', 'remote'],
       failed: [],
@@ -34,6 +34,10 @@ test('the bell counts what is new, and opening it lists what was sent and what i
   await bell(page).click()
   const list = page.locator('[data-notify-list]')
   await expect(list.getByText(L('notice.altering.done', { item: '精鐵錠' }))).toBeVisible()
+  await expect(list.locator('li', { hasText: '精鐵錠' })).not.toContainText('冒險家')
+  const upcoming = list.locator('li', { hasText: L('notice.altering.done', { item: '皮革' }) })
+  await expect(upcoming).toContainText('皮革加工')
+  await expect(upcoming).not.toContainText('冒險家')
   await expect(list.getByText(L('notify.upcomingNotifications'))).toBeVisible()
   await expect(list.getByText(L('notice.weekly.title'))).toBeVisible()
   // Limited per account: told for the account, not a character, sent and to come.
@@ -54,6 +58,7 @@ test('a notice pops up as it comes, and goes into the list', async ({ page }) =>
   await send(page)
   const toast = page.locator('[data-notify-toast]')
   // shortcut-ok(A2): an item's name from the test data, not a UI text.
+  await expect(toast).not.toContainText('冒險家')
   await expect(toast).toContainText(L('notice.altering.done', { item: '皮革' }))
   await expect(bell(page)).toHaveAccessibleName(L('notify.unreadTitle', { n: 5 }))
   await toast.getByRole('button', { name: L('common.close') }).click()

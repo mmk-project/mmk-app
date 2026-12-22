@@ -509,10 +509,10 @@ export default {
 
   // notice
   'notice.altering.done': '加工完了：{item}',
-  'notice.altering.place': '{who}・{facility}',
+  'notice.altering.remaining': '{left}後',
   'notice.altering.soon': 'まもなく加工完了：{item}',
   'notice.altering.soonBody': '{place}・{left}後',
-  'notice.alteringAll.detail': '{who}・全{count}件、最後は{item}',
+  'notice.alteringAll.detail': '全{count}件、最後は{item}',
   'notice.alteringAll.done': '加工すべて完了：{what}',
   'notice.alteringAll.soon': 'まもなく加工すべて完了：{what}',
   'notice.alteringAll.soonBody': '{detail}・{left}後',

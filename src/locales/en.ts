@@ -510,10 +510,10 @@ export default {
 
   // notice
   'notice.altering.done': 'Processing done: {item}',
-  'notice.altering.place': '{who} · {facility}',
+  'notice.altering.remaining': 'in {left}',
   'notice.altering.soon': 'Processing almost done: {item}',
   'notice.altering.soonBody': '{place} · in {left}',
-  'notice.alteringAll.detail': '{who} · {count} in all, the last {item}',
+  'notice.alteringAll.detail': '{count} in all, the last {item}',
   'notice.alteringAll.done': 'All processing done: {what}',
   'notice.alteringAll.soon': 'All processing almost done: {what}',
   'notice.alteringAll.soonBody': '{detail} · in {left}',

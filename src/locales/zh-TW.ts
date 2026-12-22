@@ -498,10 +498,10 @@ const zhTW = {
 
   // notice
   'notice.altering.done': '加工完成：{item}',
-  'notice.altering.place': '{who}・{facility}',
+  'notice.altering.remaining': '{left}後',
   'notice.altering.soon': '加工即將完成：{item}',
   'notice.altering.soonBody': '{place}・{left}後',
-  'notice.alteringAll.detail': '{who}・共 {count} 件，最後是{item}',
+  'notice.alteringAll.detail': '共 {count} 件，最後是{item}',
   'notice.alteringAll.done': '加工全部完成：{what}',
   'notice.alteringAll.soon': '加工即將全部完成：{what}',
   'notice.alteringAll.soonBody': '{detail}・{left}後',

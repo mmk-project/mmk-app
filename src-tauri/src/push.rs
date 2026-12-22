@@ -870,10 +870,17 @@ pub(crate) mod tests {
             _: &HashMap<String, Device>,
             targets: Option<&[String]>,
         ) -> Result<(), Undelivered> {
-            deliver_to(&self.0, n, targets, |_, _| {
-                r#"{"title":"processing12","body":"done"}"#.into()
+            deliver_to(&self.0, n, targets, |_, json| {
+                let n: Notice = serde_json::from_str(json).unwrap();
+                serde_json::to_string(&n.shown(crate::config::Language::ZhTw)).unwrap()
             })
         }
+    }
+
+    fn check_processing_message(payload: &[u8]) {
+        let message: serde_json::Value = serde_json::from_slice(payload).unwrap();
+        assert_eq!(message["title"], "加工完成：鐵錠");
+        assert_eq!(message["body"], "金屬加工");
     }
 
     pub(crate) fn local_subscriptions(
@@ -895,7 +902,7 @@ pub(crate) mod tests {
             for (mut phone, rx) in checks {
                 let (_, body) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
                 let payload = phone.open(&body);
-                assert!(String::from_utf8(payload).unwrap().contains("processing12"));
+                check_processing_message(&payload);
             }
         })
     }
@@ -915,11 +922,7 @@ pub(crate) mod tests {
         );
         (LocalPush(push), move || {
             let (_, body) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-            assert!(
-                String::from_utf8(phone.open(&body))
-                    .unwrap()
-                    .contains("processing12")
-            );
+            check_processing_message(&phone.open(&body));
         })
     }
 

@@ -269,6 +269,10 @@ pub enum Subject {
 }
 
 impl Subject {
+    fn is_processing(&self) -> bool {
+        matches!(self, Self::Altering { .. } | Self::AlteringAll { .. })
+    }
+
     pub fn kind(&self) -> NoticeKind {
         match self {
             Self::Altering { .. } | Self::Test => NoticeKind::Altering,
@@ -366,12 +370,12 @@ fn altering(
         let Some(a) = &r.altering else { continue };
         let entry = latest
             .entry(crate::profile::account_of(id))
-            .or_insert((r.board_time(), c, a));
+            .or_insert((r.board_time(), a));
         if r.board_time() > entry.0 {
-            *entry = (r.board_time(), c, a);
+            *entry = (r.board_time(), a);
         }
     }
-    for (account, (_, c, a)) in latest {
+    for (account, (_, a)) in latest {
         let profile = crate::profile::key(region, account);
         for q in &a.queues {
             let facility = names
@@ -398,7 +402,7 @@ fn altering(
                     ),
                     at: last.end - lead,
                     until: last.end + LATE,
-                    character: c.name.clone(),
+                    character: String::new(),
                     subject: Subject::AlteringAll {
                         item: item_of(last.item),
                         facility: facility.clone(),
@@ -428,7 +432,7 @@ fn altering(
                     key,
                     at: w.end - lead,
                     until: w.end + LATE,
-                    character: c.name.clone(),
+                    character: String::new(),
                     subject: Subject::Altering {
                         item: item_of(w.item),
                         facility: facility.clone(),
@@ -759,29 +763,22 @@ pub fn words(s: &Subject, character: &str, at: f64, lang: Language) -> (String, 
             end,
         } => {
             let soon = *end - at >= 60.0;
-            let place = if facility.is_empty() {
-                who.to_string()
-            } else {
-                text(
-                    lang,
-                    "notice.altering.place",
-                    &[("who", who), ("facility", facility)],
-                )
-            };
             let item = named(item, lang);
             let item = [("item", item.as_str())];
             if soon {
                 let left = duration(*end - at, lang);
-                (
-                    text(lang, "notice.altering.soon", &item),
+                let body = if facility.is_empty() {
+                    text(lang, "notice.altering.remaining", &[("left", &left)])
+                } else {
                     text(
                         lang,
                         "notice.altering.soonBody",
-                        &[("place", &place), ("left", &left)],
-                    ),
-                )
+                        &[("place", facility), ("left", &left)],
+                    )
+                };
+                (text(lang, "notice.altering.soon", &item), body)
             } else {
-                (text(lang, "notice.altering.done", &item), place)
+                (text(lang, "notice.altering.done", &item), facility.clone())
             }
         }
         Subject::AlteringAll {
@@ -797,7 +794,7 @@ pub fn words(s: &Subject, character: &str, at: f64, lang: Language) -> (String, 
             let detail = text(
                 lang,
                 "notice.alteringAll.detail",
-                &[("who", who), ("count", &count.to_string()), ("item", &item)],
+                &[("count", &count.to_string()), ("item", &item)],
             );
             if soon {
                 let left = duration(*end - at, lang);
@@ -900,7 +897,12 @@ impl Notice {
             id: self.id,
             kind: self.subject.kind(),
             at: self.at,
-            character: self.character.clone(),
+            // Saved notifications may still name the last character that sent the board.
+            character: if self.subject.is_processing() {
+                String::new()
+            } else {
+                self.character.clone()
+            },
             title,
             body,
             quiet: self.quiet,
@@ -1015,10 +1017,7 @@ impl Store {
         if self.sent.contains_key(&p.key) {
             return true;
         }
-        if !matches!(
-            p.subject,
-            Subject::Altering { .. } | Subject::AlteringAll { .. }
-        ) {
+        if !p.subject.is_processing() {
             return false;
         }
         // End times reconstructed on reconnect can cross a second boundary.
@@ -1571,7 +1570,60 @@ mod tests {
         };
         let (title, body) = words(&all, "甲", NOW, Language::En);
         assert_eq!(title, "All processing done: (name unknown)");
-        assert_eq!(body, "甲 · 2 in all, the last (name unknown)");
+        assert_eq!(body, "2 in all, the last (name unknown)");
+    }
+
+    #[test]
+    fn shared_processing_never_displays_a_character_even_in_old_notices() {
+        for lead in [0, 5] {
+            let jobs = plan(
+                "tw",
+                &metal(&[NOW + 600., NOW + 1200.]),
+                &names(),
+                None,
+                &only_altering(Some(lead), Some(lead)),
+                NOW,
+            );
+            assert_eq!(jobs.len(), 2);
+            for job in jobs {
+                assert!(job.character.is_empty());
+                for lang in [Language::ZhTw, Language::Ja, Language::En] {
+                    let pending = job.shown(lang);
+                    assert!(pending.character.is_empty());
+                    let mut old = Notice {
+                        id: 1,
+                        at: job.at,
+                        character: "舊角色".into(),
+                        subject: job.subject.clone(),
+                        quiet: false,
+                        channels: vec![Channel::Push],
+                        until: job.until,
+                        failed: vec![],
+                    };
+                    let shown = old.shown(lang);
+                    assert!(shown.character.is_empty());
+                    assert_eq!(shown.title, pending.title);
+                    assert_eq!(shown.body, pending.body);
+                    assert!(!shown.body.contains("舊角色"));
+                    assert!(shown.title.contains("鐵錠") || shown.body.contains("鐵錠"));
+                    assert!(shown.title.contains("金屬加工") || shown.body.contains("金屬加工"));
+                    match &mut old.subject {
+                        Subject::Altering { facility, .. }
+                        | Subject::AlteringAll { facility, .. } => facility.clear(),
+                        _ => unreachable!(),
+                    }
+                    let body = old.shown(lang).body;
+                    assert!(!body.contains("舊角色"));
+                    assert!(!body.trim_start().starts_with(['・', '·']));
+                    if lead > 0 {
+                        assert!(body.contains('5'));
+                    }
+                }
+            }
+        }
+        let other = planned("daily", NOW, NOW + 60.).shown(Language::ZhTw);
+        assert_eq!(other.character, "甲");
+        assert!(other.body.contains("甲"));
     }
 
     #[test]
@@ -1611,7 +1663,7 @@ mod tests {
         assert_eq!(plan[0].at, NOW + 600.0);
         assert_eq!(
             words(&plan[0].subject, "甲", plan[0].at, Language::ZhTw),
-            ("加工完成：鐵錠".into(), "甲・金屬加工".into())
+            ("加工完成：鐵錠".into(), "金屬加工".into())
         );
         // Told ten minutes ahead.
         let early = NotifyConfig {
@@ -1828,7 +1880,7 @@ mod tests {
             words(&both[2].subject, "甲", both[2].at, Language::ZhTw),
             (
                 "加工全部完成：金屬加工".into(),
-                "甲・共 3 件，最後是鐵錠".into()
+                "共 3 件，最後是鐵錠".into()
             )
         );
         assert_eq!(both[2].subject.kind(), NoticeKind::AlteringAll);

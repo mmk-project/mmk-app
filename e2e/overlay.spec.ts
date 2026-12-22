@@ -23,9 +23,9 @@ const send = (page: Page, title: string) =>
       id: 0,
       kind: 'altering',
       at: Date.now() / 1000,
-      character: '冒險家',
+      character: '',
       title,
-      body: '冒險家・皮革加工',
+      body: '皮革加工',
       quiet: false,
       channels: ['overlay'],
       failed: [],
@@ -51,6 +51,8 @@ test('the notices panel: placed by its handle, pinned, then only the notices', a
   await send(page, L('notice.daily.title'))
   const toasts = panel.locator('[data-overlay-toast]')
   await expect(toasts).toHaveCount(2)
+  await expect(toasts.filter({ hasText: '加工完成：皮革' })).toContainText('皮革加工')
+  await expect(toasts.filter({ hasText: '加工完成：皮革' })).not.toContainText('冒險家')
   await expect(panel.locator('[data-overlay-sample]')).toHaveCount(0)
   await toasts
     .first()
@@ -311,10 +313,12 @@ test('anchors14 converts once and restores the signed distances after resizing, 
   const saved = () => page.evaluate(() => (window as unknown as W).__overlayPlaced ?? [])
   await ready(page)
   await expect(handle).toBeVisible()
-  await set({ relX: 0.75, relY: 0.8, refH: 800, scale: 100 })
+  // refH is in device pixels. Start at 100% on high-DPI screens too.
+  const refH = await page.evaluate(() => Math.round(window.innerHeight * devicePixelRatio))
+  await set({ relX: 0.75, relY: 0.8, refH, scale: 100 })
   await expect.poll(saved).toHaveLength(1)
   const anchor = (await saved())[0]!
-  expect(anchor).toMatchObject({ right: true, bottom: true, pinned: false, refH: 800 })
+  expect(anchor).toMatchObject({ right: true, bottom: true, pinned: false, refH })
   expect(anchor.relX).toBeLessThan(0)
   const start = await box()
   expect(start.x).toBeCloseTo(750, 0)

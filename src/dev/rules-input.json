@@ -375,6 +375,7 @@
               "queues": [
                 {
                   "facility": "metal",
+                  "capacity": 6,
                   "works": [
                     {
                       "item": 1,
@@ -395,6 +396,7 @@
                 },
                 {
                   "facility": "wood",
+                  "capacity": 6,
                   "works": [
                     {
                       "item": 4,
@@ -435,10 +437,12 @@
                 },
                 {
                   "facility": "cloth",
+                  "capacity": 6,
                   "works": []
                 },
                 {
                   "facility": "leather",
+                  "capacity": 6,
                   "works": [
                     {
                       "item": 3,
@@ -474,10 +478,12 @@
                 },
                 {
                   "facility": "medicine",
+                  "capacity": 6,
                   "works": []
                 },
                 {
                   "facility": "food",
+                  "capacity": 6,
                   "works": []
                 }
               ]
@@ -990,6 +996,7 @@
               "queues": [
                 {
                   "facility": "metal",
+                  "capacity": 6,
                   "works": [
                     {
                       "item": 1,
@@ -1010,6 +1017,7 @@
                 },
                 {
                   "facility": "wood",
+                  "capacity": 6,
                   "works": [
                     {
                       "item": 4,
@@ -1050,10 +1058,12 @@
                 },
                 {
                   "facility": "cloth",
+                  "capacity": 6,
                   "works": []
                 },
                 {
                   "facility": "leather",
+                  "capacity": 6,
                   "works": [
                     {
                       "item": 3,
@@ -1089,10 +1099,12 @@
                 },
                 {
                   "facility": "medicine",
+                  "capacity": 6,
                   "works": []
                 },
                 {
                   "facility": "food",
+                  "capacity": 6,
                   "works": []
                 }
               ]
@@ -1475,6 +1487,7 @@
               "queues": [
                 {
                   "facility": "metal",
+                  "capacity": 6,
                   "works": [
                     {
                       "item": 1,
@@ -1495,6 +1508,7 @@
                 },
                 {
                   "facility": "wood",
+                  "capacity": 6,
                   "works": [
                     {
                       "item": 4,
@@ -1535,10 +1549,12 @@
                 },
                 {
                   "facility": "cloth",
+                  "capacity": 6,
                   "works": []
                 },
                 {
                   "facility": "leather",
+                  "capacity": 6,
                   "works": [
                     {
                       "item": 3,
@@ -1574,10 +1590,12 @@
                 },
                 {
                   "facility": "medicine",
+                  "capacity": 6,
                   "works": []
                 },
                 {
                   "facility": "food",
+                  "capacity": 6,
                   "works": []
                 }
               ]

@@ -8,6 +8,12 @@ import Icon from '@/components/Icon.vue'
 import { t } from '@/lib/i18n'
 import { ago, channelNames, upcomingAt } from '@/lib/notify'
 import { useNotifyStore } from '@/stores/notify'
+import type { Notification } from '@/types'
+
+function upcomingLabel(n: Notification) {
+  const processing = n.kind === 'altering' || n.kind === 'alteringAll'
+  return (processing ? n.body : n.character) || t('common.accountWide')
+}
 
 const notify = useNotifyStore()
 const router = useRouter()
@@ -90,7 +96,9 @@ function settings() {
             <ul pb-1>
               <li v-for="(n, i) in notify.upcoming" :key="i" flex items-baseline gap-2 px-3 py-1 text-xs>
                 <time w-20 shrink-0 font-mono text-muted>{{ upcomingAt(n.at, now) }}</time>
-                <span min-w-0 flex-1 truncate :title="`${n.title}${t('common.sep')}${n.body}`">{{ n.title }}<span text-muted>{{ t('common.sep') }}{{ n.character || t('common.accountWide') }}</span></span>
+                <span min-w-0 flex-1 truncate :title="n.body ? n.title + t('common.sep') + n.body : n.title">
+                  {{ n.title }}<span text-muted>{{ t('common.sep') }}{{ upcomingLabel(n) }}</span>
+                </span>
               </li>
             </ul>
           </template>
