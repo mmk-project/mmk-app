@@ -32,3 +32,36 @@ test('saved progress stays covered until this run receives the matching data', a
   await page.evaluate(() => (location.hash = '#/settings'))
   await expect(waiting).toHaveCount(0)
 })
+
+test('an empty combat view waits until the first real update, then clearing a target keeps the page open', async ({ page }) => {
+  await open(page)
+  await page.evaluate(() => (location.hash = '#/character'))
+  await expect(page.locator('[data-level]')).toBeVisible()
+  await page.evaluate(() => {
+    const w = window as unknown as { __fixtureEmit: (event: string, value: unknown) => void }
+    w.__fixtureEmit('character', { id: '1', level: null, equipmentKnown: false })
+    w.__fixtureEmit('status', { state: 'live', received: {}, warnings: [] })
+  })
+  const mask = page.locator('[data-waiting]')
+  await expect(mask).toBeVisible()
+  await page.evaluate(() => (location.hash = '#/'))
+  const target = page.getByTestId('current-target')
+  const send = (locked: boolean) =>
+    page.evaluate((locked) => {
+      const w = window as unknown as { __fixtureEmit: (event: string, value: unknown) => void }
+      w.__fixtureEmit('meter', {
+        id: 100, stream: 3, start: 0, duration: 0, hits: 0, total: 0, step: 1, actors: [], timeline: [],
+        hitTimeline: [], breaks: [], actorCount: 0, crits: 0, dps: 0, breaksLeftOut: 0, zone: null,
+        target: locked ? { id: '1', name: 'Target', effects: [] } : undefined,
+      })
+    }, locked)
+  await send(false)
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+  await expect(mask).toBeVisible()
+  await send(true)
+  await expect(target).toContainText('Target')
+  await send(false)
+  await expect(target).toBeVisible()
+  await expect(target).not.toContainText('Target')
+  await expect(mask).toHaveCount(0)
+})

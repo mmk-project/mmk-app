@@ -14,6 +14,8 @@ import type { ActorView, FightSummary, MeterView } from '@/types'
 export const useMeterStore = defineStore('meter', () => {
   const prefs = usePrefsStore()
   const live = shallowRef<MeterView | null>(null)
+  // An empty startup snapshot is common. Clearing a target after an update must keep the page open.
+  const receivedCombat = ref(false)
   const snapshot = shallowRef<MeterView | null>(null)
   /** null = follow live */
   const viewingId = ref<number | null>(null)
@@ -95,6 +97,7 @@ export const useMeterStore = defineStore('meter', () => {
   const join = (t: Tail): MeterView | null => receiver.take(t)
   /** Show a live view (one `join` returned). */
   function setLive(v: MeterView) {
+    if (v.hits || v.target) receivedCombat.value = true
     live.value = v
     if (v.hits) upsertCurrent(v)
   }
@@ -113,5 +116,5 @@ export const useMeterStore = defineStore('meter', () => {
     }
   }
 
-  return { live, view, actors, listed, colorOf, me, viewingId, history, current, selected, isSelf, selectedActor, follow, show, join, setLive, refresh, replay, togglePlay: clock.togglePlay, setSpeed, seek: clock.seek }
+  return { live, receivedCombat, view, actors, listed, colorOf, me, viewingId, history, current, selected, isSelf, selectedActor, follow, show, join, setLive, refresh, replay, togglePlay: clock.togglePlay, setSpeed, seek: clock.seek }
 })

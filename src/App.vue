@@ -32,6 +32,8 @@ const meter = useMeterStore()
 // A saved snapshot alone cannot tell us what is current. Keep navigation and saved history available.
 const waiting = computed(() => {
   const got = app.status.received
+  const current = character.now
+  const hasCharacter = current?.equipmentKnown || current?.level != null || (current?.id && got?.inventory)
   switch (route.name) {
     case 'progress':
       return !got?.missions
@@ -44,10 +46,10 @@ const waiting = computed(() => {
     case 'altering':
       return !got?.altering
     case 'character':
-      return !character.now?.id || (!character.now.equipmentKnown && !got?.inventory)
+      return !hasCharacter
     case 'meter':
     case 'analysis':
-      return meter.viewingId === null && !meter.live?.hits && !meter.live?.target
+      return meter.viewingId === null && !hasCharacter && !meter.receivedCombat
     default:
       return false
   }
