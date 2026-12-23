@@ -76,7 +76,7 @@ const C = 2 * Math.PI * R
         data-left
         >{{ work.done ? t('altering.ready') : clock(work.making ? work.left : work.duration) }}</span
       >
-      <span v-else-if="!unknown" text-muted>—</span>
+      <span v-else-if="!unknown" class="text-muted opacity-70">{{ clock(0) }}</span>
     </span>
     <slot />
   </li>

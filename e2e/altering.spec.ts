@@ -53,8 +53,15 @@ test('altering: each work with how far it is and the time it has left', async ({
   ])
   await expect(idle.locator('[data-empty-slot]')).toHaveCount(18)
   await expect(idle.locator('[data-count], [data-work]')).toHaveCount(0)
-  await expect(idle.locator('[data-total]')).toHaveText(Array(3).fill('—'))
-  await expect(idle.locator('[data-empty-slot] [data-time]')).toHaveText(Array(18).fill('—'))
+  await expect(idle.locator('[data-total]')).toHaveText(Array(3).fill('0:00:00'))
+  await expect(idle.locator('[data-empty-slot] [data-time]')).toHaveText(Array(18).fill('0:00:00'))
+  const emptyTimer = idle.locator('[data-empty-slot] [data-time] > span').first()
+  const gray = await metal.locator('[data-making]').evaluate((el) => getComputedStyle(el).color)
+  await expect(emptyTimer).toHaveCSS('color', gray)
+  await expect(idle.locator('[data-total]').first()).toHaveCSS('color', gray)
+  await expect(emptyTimer).toHaveCSS('opacity', '0.7')
+  await expect(idle.locator('[data-total]').first()).toHaveCSS('opacity', '0.7')
+  await expect(metal.locator('[data-total]')).toHaveCSS('opacity', '1')
 
   // Only the work being made counts down; the one waiting its turn shows its own length (2 h, not counting the hour
   // left of the one before it) and stays put; the facility's time left in all counts down too.
@@ -236,7 +243,7 @@ test('all stations and rings fit without clipping, including short windows and l
   await expect(groups.locator('[data-left], [data-ring] [stroke-dasharray]')).toHaveCount(0)
   await processing(page, [0, 0, 0, 0, 1, 0])
   await expect(groups.locator('[data-count]')).toHaveCount(0)
-  await expect(groups.locator('[data-total]')).toHaveText(Array(6).fill('—'))
+  await expect(groups.locator('[data-total]')).toHaveText(Array(6).fill('0:00:00'))
   await expect(groups.locator('[data-left]')).toHaveText(L('altering.ready'))
   await processing(page, [0, 0, 0, 0, 6, 0], null)
   await expect(groups.locator('[data-work]')).toHaveCount(6)

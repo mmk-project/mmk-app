@@ -79,8 +79,8 @@ const updated = computed(() => {
               <IconOrSlot :src="facilityIcon(f.facility)" shrink-0 object-contain data-facility-icon />
               <b flex-1 min-w-0 v-fit>{{ facilityName(f.facility) }}</b>
               <span v-if="latest && f.capacity == null" text-muted data-unknown>{{ t('altering.unknownSlots') }}</span>
-              <span shrink-0 font-semibold tabular-nums :class="f.left > 0 ? 'text-accent' : 'text-muted'" data-total>
-                {{ f.left > 0 ? clock(f.left) : '—' }}
+              <span shrink-0 font-semibold tabular-nums :class="f.left > 0 ? 'text-accent' : 'text-muted opacity-70'" data-total>
+                {{ clock(f.left) }}
               </span>
             </header>
             <ul flex-1 min-h-0 grid justify-center>
@@ -152,7 +152,7 @@ header {
   column-gap: clamp(4px, var(--free-gap), var(--slot-width) * 0.35);
   padding: 0 min(1.25cqw, 0.5rem) min(3cqh, 0.5rem);
 }
-[data-facility] :deep([data-left]) {
+[data-facility] :deep([data-time] > span) {
   line-height: 1.2;
 }
 </style>
