@@ -453,16 +453,28 @@ test('trend adapts to the content boundary and portrait tablet, with independent
   await open(page, { fights:[BOSS] })
   await show(page, BOSS)
   await toAnalysis(page)
-  const extra = await page.locator('main').evaluate(el => innerWidth - el.clientWidth + parseFloat(getComputedStyle(el).paddingInlineStart) * 2)
-  for(const [width,height,side] of [[extra+703,600,false],[extra+704,600,true],[768,1024,false],[1024,768,true]] as const) {
-    await page.setViewportSize({width,height})
+  const contentWidth = () => page.locator('main').evaluate(el => {
+    const style = getComputedStyle(el)
+    return el.clientWidth - parseFloat(style.paddingInlineStart) - parseFloat(style.paddingInlineEnd)
+  })
+  const extra = page.viewportSize()!.width - await contentWidth()
+  // At 600px high a vertical scrollbar can take space from the container. Check both exact widths at 720px.
+  for (const [width, height, side] of [
+    [extra + 703, 600], [extra + 704, 600],
+    [extra + 703, 720, false], [extra + 704, 720, true],
+    [768, 1024, false], [1024, 768, true],
+  ] as const) {
+    await page.setViewportSize({ width, height })
     await settle(page)
+    const content = await contentWidth()
+    if (height === 720) expect(content).toBe(width - extra)
+    const sideBySide = side ?? content >= 704
     const plot = (await page.locator('[data-trend]').boundingBox())!
     const rank = page.locator('[data-ranking]')
     const skills = page.locator('[data-skills]')
     const r = (await rank.boundingBox())!
     const s = (await skills.boundingBox())!
-    expect(side ? plot.x >= r.x + r.width : plot.y + plot.height <= r.y).toBe(true)
+    expect(sideBySide ? plot.x >= r.x + r.width : plot.y + plot.height <= r.y).toBe(true)
     expect(s.y).toBeGreaterThanOrEqual(r.y + r.height)
     expect(Math.min(plot.height, r.height, s.height)).toBeGreaterThan(45)
     await rank.evaluate(el => el.scrollTop = 30)

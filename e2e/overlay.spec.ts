@@ -227,7 +227,7 @@ for (const widget of ['notice', 'meter', 'minimap', 'altering'] as const) {
     await expect.poll(y).toBeCloseTo(before,0)
     await page.setViewportSize({width:1024,height:600})
     await expect.poll(y).toBeCloseTo(600,0)
-    await expect.poll(async () => (await hits(page))[0].some(([x,y,w,h]) => y!+h! > 599 && y! >= 0)).toBe(true)
+    await expect.poll(async () => (await hits(page))[0].some(([, y, , h]) => y! + h! > 599 && y! >= 0)).toBe(true)
   })
 }
 

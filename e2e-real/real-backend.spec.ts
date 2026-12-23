@@ -36,7 +36,7 @@ interface Summary {
   current: boolean
 }
 interface Actor {
-  id: number
+  id: string | number
   total: number
   hits: number
   crits: number
@@ -69,7 +69,10 @@ const QUIET_MS = 5_000
 async function call<T>(request: APIRequestContext, cmd: string, args: object = {}): Promise<T> {
   const r = await request.post(`${URL_}/api/${cmd}`, { headers: { 'x-mmk-key': KEY }, data: args })
   expect(r.status(), `/api/${cmd}`).toBe(200)
-  return (await r.json()) as T
+  // Compare 64-bit actor IDs using the original JSON digits. Several can round to the same JS number.
+  return JSON.parse(await r.text(), (key: string, value: unknown, context?: { source?: string }) =>
+    key === 'id' && typeof value === 'number' && !Number.isSafeInteger(value) ? context?.source : value,
+  ) as T
 }
 
 /** The fights once the replay is read: past the time its last packet is due, their sums unchanged for QUIET_MS. A
@@ -137,12 +140,11 @@ test('the page shows the fight it opens on with the backend’s numbers', async 
   expect(views.length, 'the first test read the fights').toBeGreaterThan(0)
   // The key by address once: the page takes it out of the address and keeps it (src/lib/web.ts).
   await page.goto(`${URL_}/?k=${encodeURIComponent(KEY)}`)
-  const amounts = page.locator('td div[h-5] > span')
-  await amounts.first().waitFor({ timeout: 30_000 })
+  const amount = page.locator('main tr[data-amount] [data-actor] > span:last-child').first()
+  await amount.waitFor({ timeout: 30_000 })
   expect(page.url(), 'the key left in the address').not.toContain(KEY)
 
-  // Exact amounts (1,234,567), not short ones (1.2M): the cell is clicked until it is.
-  const amount = amounts.first().locator('xpath=..').locator('> *').last()
+  // Switch to the exact damage amount before comparing it with the backend.
   for (let i = 0; i < 2 && !/\d,\d{3}|^\d{1,3}$/.test(((await amount.textContent()) ?? '').trim()); i++)
     await amount.click()
   const shown = Number(((await amount.textContent()) ?? '').replace(/\D/g, ''))

@@ -5,7 +5,6 @@ import { deflateSync } from 'node:zlib'
 import { test as base, expect, type Locator, type Page } from '@playwright/test'
 import type { Fixture } from '../src/dev/fixture'
 import { timeAxis, valueAxis } from '../src/lib/chart/view'
-import { L } from './text'
 
 /** Fights the tests use (e2e/fixtures/<id>.json): field boss (38–39 players), dungeon parties, one with status effects,
  * one whose hits are worked out (recorded with the attack power and skill grades that needs). */
