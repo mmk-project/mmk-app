@@ -739,7 +739,7 @@ mod version_tests {
         Some((ty.trim(), num))
     }
 
-    /// AimChange, QuestChange, ArbeitJob.instance and processing slots are not fight data.
+    /// Target, quest and processing updates are live data only.
     /// Check both the opening snapshot and the events written during a fight.
     #[test]
     fn live_updates_leave_codec_four_record_bytes_unchanged() {
@@ -782,6 +782,20 @@ mod version_tests {
                     });
                     fights.event(&wire::Event {
                         kind: Some(Kind::AimChange(wire::AimChange { t, target: Some(9) })),
+                    });
+                    fights.event(&wire::Event {
+                        kind: Some(Kind::AlteringChange(wire::AlteringChange {
+                            t,
+                            queue: Some(wire::AlteringQueue {
+                                facility: wire::AlterStation::Medicine as i32,
+                                works: vec![wire::AlteringWork {
+                                    item: 7,
+                                    start: t,
+                                    end: t + 1200.,
+                                }],
+                                capacity: None,
+                            }),
+                        })),
                     });
                     fights.event(&wire::Event {
                         kind: Some(Kind::QuestChange(wire::QuestChange {
@@ -866,7 +880,7 @@ mod version_tests {
     }
     // Live-only fields (quests, processing, targeting and countdowns) also enter the Event-wide
     // fingerprint. The byte comparisons above verify codec 4 stays unchanged.
-    const RECORD_SCHEMA_FNV: &str = "40ff8c5034beecb5";
+    const RECORD_SCHEMA_FNV: &str = "5456c8d8bac2ec1c";
 
     /// The guard above notices what moved C2: `Hit.skill` (5) as 1.21 had it.
     #[test]
