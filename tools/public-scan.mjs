@@ -129,6 +129,13 @@ const scanCommitEmails = (revs, tag) => {
 const SKIP = /\.(png|ico|mp4|ttf|woff2?)$/i
 const git = (...a) => execFileSync('git', a, { encoding: 'utf8', maxBuffer: 1 << 30 })
 
+// A single patch log can exceed Node's string limit. List IDs once and avoid revisiting ancestors in each batch.
+function* commitBatches(scope) {
+  const ids = git('rev-list', scope).split('\n').filter(Boolean)
+  const size = 32
+  for (let i = 0; i < ids.length; i += size) yield ['--no-walk=unsorted', ...ids.slice(i, i + size)]
+}
+
 /** @type {Map<string, {file:string,line:number,text:string}[]>} */
 const hits = new Map()
 const add = (r, file, line, text) => {
@@ -196,10 +203,13 @@ for (const f of git('ls-files', '-z').split('\0').filter(Boolean)) {
 }
 
 if (history) {
-  scanCommitEmails(['HEAD'], 'history') // this checkout's own history: a PR is checked for its commits, other branches by their own PRs
-  // Every line ever added on any ref, with the file it went into.
-  for (const { file, text } of addedLines(git('log', '--all', '-p', '-U0', '--no-color', '--format=commit %h')))
-    if (file && !SKIP.test(file)) scan(`history:${file}`, text, () => 0)
+  // Check identities on this branch and added lines on every ref.
+  for (const batch of commitBatches('HEAD')) scanCommitEmails(batch, 'history')
+  for (const batch of commitBatches('--all')) {
+    const patch = git('log', '-p', '-U0', '--no-color', '--format=commit %h', ...batch)
+    for (const { file, text } of addedLines(patch))
+      if (file && !SKIP.test(file)) scan(`history:${file}`, text, () => 0)
+  }
 }
 
 let failed = 0
