@@ -97,8 +97,7 @@ fn write_e2e_fixtures() {
             "MMK_FIXTURE_IDS names fight {id}, not in MMK_FIXTURE_IN"
         );
     }
-    // The game's names as the UI gets them (`game_names`), for e2e-fixtures.mjs to cut down to those the
-    // fights use.
+    // Keep raw exports private. Use fictional names and remapped keys for browser fixtures.
     match game {
         Some(g) => std::fs::write(
             out.join("names.json"),

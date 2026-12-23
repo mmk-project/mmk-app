@@ -1,6 +1,4 @@
-// The UI on the real backend (e2e-real/): no dev server of its own; the page and its data come from a running MMK's
-// remote view (MMK_REAL_URL), started with a recording by the core's ops/real-backend script. Chromium, one size
-// (a desktop window): this compares numbers, not layout, which e2e/ covers.
+// Compare UI values in Chromium against a running replay at MMK_REAL_URL.
 // `npx playwright test -c playwright.config.real.ts` with the variables named in e2e-real/real-backend.spec.ts.
 import { defineConfig } from '@playwright/test'
 

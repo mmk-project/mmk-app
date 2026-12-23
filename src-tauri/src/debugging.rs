@@ -1,21 +1,11 @@
-//! WebView2 takes extra browser switches from the `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` variable of the process
-//! that hosts it, and whoever started MMK may have set it: `--remote-debugging-port` there (with
-//! `--remote-allow-origins=*`) lets anything on this PC drive the app's pages over DevTools. Unless the
-//! `webview_debugging` setting is on (`MMK_WEBVIEW_DEBUGGING` holds it; off in every build until turned on, ADR 0003),
-//! the whole variable is removed before any WebView starts: the browser reads switches in more spellings than a
-//! filter would know (`-x`, `/x`, any case, quoted), and the app's own switches come from its config, not from there.
-//! With the setting on, it is kept (replays and tests are inspected over DevTools) and the log says so. The setting
-//! is read from the file at that moment, before the app's own loading of it ([`crate::config::early`]).
-//!
-//! Not covered here: WebView2 also reads the same setting from a registry policy
-//! (`Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments`, value named after the exe, HKLM then
-//! HKCU) when no such variable is set.
+//! Remove WebView2 switches before startup unless the user enables WebView debugging.
+//! Remote debugging can expose the UI to other processes. WebView2 may also read
+//! switches from registry policy, which this guard does not change.
 
 /// The variable WebView2 reads its extra switches from.
 pub const VAR: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
 
-/// Whether one switch, as the browser reads it (any of `--`, `-`, `/` in front, any case, maybe quoted), opens the
-/// WebView to another program. For the log only: a release build removes every switch.
+/// Detect debugging switches for logging.
 fn opens(arg: &str) -> bool {
     let a = arg
         .trim_matches(|c| c == '"' || c == '\'')
@@ -36,11 +26,11 @@ pub fn opening(args: &str) -> Vec<&str> {
 /// What became of the variable at start, for the log once it is open.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Debugging {
-    /// Not set, or nothing in it opens the WebView (a debug build).
+    /// No variable or no debugging switches in an allowed value.
     Off,
-    /// Removed (a build made for release); what it held.
+    /// Original value removed when debugging is disabled.
     Removed(String),
-    /// Left on (the `webview_debugging` setting); the switches that open the WebView.
+    /// Debugging switches kept by user preference.
     On(String),
 }
 

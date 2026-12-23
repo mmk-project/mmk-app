@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { refusal } from './gh-guard.mjs'
@@ -18,16 +18,21 @@ const setup = (origin = 'https://github.com/mmk-project/mmk-app.git') => {
   execFileSync('git', ['-C', dir, 'init', '-q'])
   execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', origin])
   const log = join(dir, 'gh.log')
-  const gh = join(dir, 'gh')
-  writeFileSync(gh, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\ncat > /dev/null\n`)
-  chmodSync(gh, 0o755)
+  // Node runs the subcommand as a script on both Windows and Unix.
+  for (const command of ['api', 'pr', 'issue']) {
+    writeFileSync(join(dir, command), `
+      const args = [require('node:path').basename(process.argv[1]), ...process.argv.slice(2)]
+      require('node:fs').appendFileSync('gh.log', args.join(' ') + '\\n')
+      process.stdin.resume()
+    `)
+  }
   const rules = join(dir, 'rules.mjs')
   writeFileSync(rules, 'export const RULES = []\n')
   const env = {
     ...process.env,
-    GH_BIN: gh,
+    GH_BIN: process.execPath,
     MMK_SCAN_RULES: rules,
-    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_GLOBAL: join(dir, 'empty-config'),
     GIT_CONFIG_NOSYSTEM: '1',
   }
   const run = (args, extra = {}) =>

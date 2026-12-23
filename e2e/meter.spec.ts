@@ -23,7 +23,6 @@ import {
   show,
   sweep,
   test,
-  unknown,
 } from './lib'
 import { L } from './text'
 
@@ -51,7 +50,6 @@ async function checkRanking(page: import('@playwright/test').Page, what: string)
 }
 
 for (const id of [BOSS, BOSS2, DUNGEON]) {
-  // The field boss on every size and engine: the smoke test every pull request runs.
   test(`fight ${id}: ranking and skills, short and exact`, { tag: id === BOSS ? '@smoke' : [] }, async ({ page }) => {
     await open(page, { fights: [BOSS, BOSS2, DUNGEON] })
     await show(page, id)
@@ -61,7 +59,6 @@ for (const id of [BOSS, BOSS2, DUNGEON]) {
       await checkRanking(page, what)
       await checkSkills(page, what)
       const s = await page.evaluate(sweep)
-      s.cut = unknown(s.cut)
       expect(s, what).toMatchObject({ cut: [], wrapped: [], over: [], icons: [], pageOver: 0, outside: [] })
     }
     // One player's skills.

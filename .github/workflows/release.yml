@@ -19,8 +19,7 @@ name: release
 on:
   push:
     tags: ["v*"]
-  # A dry run on any branch: everything up to and including the build and the size line, but no tag check,
-  # no signing, no upload and no publishing. Run it before the first real tag so the release path is exercised.
+  # Manual runs build and report size without signing or publishing.
   workflow_dispatch:
 
 permissions:

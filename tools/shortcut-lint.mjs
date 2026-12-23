@@ -12,7 +12,7 @@
 //   C13  a test skipped, disabled or focused (skip, fixme, only, #[ignore])
 //   E19  an error from writing a file thrown away (`let _ = fs::write…`), or a failed read treated as empty (`unwrap_or_default` just after a read)
 //   E22  a static with interior state inside a function body
-//   F24  serde(default) in non-test Rust (before release nothing reads an old file)
+//   F24  serde(default) in non-test Rust
 //   B6   a new offset or opcode constant in the parsers without a drift counter in the same change
 //   P3   the PR text has no Verification section
 //   A2   (e2e) a Chinese or Japanese literal in a test that is part of a UI text (src/locales): find it by its key (e2e/text.ts)

@@ -30,19 +30,6 @@ export const FONTS = [
 ] as const
 export type Font = (typeof FONTS)[number]
 
-/** Problems found and not yet fixed: each is let through, and noted on the test's report, until its fix lands
- * (then take it out here, or the test that finds it again fails). */
-export const KNOWN: { match: RegExp; why: string }[] = []
-
-/** `found` less the known problems, which are noted on the report. */
-export function unknown(found: string[]) {
-  return found.filter((f) => {
-    const k = KNOWN.find((x) => x.match.test(f))
-    if (k) base.info().annotations.push({ type: 'known issue', description: `${k.why} (${f})` })
-    return !k
-  })
-}
-
 /** Skill names may truncate at their cap or when their column has no space to spare. */
 export async function checkSkills(page: Page, what: string) {
   const d = await page.evaluate(measureDetail)
@@ -55,7 +42,7 @@ export async function checkSkills(page: Page, what: string) {
       (r) =>
         `skill「${r.name}」cut to ${r.width.toFixed(0)}px (needs ${r.need.toFixed(0)}) while the column has ${r.spare}px to spare`,
     )
-  expect(unknown(cut), `${what}: skill names`).toEqual([])
+  expect(cut, `${what}: skill names`).toEqual([])
 }
 
 /** The page fails on any uncaught error or console.error. */

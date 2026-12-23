@@ -1,5 +1,4 @@
-// Reads `git log -p -U0` output by the diff's own structure. The scanner that checks this repository from outside keeps
-// its own copy, as it must not run code from the repository it checks; a third user means one shared package.
+// Read added lines from the structure of `git log -p -U0`.
 
 /** git C-quotes a path with unusual bytes ("b/\346\270\254.txt"); returns the plain UTF-8 path. */
 export const unquotePath = (raw) => {

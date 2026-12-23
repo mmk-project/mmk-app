@@ -89,7 +89,11 @@ test('exit codes: 0 in warning mode, 1 for a hit with --strict, 2 when the scrip
   const dir = mkdtempSync(join(tmpdir(), 'shortcut-lint-'))
   try {
     writeFileSync(join(dir, 'a.ts'), "const n = '強擊'\n")
-    const run = (...args) => spawnSync(process.execPath, [fileURLToPath(new URL('./shortcut-lint.mjs', import.meta.url)), dir, ...args], { encoding: 'utf8' })
+    const run = (...args) =>
+      spawnSync(process.execPath, [fileURLToPath(new URL('./shortcut-lint.mjs', import.meta.url)), dir, ...args], {
+        encoding: 'utf8',
+        env: { ...process.env, GIT_CEILING_DIRECTORIES: tmpdir() },
+      })
     assert.equal(run().status, 0)
     assert.equal(run('--strict').status, 1)
     // Not a git repository: the diff for --pr cannot be read.

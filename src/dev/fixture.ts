@@ -1,7 +1,4 @@
-// Browser-only stand-in for the backend that answers with saved fights the app really produced (vite dev server
-// only: `npm run dev:ui`, and the UI's end-to-end tests, e2e/). Each fight is e2e/fixtures/<id>.json, written from a record
-// file by src-tauri/src/e2e_fixtures.rs and made anonymous by tools/e2e-fixtures.mjs; names.json holds made-up
-// names for the (renumbered) game keys those fights use, none of the game's names or keys.
+// Browser fixtures under e2e/fixtures/ use fictional names and remapped keys. Keep raw exports private.
 //
 // ?fixture=102,123     the saved fights there are
 // &live=106            this one played as the live fight, from its start (&speed=4: four times its pace)
@@ -74,8 +71,7 @@ const LOCAL_BARTER = local['./local/barter.json']?.default as
       inventory?: InventoryState
     }
   | undefined
-// Real altering queues as told at `t` (src/dev/local/altering.json, from mmk-cli altering --dump), with their names:
-// shown in place of the samples, moved in time so that `t` is now.
+// Replay local altering queues at their recorded time, shifted to now.
 const LOCAL_ALTERING = local['./local/altering.json']?.default as
   { t: number; names: Pick<GameNames, 'alteringItems' | 'alteringFacilities'>; altering: AlterStationState } | undefined
 /** The guild chat the stand-in answers with (src/dev/chat.ts). */

@@ -1,5 +1,5 @@
 //! The "dev" settings page's parts: playing a recording in place of capturing (the `replay_enabled` setting), and a
-//! data folder of its own (`MMK_DATA_DIR`). What is a setting has an environment variable too (config.rs, ADR 0003).
+//! data folder of its own (`MMK_DATA_DIR`). What is a setting has an environment variable too (config.rs).
 use crate::msg::Msg;
 use crate::restart_capture;
 use crate::{App, log};

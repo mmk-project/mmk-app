@@ -106,8 +106,7 @@ if (extraPath) {
   )
 }
 
-// Emails in commit metadata (author, committer, and every address in the message, e.g. Co-authored-by trailers): only placeholder, GitHub-noreply
-// and bot addresses may appear; a personal address in a commit is public once pushed (a squash merge copies trailers).
+// Check author, committer and message addresses, including co-author trailers.
 const EMAIL_RULE = { id: 'email', tier: 'block', re: /(?!)/, why: 'personal email in commit metadata or posted text (allowed: users.noreply.github.com, noreply@github.com, noreply@anthropic.com)' }
 RULES.push(EMAIL_RULE)
 const EMAIL_OK = /@users\.noreply\.github\.com$|^(noreply@github\.com|noreply@anthropic\.com)$/i

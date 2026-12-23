@@ -1,13 +1,10 @@
-// Before any test: the dev server turns every module of the app into what the browser loads, once, so that the first
-// test of each run finds the app as every later one does. Cold, the server makes a page's modules and the utility
-// styles (UnoCSS reads each module as it is made) as the page asks, and a test that measures its layout then may find
-// the style sheet short of the classes its page uses: the first project's (375) first look at a page got a layout
-// with `order-*` missing, a chart canvas with no height. Files come in a few at a time, as a browser would.
+// Load all modules before layout tests so UnoCSS has collected all utility classes.
 import { readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 const PORT = 5199
-const SRC = new URL('../src/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
+const SRC = fileURLToPath(new URL('../src/', import.meta.url))
 
 function modules(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {

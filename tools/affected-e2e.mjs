@@ -84,7 +84,7 @@ const ALL = [
   /^public\//,
   /^src\/assets\//,
   /^src\/dev\/fixture\.ts$/,
-  /^e2e\/(lib\.ts|fixtures\/)/,
+  /^e2e\/((lib|text|processing|warm-up)\.ts|fixtures\/|fonts\/)/,
   /^tools\/affected-e2e\.mjs$/,
   /^\.github\/workflows\//,
 ]

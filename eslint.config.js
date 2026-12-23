@@ -1,6 +1,4 @@
-// ESLint for the UI, the e2e tests and the tools (`npx eslint .`). Strict: what it finds fails CI (audit #19; it ran
-// in warning mode until the warnings found then were cleared). Not type-aware (no type information): the type checker
-// is `npm run type-check`.
+// Lint the UI, browser tests and tools with `npx eslint .`. Run `npm run type-check` separately.
 import js from '@eslint/js'
 import pluginVue from 'eslint-plugin-vue'
 import globals from 'globals'

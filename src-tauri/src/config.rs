@@ -403,8 +403,7 @@ impl Config {
     }
 }
 
-/// A setting that an environment variable can hold (ADR 0003): the file's value stays as the user set it, the variable
-/// decides while the app runs (`Config::saves_captures` and the like), and the settings page shows it as held.
+/// Environment overrides take precedence at runtime and leave the saved setting unchanged.
 struct EnvFlag {
     /// The setting's name in the file.
     key: &'static str,
@@ -619,7 +618,6 @@ mod remote_tests {
         m
     }
 
-    /// ADR 0003: the variables of the settings that were dev features.
     #[test]
     fn a_flag_variable_says_on_or_off_and_anything_else_says_nothing() {
         for on in ["1", "true", "TRUE", " on ", "Yes"] {

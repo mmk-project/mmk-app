@@ -1,5 +1,5 @@
 //! TypeScript declarations of what the app sends to the UI (src/types.ts), made from the Rust types.
-//! `npm run types` writes the file (then formats it); CI checks it is up to date (`npm run types:check`).
+//! Regenerate with `npm run types` and verify with `npm run types:check`.
 use std::path::PathBuf;
 use ts_rs::{Config, TS};
 

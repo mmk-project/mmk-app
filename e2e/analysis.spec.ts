@@ -25,7 +25,6 @@ import {
   tab,
   test,
   toAnalysis,
-  unknown,
 } from './lib'
 import { L } from './text'
 
@@ -40,8 +39,6 @@ async function checkPage(page: import('@playwright/test').Page, what: string) {
   }
   for (const t of p.title) expect(t.cut, `${what}: title「${t.text}」cut`).toBe(false)
   const s = await page.evaluate(sweep)
-  s.cut = unknown(s.cut)
-  s.over = unknown(s.over)
   expect(s, what).toMatchObject({ cut: [], wrapped: [], over: [], icons: [], pageOver: 0, outside: [] })
 }
 

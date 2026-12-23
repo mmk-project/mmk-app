@@ -412,8 +412,6 @@ async function tryNotice() {
   setTimeout(() => (tried.value = false), 3000)
 }
 
-// Saving packets, replaying a recording in place of capturing, deadlock detection: settings, each of which an
-// environment variable can hold (ADR 0003).
 /** What can be replayed, and the settings an environment variable holds; null until the host has answered. */
 const dev = ref<DevReplayInfo | null>(null)
 /** The setting `key` is held by an environment variable: its hint says which and how, and the switch shows that. */
