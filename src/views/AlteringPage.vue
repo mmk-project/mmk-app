@@ -81,7 +81,7 @@ const updated = computed(() => {
                 {{ f.left > 0 ? clock(f.left) : '—' }}
               </span>
             </header>
-            <ul flex-1 min-h-0 grid justify-start>
+            <ul flex-1 min-h-0 self-center flex flex-wrap justify-center>
               <AlteringSlot
                 v-for="i in latest ? f.displaySlots : 0"
                 :key="i"
@@ -143,10 +143,15 @@ header {
   font-size: 0.8em;
 }
 [data-facility] > ul {
-  grid-template-columns: repeat(7, minmax(0, clamp(40px, 50cqh, 5rem)));
-  grid-auto-rows: minmax(0, 1fr);
-  column-gap: 4px;
-  padding: 0 min(1.25cqw, 0.5rem) min(3cqh, 0.5rem);
+  --gap: 4px;
+  --gaps: calc(6 * var(--gap));
+  width: calc(100% - min(2.5cqw, 1rem));
+  max-width: calc(7 * clamp(40px, 50cqh, 5rem) + var(--gaps));
+  column-gap: var(--gap);
+  padding-bottom: min(3cqh, 0.5rem);
+}
+[data-facility] [data-slot] {
+  flex: 0 0 calc((100% - var(--gaps)) / 7);
 }
 [data-facility] :deep([data-left]) {
   line-height: 1.2;

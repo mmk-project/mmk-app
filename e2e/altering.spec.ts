@@ -118,7 +118,7 @@ test('altering: each work with how far it is and the time it has left', async ({
   await expect(facilities.locator('[data-name], [data-work][title]')).toHaveCount(0)
 })
 
-test('processing page keeps a left-aligned seven-slot row regardless of the available slots', async ({ page }) => {
+test('processing page centers rows of up to seven slots regardless of the available slots', async ({ page }) => {
   await open(page)
   await page.evaluate(() => (location.hash = '#/altering'))
   const groups = page.locator('[data-facility]')
@@ -129,7 +129,8 @@ test('processing page keeps a left-aligned seven-slot row regardless of the avai
     await page.setViewportSize({ width, height })
     const rows = await groups.evaluateAll((cards) => cards.map((card) => {
       const list = card.querySelector('ul')!
-      const edge = list.getBoundingClientRect().left + parseFloat(getComputedStyle(list).paddingLeft)
+      const { left, right } = card.getBoundingClientRect()
+      const centered = (start: DOMRect, end: DOMRect) => Math.abs(start.left - left - (right - end.right)) < 1
       const slots = [...list.querySelectorAll('[data-slot]')].map((el) => el.getBoundingClientRect())
       const first = slots[0]!
       return {
@@ -140,16 +141,16 @@ test('processing page keeps a left-aligned seven-slot row regardless of the avai
           return Math.abs((ring.top - slot.top) - (slot.bottom - time.bottom)) < 1
         }),
         width: first.width,
-        left: first.left - edge,
+        horizontal: centered(first, slots[Math.min(6, slots.length - 1)]!),
         gaps: slots.slice(1, 7).map((r, i) => r.left - slots[i]!.right),
         columns: slots.filter((r) => Math.abs(r.top - first.top) < 1).length,
-        wrapped: slots.length < 8 || (slots[7]!.top >= first.bottom && Math.abs(slots[7]!.left - edge) < 1),
+        wrapped: slots.length < 8 || (slots[7]!.top >= first.bottom && centered(slots[7]!, slots[7]!)),
         fits: list.scrollWidth <= list.clientWidth + 1 && list.scrollHeight <= list.clientHeight + 1,
       }
     }))
     expect(rows.map((r) => r.columns)).toEqual([2, 5, 6, 7, 7, 6])
     for (const r of rows) {
-      expect(Math.abs(r.left)).toBeLessThan(1)
+      expect(r.horizontal).toBe(true)
       expect(Math.abs(r.width - rows[0]!.width)).toBeLessThan(1)
       for (const gap of r.gaps) expect(gap).toBeCloseTo(4, 0)
       expect(r.centered).toBe(true)
