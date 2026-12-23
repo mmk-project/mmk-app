@@ -368,7 +368,7 @@ export default {
   'common.unitYi': '億',
   'common.use': 'Use',
   'common.waitingUpdate': 'Waiting for an update',
-  'common.waitingUpdateHint': 'This page will appear when data arrives from the current game session.',
+  'common.waitingUpdateHint': 'You can use this page once data arrives from the current game session.',
   'common.waitingFight': 'Waiting for a fight',
   'common.walletOnCharacterPage': 'Currencies on the character page',
   'common.weekly': 'Weekly',

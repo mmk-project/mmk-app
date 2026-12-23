@@ -109,7 +109,7 @@ html.overlay #app { display: block; }
 /* Top bar, the side menu and the page, replay bar, status bar. */
 #app { height: 100%; display: grid; grid-template-rows: auto 1fr auto auto; grid-template-columns: minmax(0, 1fr); }
 #app > .body { display: flex; min-height: 0; min-width: 0; }
-#app > .body > .page { flex: 1; min-width: 0; }
+.page-host > .page { flex: 1; min-width: 0; }
 
 /* The side menu's drawer on a phone (components/SideNav.vue): it slides in from the left, clear of the notch and the home bar. */
 .drawer { padding-left: env(safe-area-inset-left); width: calc(var(--spacing) * 66 + env(safe-area-inset-left)); }

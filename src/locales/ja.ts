@@ -367,7 +367,7 @@ export default {
   'common.unitYi': '億',
   'common.use': '使用',
   'common.waitingUpdate': 'データの更新を待っています',
-  'common.waitingUpdateHint': '今回のゲームデータを受信すると、自動で表示されます。',
+  'common.waitingUpdateHint': '今回のゲームデータを受信すると操作できます。',
   'common.waitingFight': '戦闘待機中',
   'common.walletOnCharacterPage': 'キャラクターページの財貨',
   'common.weekly': 'ウィークリー',

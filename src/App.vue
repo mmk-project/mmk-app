@@ -77,13 +77,15 @@ onMounted(async () => {
   <TopBar @history="history?.open()" />
   <div class="body">
     <SideNav @web="web?.open()" />
-    <main v-if="waiting" class="page" data-waiting grid place-items-center p-4 role="status">
-      <div text-center>
-        <p text-accent font-semibold>{{ t('common.waitingUpdate') }}</p>
-        <p mt-2 text-sm text-muted>{{ t('common.waitingUpdateHint') }}</p>
+    <div class="page-host" relative flex flex-1 min-w-0>
+      <RouterView :inert="waiting" />
+      <div v-if="waiting" data-waiting absolute inset-0 z-30 grid place-items-center p-4 class="bg-black/60" role="status">
+        <div class="card" px-5 py-4 text-center>
+          <p text-accent font-semibold>{{ t('common.waitingUpdate') }}</p>
+          <p mt-2 text-sm text-muted>{{ t('common.waitingUpdateHint') }}</p>
+        </div>
       </div>
-    </main>
-    <RouterView v-else />
+    </div>
   </div>
   <!-- Pages about fights only. -->
   <ReplayBar v-if="route.meta.combat" />
