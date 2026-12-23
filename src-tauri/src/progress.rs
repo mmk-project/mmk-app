@@ -473,6 +473,24 @@ impl Records {
     }
 }
 
+impl From<&wire::AlteringQueue> for AlteringQueueState {
+    fn from(q: &wire::AlteringQueue) -> Self {
+        Self {
+            facility: AlterStation::from_proto(q.facility()),
+            capacity: q.capacity,
+            works: q
+                .works
+                .iter()
+                .map(|w| AlterStationWork {
+                    item: w.item,
+                    start: w.start,
+                    end: w.end,
+                })
+                .collect(),
+        }
+    }
+}
+
 impl From<&wire::Records> for Records {
     fn from(r: &wire::Records) -> Self {
         Records {
@@ -595,23 +613,7 @@ impl From<&wire::Records> for Records {
             }),
             altering_updated: r.altering.as_ref().map(|_| r.t),
             altering: r.altering.as_ref().map(|a| AlterStationState {
-                queues: a
-                    .queues
-                    .iter()
-                    .map(|q| AlteringQueueState {
-                        facility: AlterStation::from_proto(q.facility()),
-                        capacity: q.capacity,
-                        works: q
-                            .works
-                            .iter()
-                            .map(|w| AlterStationWork {
-                                item: w.item,
-                                start: w.start,
-                                end: w.end,
-                            })
-                            .collect(),
-                    })
-                    .collect(),
+                queues: a.queues.iter().map(AlteringQueueState::from).collect(),
             }),
         }
     }
@@ -684,8 +686,10 @@ impl Book {
     /// Take in an event; true if what is kept changed, or (while the file could not be opened) missions or records
     /// were told at all: each is a chance to read the file again, since a snapshot told unchanged changes nothing.
     pub fn event(&mut self, e: &wire::Event) -> bool {
-        let told =
-            matches!(e.kind, Some(Kind::Missions(_) | Kind::Records(_))) && self.me.is_some();
+        let told = matches!(
+            e.kind,
+            Some(Kind::Missions(_) | Kind::Records(_) | Kind::AlteringChange(_))
+        ) && self.me.is_some();
         self.take(e) || (self.unreadable && told)
     }
 
@@ -700,6 +704,7 @@ impl Book {
                 }
             },
             Some(Kind::QuestChange(delta)) => self.quest_change(delta),
+            Some(Kind::AlteringChange(delta)) => self.altering_change(delta),
             Some(Kind::Records(r)) => match self.me {
                 Some(id) => self.put_records(id, r),
                 None => {
@@ -831,20 +836,60 @@ impl Book {
         &mut v[0]
     }
 
+    fn latest_board(&self, id: u64) -> Option<(f64, &AlterStationState)> {
+        let account = crate::profile::account_of(id);
+        self.progress
+            .characters
+            .iter()
+            .filter_map(|c| {
+                let r = c.records.as_ref()?;
+                (crate::profile::account_of(c.id.parse().ok()?) == account)
+                    .then_some((r.board_time(), r.altering.as_ref()?))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    fn altering_change(&mut self, delta: &wire::AlteringChange) -> bool {
+        let (Some(id), Some(q)) = (self.me, &delta.queue) else {
+            return false;
+        };
+        let mut next = AlteringQueueState::from(q);
+        if next.facility == AlterStation::Unknown {
+            return false;
+        }
+        // The queues are shared. Another character can have the newest state of the other stations.
+        let mut board = match self.latest_board(id) {
+            Some((t, _)) if delta.t < t => return false,
+            Some((_, board)) => board.clone(),
+            None => AlterStationState::default(),
+        };
+        if let Some(old) = board
+            .queues
+            .iter_mut()
+            .find(|q| q.facility == next.facility)
+        {
+            next.capacity = next.capacity.or(old.capacity);
+            if *old == next {
+                return false;
+            }
+            *old = next;
+        } else {
+            board.queues.push(next);
+        }
+        let records = self
+            .character(id)
+            .records
+            .get_or_insert_with(Records::default);
+        records.altering = Some(board);
+        records.altering_updated = Some(delta.t);
+        true
+    }
+
     fn put_records(&mut self, id: u64, r: &wire::Records) -> bool {
         let mut new = Records::from(r);
         // Returning to a character can confirm a clear even when its own previous board was empty.
         let unchanged = new.altering.as_ref().is_some_and(|board| {
-            self.progress
-                .characters
-                .iter()
-                .filter_map(|c| {
-                    let account = crate::profile::account_of(c.id.parse().ok()?);
-                    let old = c.records.as_ref()?;
-                    (account == crate::profile::account_of(id))
-                        .then_some((old.board_time(), old.altering.as_ref()?))
-                })
-                .max_by(|a, b| a.0.total_cmp(&b.0))
+            self.latest_board(id)
                 .is_some_and(|(_, latest)| latest == board)
         });
         let c = self.character(id);
@@ -1145,6 +1190,59 @@ mod tests {
             dimension,
             ..Default::default()
         }))
+    }
+
+    #[test]
+    fn processing_resume_replaces_only_the_changed_account_queue() {
+        let mut b = Book::default();
+        let work = |item| wire::AlteringWork {
+            item,
+            start: 10.,
+            end: 1210.,
+        };
+        let station = |facility, item| wire::AlteringQueue {
+            facility,
+            capacity: Some(6),
+            works: vec![work(item)],
+        };
+        let delta = |t, works| {
+            ev(Kind::AlteringChange(wire::AlteringChange {
+                t,
+                queue: Some(wire::AlteringQueue {
+                    facility: 5,
+                    capacity: None,
+                    works,
+                }),
+            }))
+        };
+        assert!(!b.event(&delta(1., vec![work(77)])));
+        for (key, t, item) in [(101, 1., 1), (102, 2., 2), (70000, 9., 3)] {
+            b.put_records(
+                key,
+                &wire::Records {
+                    t,
+                    summon_circle_rewards: Some(4),
+                    altering: Some(wire::AlteringBoard {
+                        queues: vec![station(1, item), station(5, 4)],
+                    }),
+                    ..Default::default()
+                },
+            );
+        }
+        b.event(&id(101));
+        assert!(b.event(&delta(3., vec![])));
+        let r = b.progress.characters[0].records.as_ref().unwrap();
+        assert_eq!(r.updated, 1.);
+        assert_eq!(r.summon_circle_rewards, Some(4));
+        assert_eq!(r.board_time(), 3.);
+        let qs = &r.altering.as_ref().unwrap().queues;
+        assert_eq!(qs[0].works[0].item, 2);
+        assert_eq!(qs[1].capacity, Some(6));
+        assert!(qs[1].works.is_empty());
+        assert!(b.event(&delta(4., vec![work(5); 6])));
+        assert!(!b.event(&delta(3., vec![])));
+        let r = b.progress.characters[0].records.as_ref().unwrap();
+        assert_eq!(r.altering.as_ref().unwrap().queues[1].works.len(), 6);
     }
 
     #[test]
