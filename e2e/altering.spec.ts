@@ -131,6 +131,12 @@ test('processing page keeps a left-aligned seven-slot row regardless of the avai
       const slots = [...list.querySelectorAll('[data-slot]')].map((el) => el.getBoundingClientRect())
       const first = slots[0]!
       return {
+        centered: slots.every((slot, i) => {
+          const tile = list.children[i]!
+          const ring = tile.querySelector('[data-ring]')!.getBoundingClientRect()
+          const time = tile.querySelector('[data-time]')!.getBoundingClientRect()
+          return Math.abs((ring.top - slot.top) - (slot.bottom - time.bottom)) < 1
+        }),
         width: first.width,
         left: first.left - edge,
         gaps: slots.slice(1, 7).map((r, i) => r.left - slots[i]!.right),
@@ -144,6 +150,7 @@ test('processing page keeps a left-aligned seven-slot row regardless of the avai
       expect(Math.abs(r.left)).toBeLessThan(1)
       expect(Math.abs(r.width - rows[0]!.width)).toBeLessThan(1)
       for (const gap of r.gaps) expect(gap).toBeCloseTo(4, 0)
+      expect(r.centered).toBe(true)
       expect(r.wrapped && r.fits).toBe(true)
     }
   }

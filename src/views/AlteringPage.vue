@@ -146,9 +146,6 @@ header {
   column-gap: 4px;
   padding: 0 min(1.25cqw, 0.5rem) min(3cqh, 0.5rem);
 }
-[data-facility] [data-slot] {
-  justify-content: flex-start;
-}
 [data-facility] :deep([data-left]) {
   line-height: 1.2;
 }
