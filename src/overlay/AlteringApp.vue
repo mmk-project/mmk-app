@@ -73,7 +73,7 @@ const icon = (f: AlterStation) => {
       grid
       w-fit
       rounded-lg
-      gap-3
+      :class="['gap-1', 'gap-2', 'gap-3'][cfg.gap - 1]"
       :style="{ gridTemplateColumns: `repeat(${Math.min(cfg.perRow, jobs.length)}, max-content)` }"
     >
       <AlteringSlot v-for="({ facility, work }, i) in jobs" :key="i" :work="work" overlay>
@@ -98,7 +98,9 @@ const icon = (f: AlterStation) => {
   opacity: var(--backing, 0);
 }
 .badge {
-  @apply absolute left-0 top-0 size-5 rounded-full bg-raised p-0.5;
+  @apply absolute left-0 top-0 size-4;
+  filter: drop-shadow(1px 0 0 var(--colors-bg)) drop-shadow(-1px 0 0 var(--colors-bg))
+    drop-shadow(0 1px 0 var(--colors-bg)) drop-shadow(0 -1px 0 var(--colors-bg));
   transform: translate(-50%, -50%);
 }
 </style>

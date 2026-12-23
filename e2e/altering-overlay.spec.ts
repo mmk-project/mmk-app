@@ -102,7 +102,7 @@ test('compact fills across facilities and remains movable while idle', async ({ 
     await check(page, perRow === 6 ? [6, 6, 3] : perRow === 1 ? Array(15).fill(1) : [15])
     const compact = page.locator('[data-compact]')
     await expect(compact).toHaveCSS('padding', '0px', { timeout: 800 })
-    await expect(compact).toHaveCSS('gap', '12px')
+    await expect(compact).toHaveCSS('gap', '8px')
     const inset = await compact.evaluate(el => {
       const box = el.getBoundingClientRect()
       const slots = [...el.querySelectorAll('[data-slot]')].map(slot => slot.getBoundingClientRect())
@@ -125,6 +125,17 @@ test('compact fills across facilities and remains movable while idle', async ({ 
   await expect(icons).toHaveCount(14)
 })
 
+test('compact spacing changes both axes without moving the badge off its item', async ({ page }) => {
+  await load(page)
+  const list = page.locator('[data-compact]')
+  for (const gap of [1, 3, 2]) {
+    await layout(page, { compact: true, perRow: 6, gap })
+    await expect(list).toHaveCSS('gap', gap * 4 + 'px')
+    await expect(list).toHaveCSS('padding', '0px')
+    await check(page, [6, 6, 3])
+  }
+})
+
 test('background opacity affects only the backing of both processing modes', async ({ page }) => {
   await load(page)
   for (const compact of [false, true]) {
@@ -135,7 +146,17 @@ test('background opacity affects only the backing of both processing modes', asy
       await expect(panel).toHaveCSS('opacity', '1')
       await expect(panel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
       await expect(panel.locator('[data-ring]').first()).toHaveCSS('opacity', '1')
-      await expect(panel.locator('[data-station-badge]').first()).toBeVisible()
+      const tracks = panel.locator('[data-ring] svg > circle:first-child')
+      const fills = await tracks.evaluateAll(els => els.map(el => {
+        const css = getComputedStyle(el)
+        return css.fill !== 'none' && css.fillOpacity === '0.6' && css.opacity === '1'
+      }))
+      expect(fills.length).toBeGreaterThan(0)
+      expect(fills.every(Boolean)).toBe(true)
+      const badge = panel.locator('[data-station-badge]').first()
+      await expect(badge).toBeVisible()
+      await expect(badge).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(badge).toHaveCSS('filter', /drop-shadow/)
     }
   }
 })
@@ -154,11 +175,15 @@ test('processing overlay keeps the two layout settings separately', async ({ pag
   await opacity.fill('45')
   const three = page.getByRole('button', { name: '3×2' })
   await three.click()
+  const gap = (px: number) => page.getByRole('button', { name: px + ' px', exact: true })
+  await expect(gap(8)).toHaveCount(0)
   const compact = page.getByRole('switch', { name: L('settings.overlay.alteringCompact') })
   await compact.click()
   await expect(three).toHaveCount(0)
   const n = page.getByRole('spinbutton', { name: L('settings.overlay.alteringPerRow') })
   await expect(n).toHaveValue('6')
+  await expect(gap(8)).toHaveAttribute('aria-pressed', 'true')
+  await gap(4).click()
   await n.fill('9')
   await page.getByRole('button', { name: L('settings.general.save') }).click()
   await expect(page.getByRole('status').filter({ hasText: L('settings.general.saved') })).toBeVisible()
@@ -166,6 +191,7 @@ test('processing overlay keeps the two layout settings separately', async ({ pag
   await expect.poll(() => page.evaluate(() => location.hash)).not.toBe('#/settings')
   await settings()
   await expect(n).toHaveValue('9')
+  await expect(gap(4)).toHaveAttribute('aria-pressed', 'true')
   await expect(opacity).toHaveValue('45')
   await opacity.fill('0')
   await n.fill('')
@@ -178,7 +204,9 @@ test('processing overlay keeps the two layout settings separately', async ({ pag
   await expect(opacity).toHaveValue('0')
   await compact.click()
   await expect(n).toHaveValue('9')
+  await expect(gap(4)).toHaveAttribute('aria-pressed', 'true')
   await compact.click()
+  await expect(gap(4)).toHaveCount(0)
   await expect(n).toHaveCount(0)
   await expect(three).toHaveAttribute('aria-pressed', 'true')
 })

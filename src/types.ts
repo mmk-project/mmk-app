@@ -949,6 +949,10 @@ export type AlteringConfig = {
   compact: boolean
   columns: number
   perRow: number
+  /**
+   * Compact item spacing in UnoCSS steps.
+   */
+  gap: number
   backgroundOpacity: number
 }
 
@@ -2920,6 +2924,7 @@ export const DEFAULT_CONFIG: Config = {
       compact: false,
       columns: 1,
       perRow: 6,
+      gap: 2,
       backgroundOpacity: 0,
     },
     mouseHook: false,

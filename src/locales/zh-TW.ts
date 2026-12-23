@@ -703,6 +703,7 @@ const zhTW = {
   'settings.overlay.alteringCompact': '緊湊模式',
   'settings.overlay.alteringCompactHint': '只顯示有工作的槽位，所有設施合併排列。',
   'settings.overlay.alteringPerRow': '每列件數',
+  'settings.overlay.alteringGap': '項目間距',
   'settings.overlay.alteringColumns': '設施排列（欄 × 列）',
   'settings.overlay.alteringPosition': '加工位置',
   'settings.overlay.alteringBackgroundOpacity': '加工背景不透明度',

@@ -776,6 +776,14 @@ onMounted(async () => {
               @click="form.overlay.altering.columns = n">{{ n }}×{{ 6/n }}</button>
           </div>
         </SettingRow>
+        <SettingRow v-if="form.overlay.altering.compact" :title="t('settings.overlay.alteringGap')" :off="!form.overlay.altering.on" wrap>
+          <div flex flex-wrap gap-1>
+            <button v-for="n in [1, 2, 3]" :key="n" type="button" class="btn"
+              :class="form.overlay.altering.gap === n ? 'border-accent text-accent' : ''"
+              :aria-pressed="form.overlay.altering.gap === n" :disabled="!form.overlay.altering.on"
+              @click="form.overlay.altering.gap = n">{{ n * 4 }} px</button>
+          </div>
+        </SettingRow>
         <SettingRow :title="t('settings.overlay.alteringBackgroundOpacity')" :off="!form.overlay.altering.on">
           <NumberField
             v-model="form.overlay.altering.backgroundOpacity"

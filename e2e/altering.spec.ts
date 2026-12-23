@@ -9,6 +9,7 @@ test('altering: each work with how far it is and the time it has left', async ({
   const facilities = page.locator('[data-facility]')
   // All six facilities, in the game's order; those making nothing as an empty card (no count, no time left).
   await expect(facilities).toHaveCount(6)
+  await expect(facilities.locator('[data-ring] svg > circle').first()).toHaveCSS('fill', 'none')
   const busy = page.locator('[data-facility]:not([data-idle])')
   await expect(busy).toHaveCount(3)
   const metal = facilities.first()

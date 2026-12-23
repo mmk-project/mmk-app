@@ -716,6 +716,7 @@ export default {
   'settings.overlay.alteringCompact': 'コンパクト表示',
   'settings.overlay.alteringCompactHint': '全施設の使用中の枠だけをまとめて表示します。',
   'settings.overlay.alteringPerRow': '1行の個数',
+  'settings.overlay.alteringGap': 'アイテムの間隔',
   'settings.overlay.alteringColumns': '施設の配置（列 × 行）',
   'settings.overlay.alteringPosition': '加工の位置',
   'settings.overlay.alteringBackgroundOpacity': '加工の背景の不透明度',

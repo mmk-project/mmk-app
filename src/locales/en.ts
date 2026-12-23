@@ -717,6 +717,7 @@ export default {
   'settings.overlay.alteringCompact': 'Compact mode',
   'settings.overlay.alteringCompactHint': 'Combine occupied slots from every facility in one grid.',
   'settings.overlay.alteringPerRow': 'Items per row',
+  'settings.overlay.alteringGap': 'Item spacing',
   'settings.overlay.alteringColumns': 'Facilities (columns × rows)',
   'settings.overlay.alteringPosition': 'Altering position',
   'settings.overlay.alteringBackgroundOpacity': 'Processing background opacity',

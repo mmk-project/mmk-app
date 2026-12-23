@@ -35,10 +35,12 @@ const C = 2 * Math.PI * R
             cx="26"
             cy="26"
             :r="R"
-            fill="none"
+            :fill="overlay ? 'var(--colors-panel)' : 'none'"
+            fill-opacity="0.6"
+            :stroke-opacity="unknown ? 0.4 : 1"
             :stroke-width="unknown ? 2 : 3.5"
             :stroke-dasharray="unknown ? '1 5' : undefined"
-            :class="unknown ? 'stroke-muted opacity-40' : 'stroke-raised'"
+            :class="unknown ? 'stroke-muted' : 'stroke-raised'"
           />
           <path v-if="unknown" d="M26 20v12" class="stroke-muted opacity-60" stroke-width="2" />
           <circle
