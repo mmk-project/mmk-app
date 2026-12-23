@@ -25,6 +25,8 @@ const { pick, char } = usePickedCharacter(chars)
 const latest = computed(() => latestAltering(chars.value, char.value))
 const board = computed(() => facilities(latest.value?.altering ?? { queues: [] }, names.names, now.value))
 
+const columns = computed(() => Math.min(7, Math.max(1, ...board.value.all.map((f) => f.displaySlots))))
+
 const facilityName = (f: AlterStation) => nameOf(names.names, f)
 // The facility's own icon, where the game data names one and it loads (`IconOrSlot`); none else (no stand-in).
 const facilityIcon = (f: AlterStation) => {
@@ -62,7 +64,7 @@ const updated = computed(() => {
       <PageMeta v-if="updated" data-updated>{{ t('altering.asOf', { time: updated }) }}</PageMeta>
       <p v-if="!latest" data-empty text-center class="hint">{{ t('altering.noData') }}</p>
       <section flex-1 min-h-0>
-        <ul grid h-full data-facilities>
+        <ul grid h-full data-facilities :style="{ '--slot-columns': columns }">
           <li
             v-for="f in board.all"
             :key="f.facility"
@@ -81,7 +83,7 @@ const updated = computed(() => {
                 {{ f.left > 0 ? clock(f.left) : '—' }}
               </span>
             </header>
-            <ul flex-1 min-h-0 self-center flex flex-wrap justify-center>
+            <ul flex-1 min-h-0 grid justify-center>
               <AlteringSlot
                 v-for="i in latest ? f.displaySlots : 0"
                 :key="i"
@@ -143,15 +145,12 @@ header {
   font-size: 0.8em;
 }
 [data-facility] > ul {
-  --gap: 4px;
-  --gaps: calc(6 * var(--gap));
-  width: calc(100% - min(2.5cqw, 1rem));
-  max-width: calc(7 * clamp(40px, 50cqh, 5rem) + var(--gaps));
-  column-gap: var(--gap);
-  padding-bottom: min(3cqh, 0.5rem);
-}
-[data-facility] [data-slot] {
-  flex: 0 0 calc((100% - var(--gaps)) / 7);
+  --slot-width: clamp(40px, 50cqh, 5rem);
+  --free-gap: calc((100% - var(--slot-columns) * var(--slot-width)) / max(1, var(--slot-columns) - 1));
+  grid-template-columns: repeat(var(--slot-columns), minmax(0, var(--slot-width)));
+  grid-auto-rows: minmax(0, 1fr);
+  column-gap: clamp(4px, var(--free-gap), var(--slot-width) / 2);
+  padding: 0 min(1.25cqw, 0.5rem) min(3cqh, 0.5rem);
 }
 [data-facility] :deep([data-left]) {
   line-height: 1.2;

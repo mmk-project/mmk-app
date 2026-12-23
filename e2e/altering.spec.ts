@@ -118,14 +118,14 @@ test('altering: each work with how far it is and the time it has left', async ({
   await expect(facilities.locator('[data-name], [data-work][title]')).toHaveCount(0)
 })
 
-test('processing page centers rows of up to seven slots regardless of the available slots', async ({ page }) => {
+test('processing page centers the widest row and aligns shorter rows to its left edge', async ({ page }) => {
   await open(page)
   await page.evaluate(() => (location.hash = '#/altering'))
   const groups = page.locator('[data-facility]')
   await expect(groups).toHaveCount(6)
   await processing(page, [2, 5, 6, 7, 8, 0], [2, 5, 6, 7, 6, 6])
   await expect(groups.locator('[data-work]')).toHaveCount(28)
-  for (const [width, height] of [[900, 983], [390, 844], [1280, 800]] as const) {
+  for (const [width, height] of [[900, 983], [390, 844], [1280, 800], [1440, 900]] as const) {
     await page.setViewportSize({ width, height })
     const rows = await groups.evaluateAll((cards) => cards.map((card) => {
       const list = card.querySelector('ul')!
@@ -133,6 +133,8 @@ test('processing page centers rows of up to seven slots regardless of the availa
       const centered = (start: DOMRect, end: DOMRect) => Math.abs(start.left - left - (right - end.right)) < 1
       const slots = [...list.querySelectorAll('[data-slot]')].map((el) => el.getBoundingClientRect())
       const first = slots[0]!
+      const style = getComputedStyle(list)
+      const available = list.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
       return {
         centered: slots.every((slot, i) => {
           const tile = list.children[i]!
@@ -140,23 +142,40 @@ test('processing page centers rows of up to seven slots regardless of the availa
           const time = tile.querySelector('[data-time]')!.getBoundingClientRect()
           return Math.abs((ring.top - slot.top) - (slot.bottom - time.bottom)) < 1
         }),
+        available,
         width: first.width,
+        inset: first.left - left,
         horizontal: centered(first, slots[Math.min(6, slots.length - 1)]!),
         gaps: slots.slice(1, 7).map((r, i) => r.left - slots[i]!.right),
         columns: slots.filter((r) => Math.abs(r.top - first.top) < 1).length,
-        wrapped: slots.length < 8 || (slots[7]!.top >= first.bottom && centered(slots[7]!, slots[7]!)),
+        wrapped: slots.length < 8 || (slots[7]!.top >= first.bottom && Math.abs(slots[7]!.left - first.left) < 1),
         fits: list.scrollWidth <= list.clientWidth + 1 && list.scrollHeight <= list.clientHeight + 1,
       }
     }))
     expect(rows.map((r) => r.columns)).toEqual([2, 5, 6, 7, 7, 6])
+    expect(rows[3]!.horizontal).toBe(true)
     for (const r of rows) {
-      expect(r.horizontal).toBe(true)
+      expect(Math.abs(r.inset - rows[3]!.inset)).toBeLessThan(1)
       expect(Math.abs(r.width - rows[0]!.width)).toBeLessThan(1)
-      for (const gap of r.gaps) expect(gap).toBeCloseTo(4, 0)
+      const expected = Math.min(r.width / 2, Math.max(4, (r.available - 7 * r.width) / 6))
+      for (const gap of r.gaps) {
+        expect(gap).toBeCloseTo(expected, 0)
+        expect(gap).toBeLessThanOrEqual(r.width / 2 + 0.1)
+      }
       expect(r.centered).toBe(true)
       expect(r.wrapped && r.fits).toBe(true)
     }
   }
+  await processing(page, [6, 2, 4, 3, 1, 0], [6, 2, 4, 3, 2, 5])
+  await expect(groups.locator('[data-slot]')).toHaveCount(22)
+  const insets = await groups.evaluateAll((cards) => cards.map((card) => {
+    const slots = card.querySelectorAll('[data-slot]')
+    const { left, right } = card.getBoundingClientRect()
+    return [slots[0]!.getBoundingClientRect().left - left, right - slots[slots.length - 1]!.getBoundingClientRect().right]
+  }))
+  const [start, end] = insets[0]!
+  expect(Math.abs(start! - end!)).toBeLessThan(1)
+  for (const [left] of insets) expect(Math.abs(left! - start!)).toBeLessThan(1)
 })
 
 test('all stations and rings fit without clipping, including short windows and legacy boards', async ({ page }) => {
