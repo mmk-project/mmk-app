@@ -1,6 +1,4 @@
-// The texts the Rust side writes itself (the tray menu, the notices: `tray.…` and `notice.…` in src/locales, and the
-// few in SHARED that the pages use too) go to src-tauri/src/locales.json, which the backend reads
-// (src-tauri/src/texts.rs). `npm run locales` writes it; CI checks it is current.
+// Run `npm run locales` to generate src-tauri/src/locales.json and `npm run locales:check` to check for changes.
 import { writeFileSync } from 'node:fs'
 import en from '../src/locales/en.ts'
 import ja from '../src/locales/ja.ts'

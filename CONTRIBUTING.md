@@ -22,18 +22,18 @@ Settings → Dev controls these options in every build. Environment overrides ac
 | Setting | Variable | Effect |
 | --- | --- | --- |
 | `saveCaptures` | `MMK_SAVE_CAPTURES` | Save live traffic locally. Keep recordings private. |
-| `replayEnabled` | `MMK_REPLAY_ENABLED` | Allow playback with a separate `MMK_DATA_DIR`. Set `MMK_REPLAY=<file.pcap>[,<speed>]` to start playback at launch. |
+| `replayEnabled` | `MMK_REPLAY_ENABLED` | Enable playback from the UI. |
 | `deadlockDetection` | `MMK_DEADLOCK_DETECTION` | Report locking problems when a thread stalls. |
 | `webviewDebugging` | `MMK_WEBVIEW_DEBUGGING` | Keep WebView2 debugging switches at startup. Local programs can then control the UI. |
 | `logToStderr` | `MMK_LOG_STDERR` | Also send logs to stderr. |
 
-Use `MMK_CORE_DLL` to load a trusted local DLL. See [test inputs and setup](spec/README.md).
+Set a separate `MMK_DATA_DIR` for launch-time playback with `MMK_REPLAY=<file.pcap>[,<speed>]`.
 
 ## Translations
 
 Add each key to `src/locales/zh-TW.ts`, `ja.ts` and `en.ts`. Name keys by location, such as `settings.capture.nic`. Use `common` for shared labels. Render with `t(key, values)`, use `{name}` for a value or `{n|one|other}` for a count, and mark stored keys with `N(key)`.
 
-Rust sends a `Msg` with an `err.` or `status.` key and any named values. Keep system messages as `Msg::text`. Preserve failed calls with `asMsg(e)` and display them with `host()`. Run the type check and [translation tests](src/lib/__tests__/i18n.test.ts).
+Rust sends a `Msg` with an `err.` or `status.` key and any named values. Keep system messages as `Msg::text`. Preserve failed calls with `asMsg(e)` and display them with `host()`. Run `npm run locales:check`, `npm run types:check` and the [translation tests](src/lib/__tests__/i18n.test.ts).
 
 ## Before publishing
 
@@ -48,6 +48,10 @@ This repository is public. Use fictional examples. Keep recordings and personal 
 
 Linux CI runs the shared Rust tests and Vitest. The Windows job builds and verifies the desktop executable after those tests pass. Run `npm test` on Windows for desktop tests. [Playwright](e2e/README.md) runs locally. The merge gate checks draft status, the `hold` label and a Conventional Commits title.
 
-The app version is `[workspace.package].version` in `Cargo.toml`. Before 1.0, increment MINOR for features and breaking changes, PATCH for fixes. From 1.0, use [SemVer](https://semver.org). See [the contract](proto/proto/mmk.proto) for compatibility rules. The record and container formats have separate counters, `CODEC_VERSION` and `CONTAINER_VERSION`. The build computes `RULES_VERSION` from the calculation inputs.
+Use [testkit](testkit/src/lib.rs) for reproducible events and stateful sessions. Set `PROPTEST_RNG_SEED=1` to match Linux CI. For local DLL integration tests, set `MMK_CORE_DLL` to a trusted compatible file and explicitly select the ignored tests. They require the DLL when run.
+
+[The meter build](meter/build.rs) hashes `meter/src`, `proto/src` and `proto/proto` for `RULES_VERSION`. Even edits to comments there can invalidate saved summaries.
+
+The app version is `[workspace.package].version` in `Cargo.toml`. Before 1.0, increment MINOR for features and breaking changes, PATCH for fixes. From 1.0, use [SemVer](https://semver.org). See [the contract](proto/proto/mmk.proto) for compatibility rules. The record and container formats have separate counters, `CODEC_VERSION` and `CONTAINER_VERSION`.
 
 Draft a GitHub release for `vX.Y.Z` with its notes, then push the matching tag. The [release workflow](.github/workflows/release.yml) checks the version, builds and signs the executable, uploads `MMK.exe`, `MMK.exe.sig` and `latest.json`, then publishes the draft.

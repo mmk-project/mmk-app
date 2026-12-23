@@ -1,6 +1,4 @@
-//! Test support for the rebuild of the app, module by module (`spec/README.md`): what a module's tests need to feed the old
-//! code (the oracle) and the new code the same inputs. Everything here is made by code; no captured data and no game data
-//! enters this public repository.
+//! Generate reproducible inputs for comparison tests. Keep recordings and game data out of this crate.
 //!
 //! - [`events`]: builders of the core's events (`wire::Event`).
 //! - [`sessions`]: proptest strategies of event streams that look like a session (a few players and monsters, zone
@@ -12,7 +10,7 @@ pub mod events;
 pub mod sessions;
 
 /// The core a test runs against: the file `MMK_CORE_DLL` names (the variable the app reads too), if it is there.
-/// Tests that need a core skip when there is none; see `spec/README.md` for where CI gets one.
+/// Set this before explicitly running the ignored DLL integration tests.
 pub fn core_dll() -> Option<std::path::PathBuf> {
     std::env::var_os("MMK_CORE_DLL")
         .map(std::path::PathBuf::from)

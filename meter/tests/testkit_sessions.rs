@@ -1,5 +1,4 @@
-//! The harness works from this crate: generated sessions go through `Fights` (spec/README.md). Not a module's tests; the
-//! first use of the support every module's oracle tests build on.
+//! Feed generated sessions through `Fights` to test the meter with the shared testkit.
 
 use mmk_meter::Fights;
 use mmk_proto::wire::event::Kind;

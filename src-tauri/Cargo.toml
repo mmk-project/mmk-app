@@ -10,8 +10,6 @@ license.workspace = true
 name = "mmk_lib"
 
 [features]
-# There is no `dev` feature: what only dev builds had (saving packets, replaying a recording, parking_lot's deadlock
-# detector) is in every build, as settings with an environment variable each (src/config.rs, ADR 0003).
 # The e2e test data's generator (src/e2e_fixtures.rs): an ignored test, run by hand on a machine with records.
 fixture-gen = []
 
@@ -22,7 +20,6 @@ tauri-build = { version = "2", features = [] }
 [dev-dependencies]
 # Independent tag checks on original recordings in the local migration test.
 prost = "0.14"
-# Test support and generated inputs for the rebuild's oracle tests (spec/README.md).
 proptest = { version = "1", default-features = false, features = ["std"] }
 mmk-testkit = { path = "../testkit" }
 mmk-meter = { path = "../meter", features = ["ts"] }

@@ -49,9 +49,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != Cargo.toml [workspace.package] version $version"; exit 1; }
             gh release view "$GITHUB_REF_NAME" > /dev/null || { echo "draft the release $GITHUB_REF_NAME with its notes first"; exit 1; }
-            # RULE-0018: a published release is never changed; only a draft takes its files.
             [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true ] || { echo "release $GITHUB_REF_NAME is published already: a new build is a new version"; exit 1; }
-            # RULE-0019: only a commit on main is released.
             git fetch --quiet origin main
             git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$GITHUB_SHA is not on main"; exit 1; }
           else

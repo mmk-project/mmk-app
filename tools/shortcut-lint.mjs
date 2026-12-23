@@ -1,8 +1,7 @@
 // Checks the rules of the project's "no shortcut" standard that a machine can check. Run on a repository root:
 //   node tools/shortcut-lint.mjs [root]                 report every hit, exit 0 (warning mode)
 //   node tools/shortcut-lint.mjs [root] --strict        exit 1 when there is a hit
-//   Exit 2 when the script itself fails (a bad argument, git or a file it cannot read): never taken for "no hits" or
-//   for "hits" (a CI step checks for it apart from the hits it prints).
+//   Exit 2 indicates an invalid argument, git error or unreadable file.
 //   node tools/shortcut-lint.mjs [root] --pr <base> --pr-body <file>
 //                                                       also the checks of a change: B6 (against the diff from <base>), P3 (the PR text)
 // Each hit prints `<rule> <path>:<line> <text>`. A hit is waived by a comment on its line or the line above:
@@ -17,7 +16,6 @@
 //   B6   a new offset or opcode constant in the parsers without a drift counter in the same change
 //   P3   the PR text has no Verification section
 //   A2   (e2e) a Chinese or Japanese literal in a test that is part of a UI text (src/locales): find it by its key (e2e/text.ts)
-// Not covered here (not mechanical): D18 is `cargo check` (dead_code) and `vue-tsc --noUnusedLocals`, run by the CI.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'

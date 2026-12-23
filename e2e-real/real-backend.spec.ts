@@ -1,10 +1,6 @@
-// The UI on the real backend (audit item 3, the app's side): a dev build of MMK, with the real core, plays a packet
-// recording (MMK_REPLAY) and serves its remote view; this asks it for the fights the way the page does and compares
-// them with what the core's own test approved for that recording, then opens the page and reads the meter.
-//
-// Not run with the other specs (they run on made-up fights in e2e/, against the vite dev server). The recordings
-// are not in this repository: they are run where they are kept, by the core's ops/real-backend script, which starts
-// MMK and runs `npx playwright test -c playwright.config.real.ts` with:
+// Replay a recording with a separate MMK identifier and data directory. Compare the remote view
+// against the approved totals, then check the meter UI. The external replay runner starts MMK
+// and invokes `npx playwright test -c playwright.config.real.ts` with:
 //   MMK_REAL_URL     the remote view's address (http://127.0.0.1:<port>)
 //   MMK_REAL_KEY     its view key
 //   MMK_REAL_EXPECT  a JSON file: what the recording should come to (shape: Expect below)

@@ -130,8 +130,7 @@ test(`fight ${EFFECTS}: a shatter lists the hits whose stacks it used, and the c
   const c = page.locator('main [role=tabpanel][data-state=active] canvas')
   const { at, box: b } = await plotOf(c)
   const p = at(boom.t, boom.amount)
-  // This tap has missed now and then on CI (chromium, 375 wide) and never where it can be run again and again: what the
-  // canvas received, and where it was then, go on the failure, so the next miss says why.
+  // Record pointer events and canvas bounds to diagnose missed taps.
   await page.evaluate(() => {
     const w = window as unknown as { __taps: string[] }
     w.__taps = []

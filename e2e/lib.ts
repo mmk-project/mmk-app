@@ -13,7 +13,6 @@ export const BOSS = 102
 export const BOSS2 = 106
 export const DUNGEON = 3
 export const EFFECTS = 123
-export const PARTY = 90
 export const CALC = 200
 
 export function fixture(id: number): Fixture {
@@ -274,8 +273,7 @@ export async function go(page: Page, hash: string) {
 }
 
 /**
- * A chart's geometry as it last drew (its canvas's `data-plot`, HitCauses.vue), once it has drawn at the size it has
- * now and stands still: on CI the canvas has had no height for seconds, and then moved, after the page showed.
+ * Wait for the canvas and its data-plot geometry to settle at the same size.
  * `at(t, amount)` is where a hit is drawn, in page px, by the chart's own axes (src/lib/chart/view.ts).
  */
 export async function plotOf(canvas: Locator) {
