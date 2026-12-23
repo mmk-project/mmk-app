@@ -116,6 +116,39 @@ test('altering: each work with how far it is and the time it has left', async ({
   await expect(facilities.locator('[data-name], [data-work][title]')).toHaveCount(0)
 })
 
+test('processing page keeps a left-aligned seven-slot row regardless of the available slots', async ({ page }) => {
+  await open(page)
+  await page.evaluate(() => (location.hash = '#/altering'))
+  const groups = page.locator('[data-facility]')
+  await expect(groups).toHaveCount(6)
+  await processing(page, [2, 5, 6, 7, 8, 0], [2, 5, 6, 7, 6, 6])
+  await expect(groups.locator('[data-work]')).toHaveCount(28)
+  for (const [width, height] of [[900, 983], [390, 844], [1280, 800]] as const) {
+    await page.setViewportSize({ width, height })
+    const rows = await groups.evaluateAll((cards) => cards.map((card) => {
+      const list = card.querySelector('ul')!
+      const edge = list.getBoundingClientRect().left + parseFloat(getComputedStyle(list).paddingLeft)
+      const slots = [...list.querySelectorAll('[data-slot]')].map((el) => el.getBoundingClientRect())
+      const first = slots[0]!
+      return {
+        width: first.width,
+        left: first.left - edge,
+        gaps: slots.slice(1, 7).map((r, i) => r.left - slots[i]!.right),
+        columns: slots.filter((r) => Math.abs(r.top - first.top) < 1).length,
+        wrapped: slots.length < 8 || (slots[7]!.top >= first.bottom && Math.abs(slots[7]!.left - edge) < 1),
+        fits: list.scrollWidth <= list.clientWidth + 1 && list.scrollHeight <= list.clientHeight + 1,
+      }
+    }))
+    expect(rows.map((r) => r.columns)).toEqual([2, 5, 6, 7, 7, 6])
+    for (const r of rows) {
+      expect(Math.abs(r.left)).toBeLessThan(1)
+      expect(Math.abs(r.width - rows[0]!.width)).toBeLessThan(1)
+      for (const gap of r.gaps) expect(gap).toBeCloseTo(4, 0)
+      expect(r.wrapped && r.fits).toBe(true)
+    }
+  }
+})
+
 test('all stations and rings fit without clipping, including short windows and legacy boards', async ({ page }) => {
   await open(page)
   await page.evaluate(() => (location.hash = '#/altering'))
