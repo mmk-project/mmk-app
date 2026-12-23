@@ -157,10 +157,10 @@ test('processing page centers the widest row and aligns shorter rows to its left
     for (const r of rows) {
       expect(Math.abs(r.inset - rows[3]!.inset)).toBeLessThan(1)
       expect(Math.abs(r.width - rows[0]!.width)).toBeLessThan(1)
-      const expected = Math.min(r.width / 2, Math.max(4, (r.available - 7 * r.width) / 6))
+      const expected = Math.min(r.width * 0.35, Math.max(4, (r.available - 7 * r.width) / 6))
       for (const gap of r.gaps) {
         expect(gap).toBeCloseTo(expected, 0)
-        expect(gap).toBeLessThanOrEqual(r.width / 2 + 0.1)
+        expect(gap).toBeLessThanOrEqual(r.width * 0.35 + 0.1)
       }
       expect(r.centered).toBe(true)
       expect(r.wrapped && r.fits).toBe(true)

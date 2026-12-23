@@ -149,7 +149,7 @@ header {
   --free-gap: calc((100% - var(--slot-columns) * var(--slot-width)) / max(1, var(--slot-columns) - 1));
   grid-template-columns: repeat(var(--slot-columns), minmax(0, var(--slot-width)));
   grid-auto-rows: minmax(0, 1fr);
-  column-gap: clamp(4px, var(--free-gap), var(--slot-width) / 2);
+  column-gap: clamp(4px, var(--free-gap), var(--slot-width) * 0.35);
   padding: 0 min(1.25cqw, 0.5rem) min(3cqh, 0.5rem);
 }
 [data-facility] :deep([data-left]) {
