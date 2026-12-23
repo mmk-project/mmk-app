@@ -76,6 +76,7 @@ const C = 2 * Math.PI * R
         data-left
         >{{ work.done ? t('altering.ready') : clock(work.making ? work.left : work.duration) }}</span
       >
+      <span v-else-if="!unknown" text-muted>—</span>
     </span>
     <slot />
   </li>

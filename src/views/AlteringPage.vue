@@ -77,7 +77,9 @@ const updated = computed(() => {
               <IconOrSlot :src="facilityIcon(f.facility)" shrink-0 object-contain data-facility-icon />
               <b flex-1 min-w-0 v-fit>{{ facilityName(f.facility) }}</b>
               <span v-if="latest && f.capacity == null" text-muted data-unknown>{{ t('altering.unknownSlots') }}</span>
-              <span v-if="f.left > 0" shrink-0 font-semibold tabular-nums text-accent data-total>{{ clock(f.left) }}</span>
+              <span shrink-0 font-semibold tabular-nums :class="f.left > 0 ? 'text-accent' : 'text-muted'" data-total>
+                {{ f.left > 0 ? clock(f.left) : '—' }}
+              </span>
             </header>
             <ul flex-1 min-h-0 grid justify-start>
               <AlteringSlot
