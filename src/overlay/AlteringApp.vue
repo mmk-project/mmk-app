@@ -73,8 +73,6 @@ const icon = (f: AlterStation) => {
       grid
       w-fit
       rounded-lg
-      pl-3
-      pt-3
       gap-3
       :style="{ gridTemplateColumns: `repeat(${Math.min(cfg.perRow, jobs.length)}, max-content)` }"
     >

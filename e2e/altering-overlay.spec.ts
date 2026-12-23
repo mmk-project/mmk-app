@@ -41,7 +41,11 @@ async function check(page: Page, rows: number[]) {
         const lines = new Map<number, number>()
         for (const icon of icons) {
           const r = icon.getBoundingClientRect()
-          const p = icon.parentElement!.getBoundingClientRect()
+          // Measure the actual item tile in compact mode, and the whole facility in normal mode.
+          const tile = icon.closest('[data-slot]')?.querySelector('[data-ring] > div span')
+          const anchor = tile ?? icon.closest('[data-altering-facility]')
+          if (!anchor) return ['missing anchor']
+          const p = anchor.getBoundingClientRect()
           if (r.width < 1 || Math.abs(r.x + r.width / 2 - p.x) >= 1 || Math.abs(r.y + r.height / 2 - p.y) >= 1)
             return ['misaligned']
           const y = Math.round(p.y)
@@ -96,7 +100,10 @@ test('compact fills across facilities and remains movable while idle', async ({ 
   for (const perRow of [1, 30, 6]) {
     await layout(page, { compact: true, perRow }, perRow === 6 ? 125 : 100)
     await check(page, perRow === 6 ? [6, 6, 3] : perRow === 1 ? Array(15).fill(1) : [15])
-    const inset = await page.locator('[data-compact]').evaluate(el => {
+    const compact = page.locator('[data-compact]')
+    await expect(compact).toHaveCSS('padding', '0px', { timeout: 800 })
+    await expect(compact).toHaveCSS('gap', '12px')
+    const inset = await compact.evaluate(el => {
       const box = el.getBoundingClientRect()
       const slots = [...el.querySelectorAll('[data-slot]')].map(slot => slot.getBoundingClientRect())
       return Math.max(box.bottom - Math.max(...slots.map(b => b.bottom)), box.right - Math.max(...slots.map(b => b.right)))

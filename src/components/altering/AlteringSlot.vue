@@ -30,7 +30,6 @@ const C = 2 * Math.PI * R
   >
     <div relative shrink-0 data-ring>
       <div class="aspect-square h-full relative mx-auto">
-        <GameIcon v-if="!unknown" kind="item" :name="work?.icon ?? ''" round class="absolute inset-[17.6%] !size-auto" />
         <svg viewBox="0 0 52 52" absolute inset-0 size-full class="-rotate-90" aria-hidden="true">
           <circle
             cx="26"
@@ -54,6 +53,10 @@ const C = 2 * Math.PI * R
             :class="work.done ? 'stroke-good' : 'stroke-accent'"
           />
         </svg>
+        <div v-if="!unknown" class="absolute inset-[17.6%]">
+          <GameIcon kind="item" :name="work?.icon ?? ''" round class="absolute inset-0 !size-auto" />
+          <slot />
+        </div>
       </div>
       <span
         v-if="!unknown"
@@ -78,7 +81,6 @@ const C = 2 * Math.PI * R
       >
       <span v-else-if="!unknown" class="text-muted opacity-70">{{ clock(0) }}</span>
     </span>
-    <slot />
   </li>
 </template>
 
