@@ -39,8 +39,8 @@ Rust sends a `Msg` with an `err.` or `status.` key and any named values. Keep sy
 
 This repository is public. Use fictional examples. Keep recordings and personal data out of commits, screenshots, logs and comments.
 
-- Keep the pre-push hook enabled. Without npm, run `git config core.hooksPath .githooks`. Maintainers configure `MMK_SCAN_RULES` or `mmk.scanRules` with the local rules module. The hook checks added lines, paths, ref names and commit messages. CI does not repeat this check.
-- Check author, committer and trailer addresses, including those copied into squash commits. Use `<id>+<login>@users.noreply.github.com`. The scanner also accepts `noreply@github.com` and `noreply@anthropic.com`.
+- Keep the pre-push hook enabled. Without npm, run `git config core.hooksPath .githooks`. Both `--text` and pushes to the main repository require the local rules module via `MMK_SCAN_RULES` or `mmk.scanRules`. The hook checks added lines, paths, ref names and commit messages. CI does not repeat this check.
+- The scanner checks author and committer addresses and every email in the message, including squash trailers. Use `<id>+<login>@users.noreply.github.com`. It also accepts `noreply@github.com` and `noreply@anthropic.com`.
 - Post public text through `node tools/gh-public.mjs <gh arguments>`. The wrapper scans issue and pull request text before sending it. Check drafts locally with `node tools/public-scan.mjs --text <file|->`.
 - If sensitive data was published, rotate exposed credentials. Archiving a pull request or deleting a branch can leave its commits reachable.
 
