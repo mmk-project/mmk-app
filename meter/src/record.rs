@@ -227,6 +227,7 @@ impl Fights {
                 | Kind::TargetStatus(_)
                 | Kind::AimChange(_)
                 | Kind::QuestChange(_)
+                | Kind::AlteringChange(_)
                 | Kind::CoreReset(_),
             )
             | None => false,
@@ -280,6 +281,7 @@ pub fn time(e: &wire::Event) -> Option<f64> {
         Kind::CoreReset(x) => x.t,
         Kind::AimChange(_) | Kind::TargetStatus(_) => return None,
         Kind::QuestChange(x) => x.t,
+        Kind::AlteringChange(x) => x.t,
         Kind::Status(_)
         | Kind::HitCorrected(_)
         | Kind::SkillGrades(_)

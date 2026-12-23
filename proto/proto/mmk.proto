@@ -980,6 +980,7 @@ message Event {
     QuestChange quest_change = 29;
     AimChange aim_change = 30;
     TargetStatus target_status = 31;
+    AlteringChange altering_change = 32;
   }
 }
 
@@ -1673,6 +1674,13 @@ enum QuestStatus {
 // The character's altering facilities, each with its queue. Since contract 1.18.
 message AlteringBoard {
   repeated AlteringQueue queues = 1;
+}
+
+// One complete facility queue before the login snapshot. An empty queue clears only this facility.
+// Missing capacity leaves the last known number of unlocked slots unchanged.
+message AlteringChange {
+  double t = 1;
+  AlteringQueue queue = 2;
 }
 
 message AlteringQueue {
