@@ -57,7 +57,6 @@ test('a notice pops up as it comes, and goes into the list', async ({ page }) =>
   await expect(bell(page)).toHaveAccessibleName(L('notify.unreadTitle', { n: 4 }))
   await send(page)
   const toast = page.locator('[data-notify-toast]')
-  // shortcut-ok(A2): an item's name from the test data, not a UI text.
   await expect(toast).not.toContainText('冒險家')
   await expect(toast).toContainText(L('notice.altering.done', { item: '皮革' }))
   await expect(bell(page)).toHaveAccessibleName(L('notify.unreadTitle', { n: 5 }))

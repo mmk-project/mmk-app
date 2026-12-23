@@ -83,7 +83,8 @@ const ALL = [
   /^index\.html$/,
   /^public\//,
   /^src\/assets\//,
-  /^src\/dev\/fixture\.ts$/,
+  // The browser fixtures load only in development and are absent from the production module graph.
+  /^src\/dev\//,
   /^e2e\/((lib|text|processing|warm-up)\.ts|fixtures\/|fonts\/)/,
   /^tools\/affected-e2e\.mjs$/,
   /^\.github\/workflows\//,

@@ -17,7 +17,6 @@ Run `npm run dev:ui` and open `/?fixture=102,123`. Append `&live=106&speed=6` to
 
 - 102 and 106 exercise large field fights. Use 3 for a long dungeon fight and 123 for effects.
 - 86 and 88 cover groups of 16 and 8 players.
-- `node tools/e2e-fixture-counts.mjs` derives hit counts from recorded tags. Only players with hit logs have counts.
 
 ## Layout checks
 
