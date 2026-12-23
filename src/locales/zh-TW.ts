@@ -364,6 +364,8 @@ const zhTW = {
   'common.unitWan': '萬',
   'common.unitYi': '億',
   'common.use': '使用',
+  'common.waitingUpdate': '等待資料更新',
+  'common.waitingUpdateHint': '收到本次遊戲資料後，這一頁會自動顯示。',
   'common.waitingFight': '等待戰鬥',
   'common.walletOnCharacterPage': '角色頁的貨幣',
   'common.weekly': '每週',

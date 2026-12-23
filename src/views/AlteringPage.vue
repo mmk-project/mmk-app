@@ -70,20 +70,19 @@ const updated = computed(() => {
             :key="f.facility"
             class="card"
             min-w-0
-            flex
-            flex-col
+            grid
             data-facility
             :data-idle="f.works.length ? undefined : true"
           >
-            <header flex items-center whitespace-nowrap>
+            <header grid items-center content-center whitespace-nowrap>
               <IconOrSlot :src="facilityIcon(f.facility)" shrink-0 object-contain data-facility-icon />
-              <b flex-1 min-w-0 v-fit>{{ facilityName(f.facility) }}</b>
-              <span v-if="latest && f.capacity == null" text-muted data-unknown>{{ t('altering.unknownSlots') }}</span>
-              <span shrink-0 font-semibold tabular-nums :class="f.left > 0 ? 'text-accent' : 'text-muted opacity-70'" data-total>
+              <b min-w-0 v-fit>{{ facilityName(f.facility) }}</b>
+              <span v-if="latest && f.capacity == null" v-fit text-muted data-unknown>{{ t('altering.unknownSlots') }}</span>
+              <span v-fit font-semibold tabular-nums :class="f.left > 0 ? 'text-accent' : 'text-muted opacity-70'" data-total>
                 {{ clock(f.left) }}
               </span>
             </header>
-            <ul flex-1 min-h-0 grid justify-center>
+            <ul min-w-0 min-h-0 grid justify-center>
               <AlteringSlot
                 v-for="i in latest ? f.displaySlots : 0"
                 :key="i"
@@ -131,26 +130,38 @@ section,
     border-radius: min(0.75rem, 4cqh);
   }
 }
+[data-facility] {
+  grid-template-columns: min(8.1rem, 25%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
 header {
-  font-size: min(4cqw, 20cqh, 0.875rem);
+  --icon: min(1.3rem, 4.5cqw, 26cqh);
+  grid-template-columns: var(--icon) minmax(0, 1fr);
+  gap: min(0.3rem, 3cqh) min(0.35rem, 1cqw);
+  padding-left: min(0.8rem, 2cqw);
+  font-size: min(3.5cqw, 18cqh, 0.875rem);
   line-height: 1.2;
-  gap: 0.4em;
-  padding: min(3cqh, 0.5rem) 0.65em 0;
 }
 [data-facility-icon] {
-  width: 1.4em;
-  height: 1.4em;
+  width: var(--icon);
+  height: var(--icon);
+}
+header > :is(b, span) {
+  grid-column: 2;
+}
+[data-total] {
+  font-size: min(3cqw, 17cqh, 0.82rem);
 }
 [data-unknown] {
   font-size: 0.8em;
 }
 [data-facility] > ul {
-  --slot-width: clamp(40px, 50cqh, 5rem);
+  --slot-width: clamp(40px, 65cqh, 5rem);
   --free-gap: calc((100% - var(--slot-columns) * var(--slot-width)) / max(1, var(--slot-columns) - 1));
   grid-template-columns: repeat(var(--slot-columns), minmax(0, var(--slot-width)));
   grid-auto-rows: minmax(0, 1fr);
   column-gap: clamp(4px, var(--free-gap), var(--slot-width) * 0.35);
-  padding: 0 min(1.25cqw, 0.5rem) min(3cqh, 0.5rem);
+  padding-inline: min(1.25cqw, 0.5rem);
 }
 [data-facility] :deep([data-time] > span) {
   line-height: 1.2;

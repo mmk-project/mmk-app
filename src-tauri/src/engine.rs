@@ -138,6 +138,8 @@ pub struct Status {
     pub profile: crate::profile::ProfileInfo,
     /// The game's traffic is read, and whose game it is is not known: what is made waits to be put in its place.
     pub unidentified: bool,
+    #[cfg_attr(test, ts(inline))]
+    pub received: crate::progress::Received,
 
     pub usage: Usage,
 }
@@ -1237,13 +1239,14 @@ impl Ctx {
             if last_status.elapsed() >= STATUS_EVERY {
                 last_status = Instant::now();
                 let usage = sampler.sample();
-                let (in_combat, fight, idle) = {
+                let (in_combat, fight, idle, received) = {
                     let mut tracker = self.tracker.lock();
                     history.release_saved_hits(&mut tracker.fights);
                     (
                         in_combat(&tracker.fights.current, tracker.fights.idle, unix_now()),
                         tracker.fights.current.id,
                         tracker.fights.idle,
+                        tracker.progress.received,
                     )
                 };
                 let mut s = self.status.lock();
@@ -1255,6 +1258,7 @@ impl Ctx {
                     }
                 }
                 s.in_combat = in_combat;
+                s.received = received;
                 s.packets = core.packets;
                 s.frames = core.frames;
                 s.messages = core.messages;

@@ -17,6 +17,8 @@ import { connect } from '@/lib/events'
 import { adopt, KeyRejected } from '@/lib/scanLink'
 import { useZoom } from '@/lib/zoom'
 import { useAppStore } from '@/stores/app'
+import { useCharacterStore } from '@/stores/character'
+import { useMeterStore } from '@/stores/meter'
 import { useUpdateStore } from '@/stores/update'
 import { report } from '@/lib/report'
 
@@ -24,6 +26,33 @@ const web = useTemplateRef('web')
 const history = useTemplateRef('history')
 const app = useAppStore()
 const route = useRoute()
+const character = useCharacterStore()
+const meter = useMeterStore()
+
+// A saved snapshot alone cannot tell us what is current. Keep navigation and saved history available.
+const waiting = computed(() => {
+  const got = app.status.received
+  switch (route.name) {
+    case 'progress':
+      return !got?.missions
+    case 'quests':
+      return !got?.quests
+    case 'items':
+      return !got?.inventory
+    case 'shops':
+      return !got?.barter || !got.inventory
+    case 'altering':
+      return !got?.altering
+    case 'character':
+      return !character.now?.id || (!character.now.equipmentKnown && !got?.inventory)
+    case 'meter':
+    case 'analysis':
+      return meter.viewingId === null && !meter.live?.hits && !meter.live?.target
+    default:
+      return false
+  }
+})
+
 const update = useUpdateStore()
 // Ctrl + − 0 work with the menu closed too.
 useZoom()
@@ -51,7 +80,13 @@ onMounted(async () => {
   <TopBar @history="history?.open()" />
   <div class="body">
     <SideNav @web="web?.open()" />
-    <RouterView />
+    <main v-if="waiting" class="page" data-waiting grid place-items-center p-4 role="status">
+      <div text-center>
+        <p text-accent font-semibold>{{ route.meta.combat ? t('common.waitingFight') : t('common.waitingUpdate') }}</p>
+        <p mt-2 text-sm text-muted>{{ t('common.waitingUpdateHint') }}</p>
+      </div>
+    </main>
+    <RouterView v-else />
   </div>
   <!-- Pages about fights only. -->
   <ReplayBar v-if="route.meta.combat" />

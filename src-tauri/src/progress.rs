@@ -627,8 +627,20 @@ pub struct Progress {
     pub characters: Vec<CharacterProgress>,
 }
 
+/// Data received from the game in this run. Loading progress from disk never populates these flags.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct Received {
+    pub missions: bool,
+    pub inventory: bool,
+    pub barter: bool,
+    pub quests: bool,
+    pub altering: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Book {
+    pub received: Received,
     pub progress: Progress,
     /// Missions and records told before whose game it is was told.
     pending: Option<wire::Missions>,
@@ -650,6 +662,7 @@ impl Book {
 
     /// What another profile keeps, in place of what is kept (what is waiting for our character's key stays).
     pub fn replace(&mut self, kept: Kept) {
+        self.received = Received::default();
         self.unreadable = !kept.writable();
         self.progress = kept.or_default();
     }
@@ -738,6 +751,7 @@ impl Book {
                 let Some(b) = r.arbeit.as_mut() else {
                     return false;
                 };
+                self.received.quests = true;
                 let new = ArbeitJobState::from(job);
                 if let Some(old) = b.jobs.iter_mut().find(|j| {
                     j.instance == job.instance || (j.instance == 0 && j.quest == job.quest)
@@ -754,6 +768,7 @@ impl Book {
                 let Some(qs) = r.quests.as_mut() else {
                     return false;
                 };
+                self.received.quests = true;
                 let new = QuestState::from(q);
                 if let Some(old) = qs.iter_mut().find(|j| j.instance == q.instance) {
                     if *old == new {
@@ -779,6 +794,7 @@ impl Book {
             }
             None => return false,
         }
+        self.received.quests = true;
         if r.altering.is_some() {
             r.altering_updated.get_or_insert(r.updated);
         }
@@ -787,7 +803,14 @@ impl Book {
     }
 
     fn identified(&mut self, id: u64) -> bool {
-        if self.me.is_some_and(|k| k != id) {
+        if let Some(previous) = self.me
+            && previous != id
+        {
+            self.received = Received {
+                altering: self.received.altering
+                    && crate::profile::account_of(previous) == crate::profile::account_of(id),
+                ..Default::default()
+            };
             // Another character than the one known: its name is told anew. A name told before any key (a capture
             // begun on a connection already open) is of this one, and stays.
             self.name = None;
@@ -863,6 +886,7 @@ impl Book {
             Some((_, board)) => board.clone(),
             None => AlterStationState::default(),
         };
+        self.received.altering = true;
         if let Some(old) = board
             .queues
             .iter_mut()
@@ -886,6 +910,10 @@ impl Book {
     }
 
     fn put_records(&mut self, id: u64, r: &wire::Records) -> bool {
+        self.received.inventory |= r.inventory.is_some();
+        self.received.barter |= r.barter.is_some();
+        self.received.quests |= r.quests.is_some() || r.arbeit.is_some();
+        self.received.altering |= r.altering.is_some();
         let mut new = Records::from(r);
         // Returning to a character can confirm a clear even when its own previous board was empty.
         let unchanged = new.altering.as_ref().is_some_and(|board| {
@@ -912,6 +940,7 @@ impl Book {
     }
 
     fn put(&mut self, id: u64, m: &wire::Missions) -> bool {
+        self.received.missions = true;
         let list = |v: &[wire::Mission]| {
             v.iter()
                 .map(|x| MissionProgress {
@@ -1190,6 +1219,69 @@ mod tests {
             dimension,
             ..Default::default()
         }))
+    }
+
+    #[test]
+    fn saved_values_and_identity_cannot_confirm_a_session_update() {
+        let mut b = Book::default();
+        let full = ev(Kind::Records(wire::Records {
+            t: 20.,
+            snapshot: true,
+            inventory: Some(Default::default()),
+            barter: Some(Default::default()),
+            quests: Some(Default::default()),
+            altering: Some(Default::default()),
+            ..Default::default()
+        }));
+        b.event(&id(1));
+        b.event(&full);
+        b.event(&missions(20., true, 2));
+
+        let mut resumed = Book {
+            progress: b.progress,
+            ..Default::default()
+        };
+        resumed.event(&id(1));
+        assert_eq!(resumed.received, Received::default());
+        resumed.event(&missions(20., true, 2));
+        assert!(resumed.received.missions);
+        assert!(!resumed.received.altering);
+        resumed.event(&full);
+        let got = resumed.received;
+        assert!(got.inventory && got.barter && got.quests && got.altering);
+        resumed.event(&id(2));
+        assert_eq!(
+            resumed.received,
+            Received {
+                altering: true,
+                ..Default::default()
+            }
+        );
+        resumed.event(&id(70000));
+        assert_eq!(resumed.received, Received::default());
+    }
+
+    #[test]
+    fn an_empty_queue_confirms_only_processing_even_when_repeated() {
+        let mut b = Book::default();
+        b.event(&id(1));
+        let clear = ev(Kind::AlteringChange(wire::AlteringChange {
+            t: 2.,
+            queue: Some(wire::AlteringQueue {
+                facility: 5,
+                ..Default::default()
+            }),
+        }));
+        b.event(&clear);
+        b.received = Received::default();
+        b.event(&clear);
+        assert_eq!(
+            b.received,
+            Received {
+                altering: true,
+                ..Default::default()
+            }
+        );
     }
 
     #[test]

@@ -101,23 +101,21 @@ test('altering: each work with how far it is and the time it has left', async ({
 
   await expect(wood.locator('[data-ring]')).toHaveCount(7)
 
-  // Only the countdown follows the name. Keep it flush right and on one line.
+  // The label and countdown share the left column. The slots have the whole card height.
   await expect(facilities.locator('[data-count]')).toHaveCount(0)
-  const heads = await busy.locator('header').evaluateAll((hs) =>
-    hs.map((h) => {
-      const name = h.querySelector('b')!.getBoundingClientRect()
-      const timer = h.querySelector('[data-total]')!
-      const total = timer.getBoundingClientRect()
-      const inner = h.getBoundingClientRect().right - parseFloat(getComputedStyle(h).paddingRight)
+  const heads = await facilities.evaluateAll((cards) =>
+    cards.map((card) => {
+      const name = card.querySelector('header b')!.getBoundingClientRect()
+      const total = card.querySelector('[data-total]')!.getBoundingClientRect()
+      const list = card.querySelector('ul')!.getBoundingClientRect()
       return {
-        atRight: Math.abs(total.right - inner) < 1,
-        afterName: total.left >= name.right,
-        oneLine: Math.abs(name.top + name.height / 2 - total.top - total.height / 2) < 2,
-        fits: h.scrollWidth <= h.clientWidth && timer.scrollWidth <= timer.clientWidth,
+        beside: Math.max(name.right, total.right) <= list.left + 1,
+        stacked: total.top >= name.bottom && Math.abs(total.left - name.left) < 1,
+        fullHeight: card.clientHeight - list.height < 1,
       }
     }),
   )
-  for (const h of heads) expect(h).toEqual({ atRight: true, afterName: true, oneLine: true, fits: true })
+  for (const h of heads) expect(h).toEqual({ beside: true, stacked: true, fullHeight: true })
 
   // Another character in the same account sees the same board.
   await page.getByRole('button', { name: '小號' }).click()
@@ -136,7 +134,7 @@ test('processing page centers the widest row and aligns shorter rows to its left
     await page.setViewportSize({ width, height })
     const rows = await groups.evaluateAll((cards) => cards.map((card) => {
       const list = card.querySelector('ul')!
-      const { left, right } = card.getBoundingClientRect()
+      const { left, right } = list.getBoundingClientRect()
       const centered = (start: DOMRect, end: DOMRect) => Math.abs(start.left - left - (right - end.right)) < 1
       const slots = [...list.querySelectorAll('[data-slot]')].map((el) => el.getBoundingClientRect())
       const first = slots[0]!
@@ -177,7 +175,7 @@ test('processing page centers the widest row and aligns shorter rows to its left
   await expect(groups.locator('[data-slot]')).toHaveCount(22)
   const insets = await groups.evaluateAll((cards) => cards.map((card) => {
     const slots = card.querySelectorAll('[data-slot]')
-    const { left, right } = card.getBoundingClientRect()
+    const { left, right } = card.querySelector('ul')!.getBoundingClientRect()
     return [slots[0]!.getBoundingClientRect().left - left, right - slots[slots.length - 1]!.getBoundingClientRect().right]
   }))
   const [start, end] = insets[0]!

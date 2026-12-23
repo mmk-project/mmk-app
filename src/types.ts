@@ -606,6 +606,7 @@ export type Status = {
    * The game's traffic is read, and whose game it is is not known: what is made waits to be put in its place.
    */
   unidentified: boolean
+  received: { missions: boolean; inventory: boolean; barter: boolean; quests: boolean; altering: boolean }
   usage: Usage
 }
 

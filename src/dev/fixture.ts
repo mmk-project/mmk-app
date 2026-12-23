@@ -168,6 +168,7 @@ export async function createFixture(): Promise<Backend> {
   const usage = { appCpu: 0.1, webviewCpu: 0.4, appMb: 9, webviewMb: 70, webviewProcs: 4 }
   let state: Status['state'] = liveId === null ? 'idle' : 'live'
   const status = (): Status => ({
+    received: { missions: true, inventory: true, barter: true, quests: true, altering: true },
     state,
     source: 'fixture',
     error: null,
