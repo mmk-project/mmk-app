@@ -18,7 +18,6 @@ import { adopt, KeyRejected } from '@/lib/scanLink'
 import { useZoom } from '@/lib/zoom'
 import { useAppStore } from '@/stores/app'
 import { useCharacterStore } from '@/stores/character'
-import { useMeterStore } from '@/stores/meter'
 import { useUpdateStore } from '@/stores/update'
 import { report } from '@/lib/report'
 
@@ -27,7 +26,6 @@ const history = useTemplateRef('history')
 const app = useAppStore()
 const route = useRoute()
 const character = useCharacterStore()
-const meter = useMeterStore()
 
 // A saved snapshot alone cannot tell us what is current. Keep navigation and saved history available.
 const waiting = computed(() => {
@@ -47,9 +45,6 @@ const waiting = computed(() => {
       return !got?.altering
     case 'character':
       return !hasCharacter
-    case 'meter':
-    case 'analysis':
-      return meter.viewingId === null && !hasCharacter && !meter.receivedCombat
     default:
       return false
   }
@@ -84,7 +79,7 @@ onMounted(async () => {
     <SideNav @web="web?.open()" />
     <main v-if="waiting" class="page" data-waiting grid place-items-center p-4 role="status">
       <div text-center>
-        <p text-accent font-semibold>{{ route.meta.combat ? t('common.waitingFight') : t('common.waitingUpdate') }}</p>
+        <p text-accent font-semibold>{{ t('common.waitingUpdate') }}</p>
         <p mt-2 text-sm text-muted>{{ t('common.waitingUpdateHint') }}</p>
       </div>
     </main>

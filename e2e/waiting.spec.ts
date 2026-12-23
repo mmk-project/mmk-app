@@ -33,7 +33,7 @@ test('saved progress stays covered until this run receives the matching data', a
   await expect(waiting).toHaveCount(0)
 })
 
-test('an empty combat view waits until the first real update, then clearing a target keeps the page open', async ({ page }) => {
+test('both combat pages stay open without data and after clearing a target', async ({ page }) => {
   await open(page)
   await page.evaluate(() => (location.hash = '#/character'))
   await expect(page.locator('[data-level]')).toBeVisible()
@@ -57,7 +57,14 @@ test('an empty combat view waits until the first real update, then clearing a ta
     }, locked)
   await send(false)
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
-  await expect(mask).toBeVisible()
+  await expect(mask).toHaveCount(0, { timeout: 1500 })
+  await expect(target).toBeVisible()
+  await page.evaluate(() => (location.hash = '#/analysis'))
+  await expect(target).toHaveCount(0)
+  await expect(page.locator('main.page > .empty, main.page .analysis-main')).toBeVisible()
+  await expect(mask).toHaveCount(0)
+  await page.evaluate(() => (location.hash = '#/'))
+  await expect(target).toBeVisible()
   await send(true)
   await expect(target).toContainText('Target')
   await send(false)
