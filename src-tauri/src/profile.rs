@@ -376,6 +376,7 @@ pub struct ProfileInfo {
 
 /// The profiles of one service, and the one in use: where fights, the world, progress and guild lines go.
 pub struct Store {
+    pub(crate) generation: u64,
     root: PathBuf,
     region: &'static str,
     keep_days: u32,
@@ -421,6 +422,7 @@ impl Store {
             root,
             region,
             keep_days,
+            generation: crate::tracking::generation(),
             personal: current.dir.clone(),
             current,
             history,
@@ -471,6 +473,16 @@ impl Store {
         self.current.account.is_some()
     }
 
+    pub(crate) fn edit_scope(&self) -> Option<crate::tracking::ProfileScope> {
+        if self.want.is_some() || self.personal != self.current.dir {
+            return None;
+        }
+        Some(crate::tracking::ProfileScope {
+            key: key(self.region, self.current.account?),
+            generation: self.generation.to_string(),
+        })
+    }
+
     pub fn info(&self) -> ProfileInfo {
         ProfileInfo {
             known: self.known(),
@@ -504,6 +516,14 @@ impl Store {
     /// The core told whose game it is: moved to (see [`Store::settle`]) when it is another account's.
     pub fn identity(&mut self, character: u64, realm: u32) {
         let account = account_of(character);
+        if self
+            .want
+            .map(|(id, _)| account_of(id))
+            .or(self.current.account)
+            != Some(account)
+        {
+            self.generation = crate::tracking::generation();
+        }
         if self.current.account == Some(account) {
             self.want = None;
             if self.current.character != Some(character) {
@@ -572,14 +592,23 @@ impl Store {
             return false;
         };
         self.want = None;
+        self.generation = crate::tracking::generation();
         self.history.wait();
         let account = account_of(character);
         let to = self.root.join(key(self.region, account));
         tracker.progress.save(&self.progress());
-        if self.current.account.is_none()
-            && let Err(e) = merge_into(&self.current.dir, &to, &self.found)
-        {
-            crate::log::warn(format_args!("profile: {e}"));
+        if self.current.account.is_none() {
+            // A pending deletion can have finished before its caller reacquires the
+            // tracker. Reconcile it while we still have the history that handled it.
+            self.history.forget_removed(&mut tracker.fights);
+            if let Err(e) = merge_into(&self.current.dir, &to, &self.found) {
+                crate::log::warn(format_args!("profile: {e}"));
+            }
+        } else if self.current.account != Some(account) {
+            // Pending fights went with the first account. Only a switch between known
+            // accounts leaves the closed fights behind, even when their ids coincide.
+            let ids: Vec<_> = tracker.fights.done.iter().map(|fight| fight.id).collect();
+            tracker.fights.forget(&ids);
         }
         let name_known = self
             .me
@@ -871,6 +900,27 @@ mod tests {
         assert_eq!(of_region(t.path(), "tw"), [b.clone(), a.clone()]);
     }
 
+    #[test]
+    fn scope_handoff_rejects_stale_writes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = Store::open(tmp.path().to_path_buf(), "tw", 30, Default::default());
+        let mut t = tracker();
+        assert!(s.edit_scope().is_none());
+        s.identity(0xabc_0001, 1);
+        assert!(s.settle(&mut t));
+        let old = s.edit_scope().unwrap();
+        s.identity(0xabc_0002, 1);
+        assert_eq!(s.edit_scope(), Some(old.clone()));
+        s.identity(0xdef_0002, 1);
+        assert!(s.edit_scope().is_none());
+        assert!(s.settle(&mut t));
+        s.identity(0xabc_0001, 1);
+        assert!(s.settle(&mut t));
+        let fresh = s.edit_scope().unwrap();
+        assert_eq!(fresh.key, old.key);
+        assert_ne!(fresh.generation, old.generation);
+    }
+
     fn tracker() -> Tracker {
         Tracker::new(20.0)
     }
@@ -902,7 +952,7 @@ mod tests {
                 })),
             ]
         };
-        tr.count(personal(0xabc_0001, 2), |t| told(&mut s, t));
+        tr.count(personal(0xabc_0001, 2), None, |t| told(&mut s, t));
         assert!(follow(&mut s, &mut tr));
         let first = s.progress();
         let history = s.history();
@@ -914,7 +964,7 @@ mod tests {
             amount: 10,
             ..Default::default()
         }))]);
-        tr.count(personal(0xdef_0001, 5), |t| told(&mut s, t));
+        tr.count(personal(0xdef_0001, 5), None, |t| told(&mut s, t));
         assert!(!follow(&mut s, &mut tr));
         assert!(Arc::ptr_eq(&history, &s.history()));
         tr.progress.save(&s.progress());
@@ -944,6 +994,35 @@ mod tests {
         assert!(follow(&mut s, &mut tr));
         check(&s.progress(), 0xdef_0001, 5);
         assert_eq!(tr.progress.progress.characters.len(), 1);
+    }
+
+    #[test]
+    fn delete_report_first_claim_before_receipt_keeps_only_surviving_fights() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut store = Store::open(tmp.path().to_owned(), "tw", 30, Default::default());
+        let mut tr = tracker();
+        tr.fights.number_from(store.first_id());
+        tr.fights.set_recording(true);
+        let pending = store.history();
+        let start = mmk_meter::view::unix_now().floor();
+        let first = crate::tests::record_closed(&mut tr, &pending, start);
+        let other = crate::tests::record_closed(&mut tr, &pending, start + 5.);
+        let removed = pending.path(first.id).unwrap();
+        let result = pending.delete_confirmed(vec![first]);
+        pending.wait();
+        assert!(!removed.exists() && tr.fights.get(first.id).is_some());
+        // The command has not received its result or reacquired the tracker.
+        store.identity(0xabc_0001, 3);
+        assert!(follow(&mut store, &mut tr));
+        let current = store.history();
+        assert!(!Arc::ptr_eq(&pending, &current));
+        assert_eq!(result.recv().unwrap().removed, [first.id]);
+        assert!(tr.fights.get(first.id).is_none());
+        assert!(tr.fights.get(other.id).is_some());
+        assert!(current.path(other.id).unwrap().is_file());
+        let rows = current.rows(mmk_meter::view::summaries(&tr.fights));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].summary.id, other.id);
     }
 
     #[test]

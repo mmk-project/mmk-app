@@ -1,4 +1,4 @@
-// Our character now, for the character page (`character` events, lib/events.ts; asked for once at start).
+// Verified identity and zone from the initial snapshot and character events.
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type { Character } from '@/types'

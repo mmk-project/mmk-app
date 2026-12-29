@@ -3,9 +3,9 @@
 // Installed from the settings.
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { api, listen } from '@/lib/backend'
+import { api, listen, operationId, type CommandTicket } from '@/lib/backend'
 import { asMsg } from '@/lib/i18n'
-import type { BuildInfo, Msg, UpdaterState } from '@/types'
+import type { BuildInfo, Msg, UpdaterState, CommandReply } from '@/types'
 import { report } from '@/lib/report'
 
 export const useUpdateStore = defineStore('update', () => {
@@ -23,7 +23,8 @@ export const useUpdateStore = defineStore('update', () => {
   const error = ref<Msg | ''>('')
 
   function apply(s: UpdaterState) {
-    latest.value = s.latest
+    // The latest offer is independent of what an earlier installation put on disk.
+    if (!installing.value) latest.value = s.latest
     checked.value = s.checked
     checking.value = s.checking
     if (!installing.value) error.value = s.error ?? ''
@@ -52,25 +53,56 @@ export const useUpdateStore = defineStore('update', () => {
     }
   }
 
-  /** Download the new version and restart into it; on success the app exits. */
-  async function install() {
-    if (installing.value || reopen.value) return
+  /** Recover an installation even if the original window closed before its reply. */
+  function reconcile(reply: CommandReply) {
+    if (reply.ended) {
+      reopen.value = false
+      installing.value = false
+    } else if (reply.record?.applied) {
+      reopen.value = reply.record.restart === 'failed'
+      installing.value = reply.record.restart === 'ok'
+    } else if (reply.outcome !== 'unknown') installing.value = false
+  }
+
+  async function install(original?: CommandTicket, expected = latest.value) {
+    if (installing.value || reopen.value || !expected) return
     installing.value = true
     progress.value = null
     error.value = ''
-    const stop = await listen<[number, number]>('update-progress', ([got, total]) => (progress.value = total ? got / total : null))
+    let stop: (() => void) | undefined
     try {
-      if (!(await api.installUpdate())) {
-        reopen.value = true
-        installing.value = false
-      }
+      const ticket = original ?? { id: operationId(), version: (await api.commandResult('update')).next }
+      stop = await listen<[number, number]>(
+        'update-progress',
+        ([got, total]) => (progress.value = total ? got / total : null),
+      ).catch(() => undefined)
+      const reply = await api.installUpdate(ticket, expected)
+      reconcile(reply)
+      if (reply.outcome === 'failed')
+        error.value = (await api.updateState().catch(() => null))?.error ?? { key: 'err.update.busy', params: {} }
+      return reply
     } catch (e) {
       error.value = asMsg(e)
       installing.value = false
+      if (original) throw e
     } finally {
-      stop()
+      stop?.()
     }
   }
 
-  return { build, latest, checked, checking, installing, reopen, progress, error, follow, loadBuild, check, install }
+  return {
+    build,
+    latest,
+    checked,
+    checking,
+    installing,
+    reopen,
+    progress,
+    error,
+    follow,
+    loadBuild,
+    check,
+    install,
+    reconcile,
+  }
 })

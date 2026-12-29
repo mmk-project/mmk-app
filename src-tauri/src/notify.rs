@@ -2,7 +2,7 @@
 //!
 //! From what is kept of the characters (progress.rs) and the game's names, `plan` works out every notice to come: a
 //! processing job done, daily or weekly missions left unfinished before they start over, followed barter products
-//! that can be bought again, a quest or part-time job about to run out. The plan is made again from what is known
+//! that can be bought again, a quest or part-time job about to run out, or the hourly summoning barrier. The plan is made again from what is known
 //! now on every look (`start`, every `TICK`), so it is rebuilt after a restart from what was kept, and a notice
 //! whose cause went away (the job taken, the missions done) is never sent. One due is sent once (`Store::due`, by
 //! its key), kept in the list every device shows, and handed to each `Sink`.
@@ -54,6 +54,9 @@ pub enum NoticeKind {
     Barter,
     /// A quest or part-time job runs out soon.
     Quest,
+    /// Hourly while the signed-in character can still collect rewards.
+    #[serde(rename = "summonCircle")]
+    HourlySummon,
 }
 
 /// Where a notice goes. Every notice sent is kept in the bell's list, wherever it goes; these say where it pops up.
@@ -90,7 +93,7 @@ impl Channel {
 #[serde(rename_all = "camelCase")]
 pub struct NotifyRule {
     pub channels: Vec<Channel>,
-    /// Minutes before the moment (0: at it). Not used for barter: the stock is back at the shop's reset.
+    /// Minutes before the moment (0: at it). Unused for restocks and hourly summoning barriers.
     pub lead_mins: u32,
 }
 
@@ -160,6 +163,11 @@ pub struct NotifyConfig {
     pub weekly: NotifyRule,
     pub barter: NotifyRule,
     pub quest: NotifyRule,
+    #[serde(default)]
+    pub summon_circle: NotifyRule,
+    /// Empty allows any current character. IDs stay decimal strings across the UI boundary.
+    #[serde(default)]
+    pub summon_characters: Vec<String>,
     pub quiet: QuietHours,
 }
 
@@ -173,6 +181,8 @@ impl Default for NotifyConfig {
             weekly: NotifyRule::new(360),
             barter: NotifyRule::new(0),
             quest: NotifyRule::new(30),
+            summon_circle: NotifyRule::default(),
+            summon_characters: Vec::new(),
             quiet: QuietHours::default(),
         }
     }
@@ -188,12 +198,14 @@ impl NotifyConfig {
             &mut self.weekly,
             &mut self.barter,
             &mut self.quest,
+            &mut self.summon_circle,
         ] {
             r.lead_mins = r.lead_mins.min(7 * 24 * 60);
             r.channels.retain(|c| Channel::PROVIDED.contains(c));
             r.channels.sort();
             r.channels.dedup();
         }
+        self.summon_circle.lead_mins = 0;
         self.quiet.from %= 24 * 60;
         self.quiet.to %= 24 * 60;
         self
@@ -207,6 +219,7 @@ impl NotifyConfig {
             NoticeKind::Weekly => &self.weekly,
             NoticeKind::Barter => &self.barter,
             NoticeKind::Quest => &self.quest,
+            NoticeKind::HourlySummon => &self.summon_circle,
         }
     }
 
@@ -255,6 +268,10 @@ pub enum Subject {
         left: u32,
         reset: f64,
     },
+    #[serde(rename = "summonCircle")]
+    HourlySummon {
+        left: u32,
+    },
     Barter {
         items: Vec<Got>,
     },
@@ -281,6 +298,7 @@ impl Subject {
             Self::Weekly { .. } => NoticeKind::Weekly,
             Self::Barter { .. } => NoticeKind::Barter,
             Self::Quest { .. } => NoticeKind::Quest,
+            Self::HourlySummon { .. } => NoticeKind::HourlySummon,
         }
     }
 }
@@ -319,6 +337,7 @@ pub struct Notice {
 /// are `barter.tracked`.
 pub fn plan(
     region: &str,
+    login: Option<(&str, f64)>,
     p: &Progress,
     names: &GameNames,
     barter: Option<&BarterTrack>,
@@ -345,6 +364,29 @@ pub fn plan(
     }
     if let Some(lead) = rules.lead(NoticeKind::Quest) {
         quests(p, names, lead, &mut out);
+    }
+    if rules.lead(NoticeKind::HourlySummon).is_some()
+        && let Some((id, since)) = login
+        && (rules.summon_characters.is_empty() || rules.summon_characters.iter().any(|c| c == id))
+        && let Some(c) = p.characters.iter().find(|c| c.id == id)
+        && let Some(left @ 1..) = c.records.as_ref().and_then(|r| r.summon_circle_rewards)
+    {
+        // Include the just-crossed hour for the polling tick, and the next for the bell.
+        // A later login must not trigger a reminder for an hour it missed.
+        let minute = crate::engine::local_minute(now) % 60;
+        let hour = (now / 60.).floor() * 60. - f64::from(minute) * 60.;
+        for at in [hour, hour + 3600.] {
+            let until = at + 2. * TICK.as_secs_f64();
+            if at >= since && now < until {
+                out.push(Planned {
+                    key: format!("summonCircle:{region}:{}:{}", c.id, at as i64),
+                    at,
+                    until,
+                    character: c.name.clone(),
+                    subject: Subject::HourlySummon { left },
+                });
+            }
+        }
     }
     out.sort_by(|a, b| a.at.total_cmp(&b.at).then_with(|| a.key.cmp(&b.key)));
     out
@@ -717,19 +759,16 @@ pub struct NotifyList {
     pub upcoming: Vec<Notification>,
 }
 
-/// "1 小時 30 分" in `lang`.
-fn duration(secs: f64, lang: Language) -> String {
-    let m = (secs.max(0.0) / 60.0).round() as u64;
-    let (d, h, m) = (m / 1440, m % 1440 / 60, m % 60);
-    let key = match (d, h) {
-        (0, 0) => "notice.duration.m",
-        (0, _) if m > 0 => "notice.duration.hm",
-        (0, _) => "notice.duration.h",
-        _ if h > 0 => "notice.duration.dh",
-        _ => "notice.duration.d",
-    };
-    let (d, h, m) = (d.to_string(), h.to_string(), m.to_string());
-    text(lang, key, &[("d", &d), ("h", &h), ("m", &m)])
+/// Time left when the reminder was scheduled, in the same format as the live countdown.
+fn countdown(seconds: f64) -> String {
+    let t = seconds.max(0.0).ceil() as u64;
+    let days = t / 86_400;
+    let clock = format!("{:02}:{:02}:{:02}", t / 3600 % 24, t / 60 % 60, t % 60);
+    if days > 0 {
+        format!("{days:02}:{clock}")
+    } else {
+        clock
+    }
 }
 
 /// The items of a list, the first three named and the rest counted.
@@ -766,7 +805,7 @@ pub fn words(s: &Subject, character: &str, at: f64, lang: Language) -> (String, 
             let item = named(item, lang);
             let item = [("item", item.as_str())];
             if soon {
-                let left = duration(*end - at, lang);
+                let left = countdown(*end - at);
                 let body = if facility.is_empty() {
                     text(lang, "notice.altering.remaining", &[("left", &left)])
                 } else {
@@ -797,7 +836,7 @@ pub fn words(s: &Subject, character: &str, at: f64, lang: Language) -> (String, 
                 &[("count", &count.to_string()), ("item", &item)],
             );
             if soon {
-                let left = duration(*end - at, lang);
+                let left = countdown(*end - at);
                 (
                     text(lang, "notice.alteringAll.soon", &[("what", what)]),
                     text(
@@ -819,7 +858,7 @@ pub fn words(s: &Subject, character: &str, at: f64, lang: Language) -> (String, 
             } else {
                 "notice.weekly.title"
             };
-            let when = duration(*reset - at, lang);
+            let when = countdown(*reset - at);
             (
                 text(lang, title, &[]),
                 text(
@@ -829,6 +868,14 @@ pub fn words(s: &Subject, character: &str, at: f64, lang: Language) -> (String, 
                 ),
             )
         }
+        Subject::HourlySummon { left } => (
+            text(lang, "notice.summonCircle.title", &[]),
+            text(
+                lang,
+                "notice.summonCircle.body",
+                &[("who", who), ("left", &left.to_string())],
+            ),
+        ),
         Subject::Barter { items } => {
             let items: Vec<String> = items
                 .iter()
@@ -866,7 +913,7 @@ pub fn words(s: &Subject, character: &str, at: f64, lang: Language) -> (String, 
             deadline,
             job,
         } => {
-            let when = duration(*deadline - at, lang);
+            let when = countdown(*deadline - at);
             (
                 text(
                     lang,
@@ -937,7 +984,7 @@ pub struct Store {
     /// what was due long ago.
     pub since: f64,
     pub next_id: u64,
-    /// Sent, oldest first, at most `LOG_MAX`.
+    /// Sent in the last day, oldest first, at most `LOG_MAX`.
     pub log: Vec<Notice>,
     /// Keys of the notices sent, and until when they would have been sent (then forgotten).
     pub sent: HashMap<String, f64>,
@@ -1206,7 +1253,13 @@ impl Store {
 
     /// The list for a device in `lang`: what was sent, newest first, and what `plan` has to come after `now`.
     pub fn list(&self, plan: &[Planned], now: f64, lang: Language) -> NotifyList {
-        let items = self.log.iter().rev().map(|n| n.shown(lang)).collect();
+        let items = self
+            .log
+            .iter()
+            .rev()
+            .filter(|n| n.at > now - rules::DAY)
+            .map(|n| n.shown(lang))
+            .collect();
         let upcoming = plan
             .iter()
             .filter(|p| p.at > now && !self.sent_before(p))
@@ -1314,6 +1367,18 @@ impl Notifier {
             self.save(&s);
         }
         fresh.len()
+    }
+
+    /// Also runs while game data is unavailable and there is no plan to tick.
+    pub fn expire(&self, now: f64) {
+        let mut s = self.store.lock();
+        let before = s.log.len();
+        s.log.retain(|n| n.at > now - rules::DAY);
+        if s.log.len() != before {
+            let Store { log, retries, .. } = &mut *s;
+            retries.retain(|r| log.iter().any(|n| n.id == r.notice));
+            self.save(&s);
+        }
     }
 
     /// Show what a notice looks like where `channels` say, now: not kept, and not in the list. Err: the channels it
@@ -1578,6 +1643,7 @@ mod tests {
         for lead in [0, 5] {
             let jobs = plan(
                 "tw",
+                None,
                 &metal(&[NOW + 600., NOW + 1200.]),
                 &names(),
                 None,
@@ -1658,7 +1724,7 @@ mod tests {
             weekly: off,
             ..Default::default()
         };
-        let plan = plan("tw", &p, &names(), None, &rules, NOW);
+        let plan = plan("tw", None, &p, &names(), None, &rules, NOW);
         assert_eq!(keys(&plan), ["altering:tw-0:Metal:5:0:0:1800000600"]);
         assert_eq!(plan[0].at, NOW + 600.0);
         assert_eq!(
@@ -1670,7 +1736,7 @@ mod tests {
             altering: NotifyRule::new(10),
             ..rules.clone()
         };
-        let plan = super::plan("tw", &p, &names(), None, &early, NOW);
+        let plan = super::plan("tw", None, &p, &names(), None, &early, NOW);
         assert_eq!(plan[0].at, NOW);
         assert_eq!(
             words(&plan[0].subject, "甲", plan[0].at, Language::En).0,
@@ -1681,7 +1747,7 @@ mod tests {
             enabled: false,
             ..rules
         };
-        assert!(super::plan("tw", &p, &names(), None, &off, NOW).is_empty());
+        assert!(super::plan("tw", None, &p, &names(), None, &off, NOW).is_empty());
     }
 
     fn metal(ends: &[f64]) -> Progress {
@@ -1731,6 +1797,7 @@ mod tests {
         let rules = only_altering(Some(0), None);
         let jobs = plan(
             "tw",
+            None,
             &metal(&[NOW + 60.8, NOW + 61.3]),
             &names(),
             None,
@@ -1753,7 +1820,15 @@ mod tests {
     #[test]
     fn processing12_both_subscriptions_succeed_once() {
         let rules = only_altering(Some(0), None);
-        let jobs = plan("tw", &metal(&[NOW + 60.]), &names(), None, &rules, NOW);
+        let jobs = plan(
+            "tw",
+            None,
+            &metal(&[NOW + 60.]),
+            &names(),
+            None,
+            &rules,
+            NOW,
+        );
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("notify.json");
         let found = crate::fs::Found::default();
@@ -1779,15 +1854,24 @@ mod tests {
             p.characters.push(c);
         }
         let rules = only_altering(Some(0), None);
-        let queue = |p: &Progress| plan("tw", p, &names(), None, &rules, NOW);
+        let queue = |p: &Progress| plan("tw", None, p, &names(), None, &rules, NOW);
         let jobs = queue(&p);
         assert_ne!(
             jobs[0].key,
-            plan("jp", &p, &names(), None, &rules, NOW)[0].key
+            plan("jp", None, &p, &names(), None, &rules, NOW)[0].key
         );
         assert_ne!(
             jobs[0].key,
-            plan("tw", &p, &names(), None, &only_altering(Some(5), None), NOW)[0].key
+            plan(
+                "tw",
+                None,
+                &p,
+                &names(),
+                None,
+                &only_altering(Some(5), None),
+                NOW
+            )[0]
+            .key
         );
         assert_eq!(jobs.len(), 1);
         let tmp = tempfile::tempdir().unwrap();
@@ -1833,6 +1917,7 @@ mod tests {
         assert_eq!(queue(&metal(&[NOW + 60., NOW + 60.])).len(), 2);
         let both = plan(
             "tw",
+            None,
             &metal(&[NOW + 60., NOW + 60.]),
             &names(),
             None,
@@ -1862,6 +1947,7 @@ mod tests {
         // Both on: the first two works one each, the last one told as the queue being done (not twice).
         let both = plan(
             "tw",
+            None,
             &p,
             &names(),
             None,
@@ -1885,13 +1971,30 @@ mod tests {
         );
         assert_eq!(both[2].subject.kind(), NoticeKind::AlteringAll);
         // Only works: every one, the last too. Only the queue: one.
-        let one = plan("tw", &p, &names(), None, &only_altering(Some(0), None), NOW);
+        let one = plan(
+            "tw",
+            None,
+            &p,
+            &names(),
+            None,
+            &only_altering(Some(0), None),
+            NOW,
+        );
         assert_eq!(one.len(), 3);
-        let all = plan("tw", &p, &names(), None, &only_altering(None, Some(0)), NOW);
+        let all = plan(
+            "tw",
+            None,
+            &p,
+            &names(),
+            None,
+            &only_altering(None, Some(0)),
+            NOW,
+        );
         assert_eq!(keys(&all), ["alteringAll:tw-0:Metal:5:0:0:1800001800"]);
         // Other leads: the last work's notice is its own moment, so both are told.
         let apart = plan(
             "tw",
+            None,
             &p,
             &names(),
             None,
@@ -1902,6 +2005,7 @@ mod tests {
         // A lone work with both on: once.
         let lone = plan(
             "tw",
+            None,
             &metal(&[NOW + 60.0]),
             &names(),
             None,
@@ -1912,6 +2016,7 @@ mod tests {
         // Ahead of time, in each language.
         let soon = plan(
             "tw",
+            None,
             &p,
             &names(),
             None,
@@ -1927,6 +2032,79 @@ mod tests {
             "まもなく加工すべて完了：金屬加工"
         );
     }
+    #[test]
+    fn hourly_summon_checks_current_character_and_deduplicates_the_hour() {
+        let mut cfg = NotifyConfig::default();
+        let mut progress = Progress {
+            characters: vec![
+                with_records(
+                    character("乙"),
+                    Records {
+                        summon_circle_rewards: Some(7),
+                        ..Default::default()
+                    },
+                ),
+                with_records(
+                    character("甲"),
+                    Records {
+                        summon_circle_rewards: Some(2),
+                        ..Default::default()
+                    },
+                ),
+            ],
+        };
+        let at = (NOW / 60.).floor() * 60. - f64::from(crate::engine::local_minute(NOW) % 60) * 60.;
+        let login = Some(("101", at - 100.));
+        let events = |p: &Progress, cfg: &NotifyConfig, who: Option<(&str, f64)>, now| {
+            plan("tw", who, p, &names(), None, cfg, now)
+                .into_iter()
+                .filter(|n| n.subject.kind() == NoticeKind::HourlySummon)
+                .collect::<Vec<_>>()
+        };
+        assert!(events(&progress, &cfg, None, at).is_empty());
+        let before = events(&progress, &cfg, login, at - 1.);
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].at, at);
+        let mut store = Store::default();
+        assert!(store.due(&before, &cfg, at - 1., false).is_empty());
+        let due = events(&progress, &cfg, login, at + 8.);
+        assert_eq!(due.len(), 2);
+        let sent = store.due(&due, &cfg, at + 8., false);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].character, "甲");
+        assert_eq!(sent[0].subject, Subject::HourlySummon { left: 2 });
+        let saved = serde_json::json!({"kind": "summonCircle", "left": 2});
+        assert_eq!(serde_json::to_value(&sent[0].subject).unwrap(), saved);
+        assert_eq!(serde_json::from_value::<Subject>(saved).unwrap(), sent[0].subject);
+        assert_eq!(serde_json::to_value(sent[0].subject.kind()).unwrap(), "summonCircle");
+        assert!(sent[0].shown(Language::ZhTw).body.contains("甲"));
+        assert!(store.due(&due, &cfg, at + 9., false).is_empty());
+        assert_eq!(
+            events(&progress, &cfg, Some(("102", at + 1.)), at + 2.)[0].at,
+            at + 3600.
+        );
+        assert_eq!(events(&progress, &cfg, login, at + 60.)[0].at, at + 3600.);
+        cfg.summon_characters = vec!["102".into()];
+        assert!(events(&progress, &cfg, login, at).is_empty());
+        cfg.summon_characters.push("101".into());
+        let next = events(&progress, &cfg, login, at + 3600.);
+        assert!(store.due(&next, &cfg, at + 3600., true)[0].quiet);
+        cfg.enabled = false;
+        assert!(events(&progress, &cfg, login, at).is_empty());
+        cfg.enabled = true;
+        cfg.summon_circle.channels.clear();
+        assert!(events(&progress, &cfg, login, at).is_empty());
+        cfg.summon_circle = NotifyRule::default();
+        for count in [None, Some(0)] {
+            progress.characters[1]
+                .records
+                .as_mut()
+                .unwrap()
+                .summon_circle_rewards = count;
+            assert!(events(&progress, &cfg, login, at).is_empty());
+        }
+    }
+
     #[test]
     fn missions_left_unfinished_are_told_before_the_reset() {
         let mut c = character("甲");
@@ -1960,7 +2138,15 @@ mod tests {
         let p = Progress {
             characters: vec![c, old],
         };
-        let plan = plan("tw", &p, &names(), None, &NotifyConfig::default(), NOW);
+        let plan = plan(
+            "tw",
+            None,
+            &p,
+            &names(),
+            None,
+            &NotifyConfig::default(),
+            NOW,
+        );
         let daily: Vec<&Planned> = plan
             .iter()
             .filter(|x| x.subject.kind() == NoticeKind::Daily)
@@ -1978,7 +2164,10 @@ mod tests {
         let (title, body) = words(&daily[0].subject, "甲", daily[0].at, Language::Ja);
         assert_eq!(
             (title.as_str(), body.as_str()),
-            ("デイリーミッション未完了", "甲：残り1件、1時間後にリセット")
+            (
+                "デイリーミッション未完了",
+                "甲：残り1件、01:00:00後にリセット"
+            )
         );
     }
 
@@ -2019,6 +2208,7 @@ mod tests {
         };
         let plan = plan(
             "tw",
+            None,
             &p,
             &names(),
             Some(&track),
@@ -2082,6 +2272,7 @@ mod tests {
             p.characters[1].updated = NOW - later;
             let again: Vec<Planned> = super::plan(
                 "tw",
+                None,
                 &p,
                 &names(),
                 Some(&track),
@@ -2095,9 +2286,17 @@ mod tests {
             assert_eq!(again[0].subject, barter[1].subject);
         }
         assert!(
-            super::plan("tw", &p, &names(), None, &NotifyConfig::default(), NOW)
-                .iter()
-                .all(|x| x.subject.kind() != NoticeKind::Barter),
+            super::plan(
+                "tw",
+                None,
+                &p,
+                &names(),
+                None,
+                &NotifyConfig::default(),
+                NOW
+            )
+            .iter()
+            .all(|x| x.subject.kind() != NoticeKind::Barter),
             "nothing followed"
         );
     }
@@ -2135,10 +2334,18 @@ mod tests {
         let p = Progress {
             characters: vec![with_records(character("甲"), r)],
         };
-        let plan: Vec<Planned> = plan("tw", &p, &names(), None, &NotifyConfig::default(), NOW)
-            .into_iter()
-            .filter(|x| x.subject.kind() == NoticeKind::Quest)
-            .collect();
+        let plan: Vec<Planned> = plan(
+            "tw",
+            None,
+            &p,
+            &names(),
+            None,
+            &NotifyConfig::default(),
+            NOW,
+        )
+        .into_iter()
+        .filter(|x| x.subject.kind() == NoticeKind::Quest)
+        .collect();
         assert_eq!(
             keys(&plan),
             ["quest:101:4:1800003600", "job:101:8:1800007200"]
@@ -2146,7 +2353,7 @@ mod tests {
         assert_eq!(plan[0].at, NOW + 1800.0);
         assert_eq!(
             words(&plan[0].subject, "甲", plan[0].at, Language::ZhTw),
-            ("任務快結束：找鄧肯談話".into(), "甲：30 分後到期".into())
+            ("任務快結束：找鄧肯談話".into(), "甲：00:30:00後到期".into())
         );
         assert_eq!(
             words(&plan[1].subject, "甲", plan[1].at, Language::En).0,
@@ -2198,7 +2405,15 @@ mod tests {
         let p = Progress {
             characters: vec![a, b],
         };
-        let plan = plan("tw", &p, &names(), None, &NotifyConfig::default(), NOW);
+        let plan = plan(
+            "tw",
+            None,
+            &p,
+            &names(),
+            None,
+            &NotifyConfig::default(),
+            NOW,
+        );
         assert_eq!(
             keys(&plan),
             ["job:101:8:1800007200", "job:102:8:1800007200"],
@@ -2314,6 +2529,33 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         panic!("not written");
+    }
+
+    #[test]
+    fn one_day_of_history_expires_without_new_deliveries_or_a_game_plan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("notify.json");
+        let n = Notifier::new(path.clone(), vec![], &crate::fs::Found::default());
+        let rules = NotifyConfig::default();
+        let plan = [
+            planned("old", NOW, NOW + 60.0),
+            planned("new", NOW + 1.0, NOW + 61.0),
+            planned("later", NOW + DAY + 10.0, NOW + DAY + 70.0),
+        ];
+        n.tick(&plan, &rules, NOW - 1.0, false);
+        assert_eq!(n.tick(&plan, &rules, NOW + 1.0, false), 2);
+        let at = NOW + DAY;
+        let list = n.store.lock().list(&plan, at, Language::ZhTw);
+        assert_eq!(list.items.len(), 1);
+        assert_eq!(list.items[0].id, 2);
+        assert_eq!(list.upcoming.len(), 1);
+        n.expire(at);
+        let saved = written(&path, &n.store.lock());
+        assert_eq!(saved.log.len(), 1);
+        assert_eq!(saved.log[0].id, 2);
+        assert_eq!(saved.next_id, 2);
+        n.expire(at + 1.0);
+        assert!(written(&path, &n.store.lock()).log.is_empty());
     }
 
     #[test]
@@ -2537,7 +2779,7 @@ mod tests {
         rules.altering_all.channels = vec![];
         rules.altering.channels = vec![];
         assert!(
-            plan("tw", &p, &names(), None, &rules, NOW)
+            plan("tw", None, &p, &names(), None, &rules, NOW)
                 .iter()
                 .all(|x| x.subject.kind() != NoticeKind::Altering)
         );
@@ -2550,7 +2792,7 @@ mod tests {
             vec![Box::new(Kept::new(&kept))],
             &crate::fs::Found::default(),
         );
-        let plan = plan("tw", &p, &names(), None, &rules, NOW);
+        let plan = plan("tw", None, &p, &names(), None, &rules, NOW);
         n.tick(&plan, &rules, NOW - 1.0, false);
         assert_eq!(n.tick(&plan, &rules, NOW + 600.0, false), 1);
         assert_eq!(kept.lock()[0].channels, [App, Native]);
@@ -2628,11 +2870,17 @@ mod tests {
     }
 
     #[test]
-    fn durations_read_in_each_language() {
-        assert_eq!(duration(5400.0, Language::ZhTw), "1 小時 30 分");
-        assert_eq!(duration(5400.0, Language::Ja), "1時間30分");
-        assert_eq!(duration(90_000.0, Language::En), "1 d 1 h");
-        assert_eq!(duration(600.0, Language::En), "10 min");
+    fn remaining_time_shows_days_only_when_needed() {
+        assert_eq!(countdown(-0.1), "00:00:00");
+        assert_eq!(countdown(0.1), "00:00:01");
+        assert_eq!(countdown(5400.0), "01:30:00");
+        assert_eq!(countdown(86_399.0), "23:59:59");
+        assert_eq!(countdown(86_400.0), "01:00:00:00");
+        assert_eq!(countdown(183_845.0), "02:03:04:05");
+    }
+
+    #[test]
+    fn a_long_list_names_the_first_three_and_counts_the_rest() {
         let items: Vec<String> = (1..=5).map(|i| format!("i{i}")).collect();
         assert_eq!(some_of(&items, Language::ZhTw), "i1、i2、i3等 2 項");
     }

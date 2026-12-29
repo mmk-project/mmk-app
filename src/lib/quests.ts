@@ -20,15 +20,11 @@ import type {
 export type QuestGoal = { text: string; count: number; goal: number; done: boolean }
 
 export type { QuestPhase }
-/** Where a quest or a job is, in the words of the client's quest log (`ready` is ours: the client's has none). */
-export const PHASE: Record<QuestPhase, Key> = {
-  open: N('quests.notAccepted'),
-  accepted: N('quests.progress'),
-  ready: N('quests.ready'),
-  done: N('quests.completed'),
-}
 
 export type QuestRow = {
+  /** The game's row, including the NPC, difficulty and other details shown by the quest board. */
+  source: QuestNow | ArbeitRow
+  distance?: number
   /** Its quest (the client's id): what tells the quests of a log apart. */
   quest: number
   instance: number
@@ -82,6 +78,7 @@ const KIND: Record<QuestKind, number> = { main: 0, subMain: 1, side: 2, event: 3
 
 function row(q: QuestNow): QuestRow {
   return {
+    source: q,
     quest: q.quest,
     instance: q.instance,
     kind: q.kind,
@@ -115,14 +112,6 @@ export function questLog(quests: QuestNow[] | null, filter: QuestFilter | null =
   })).filter((g) => g.rows.length)
 }
 
-/** What fraction of its objectives is done (0–1; objectives without a known goal count as none). */
-export function questProgress(q: QuestRow): number {
-  if (q.status === 'done') return 1
-  const known = q.objectives.filter((o) => o.goal > 0)
-  if (!known.length) return 0
-  return known.reduce((s, o) => s + Math.min(1, o.count / o.goal), 0) / known.length
-}
-
 /**
  * The part-time jobs in the shape of the log, so that both show alike: a job is on the board (`open`), taken
  * (`accepted`, with the time it must be done by) or done; what it is about is its one objective, which the game
@@ -134,7 +123,9 @@ export function arbeitLog(
   at: Standing | null = null,
 ): QuestSection[] {
   const spot = (j: ArbeitRow) => spots[j.spot] ?? null
-  const row = (j: ArbeitRow): QuestRow => ({
+  const row = (j: ArbeitRow, distance: number | undefined): QuestRow => ({
+    source: j,
+    distance,
     quest: j.quest,
     instance: 0,
     kind: 'unknown',
@@ -142,7 +133,7 @@ export function arbeitLog(
     title: shownText(j.title),
     description: '',
     sub: [j.npc, j.place].filter(Boolean).join(t('common.sep')),
-    far: metres(far(j)),
+    far: distance == null ? '' : t('quests.distanceAbout', { m: distance }),
     status: j.status === 'accepted' ? 'accepted' : j.status === 'done' ? 'done' : 'open',
     phase: j.status,
     icon: j.npcIcon,
@@ -166,7 +157,7 @@ export function arbeitLog(
   const rank = (j: ArbeitRow) => (far(j) != null ? 0 : 1)
   const rows = [...b.rows]
     .sort((a, c) => rank(a) - rank(c) || (far(a) ?? 0) - (far(c) ?? 0))
-    .map(row)
+    .map((j) => row(j, metres(far(j))))
   return ORDER.map((key) => ({ key, title: GROUP[key], rows: rows.filter((x) => x.status === key) })).filter(
     (g) => g.rows.length,
   )
@@ -196,6 +187,6 @@ export function distance(spot: PlaceSpot | null, at: Standing | null, gates: Pla
 
 /** The distance as shown: down to 5 m, as the game's own board shows it (INFERRED from the readings: see `distance`),
  * and said to be an estimate. */
-function metres(d: number | null): string {
-  return d == null ? '' : t('quests.distanceAbout', { m: Math.floor(d / 5) * 5 })
+function metres(d: number | null): number | undefined {
+  return d == null ? undefined : Math.floor(d / 5) * 5
 }

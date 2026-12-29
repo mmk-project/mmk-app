@@ -3,17 +3,18 @@
 use std::path::PathBuf;
 use ts_rs::{Config, TS};
 
-use crate::character::{
-    Character, EquipSlot, Gear, Load, RuneEnhance, RuneEnhanceStep, UpgradeMaterial,
-};
+use crate::character::{Character, Load};
 use crate::chat::{ChatGuild, ChatGuilds, ChatHeard, ChatLine, ChatPage, ChatQuery, ChatRegion};
+use crate::commands::CommandReply;
 use crate::config::Forced;
+use crate::config::{OperationRecord, SettingsReply};
 use crate::dev::{DevRecording, DevReplayInfo};
 use crate::engine::{State, Status, Warn, WarnKind};
 use crate::game::{
     AbyssDifficulty, AbyssGroupInfo, AbyssSchedule, AbyssStageInfo, AlteringItem, ArbeitInfo,
-    ArbeitKind, BarterCycle, BarterProduct, BarterScope, BarterShop, DimensionHoleLimits,
-    GameNames, GearEffect, GearEffectKind, ItemLabel, MissionEntry, PartTimeLevel, PlaceBook,
+    ArbeitKind, BarterCycle, BarterProduct, BarterScope, BarterShop, BoxContent,
+    DimensionHoleLimits, GameNames, GearEffect, GearEffectKind, InventoryCatalog,
+    InventoryCategory, InventoryEntry, ItemLabel, MissionEntry, PartTimeLevel, PlaceBook,
     PlaceSpot, RaidGroupInfo, RaidInfo, RaidRotation, Rarity, Recipe, RecipeIngredient, Socketable,
     Standing,
 };
@@ -30,10 +31,10 @@ use crate::profile::ProfileInfo;
 use crate::progress::{
     AbyssSeasonState, AbyssStageState, AlterStation, AlterStationState, AlterStationWork,
     AlteringQueueState, ArbeitBoardState, ArbeitJobState, ArbeitStatus, BarterPurchaseState,
-    CharacterProgress, DimensionState, HeldEquipmentState, InventoryState, ItemPlace,
-    ItemStockState, MembershipState, MissionProgress, MoneyStockState, Progress, QuestKind,
-    QuestObjectiveState, QuestState, QuestStatus, RaidGroupState, RaidState, Records,
-    SocketableStockState,
+    CharacterProgress, DimensionState, HeldEquipmentState, InventorySlice, InventoryState,
+    ItemPlace, ItemStockState, MembershipState, MissionProgress, MoneyStockState, Progress,
+    QuestKind, QuestObjectiveState, QuestState, QuestStatus, RaidGroupState, RaidState, Records,
+    SocketableStockState, StockLoads, StockLot,
 };
 use crate::push::{PushStatus, SubKeys, Subscription};
 use crate::replay::ReplayFrame;
@@ -42,6 +43,9 @@ use crate::rules::{
     Piece, ProductLeft, ProgressNow, QuestFilter, QuestPhase, QuestRow, ShopStock,
 };
 use crate::sysstat::Usage;
+use crate::tracking::{
+    Baseline, GoalInput, PlannedCount, ProfileScope, PurchaseGoal, TrackPatch, TrackSnapshot,
+};
 use crate::update::UpdaterState;
 use crate::web::{Access, AccessUrl, Update};
 use crate::{
@@ -58,7 +62,7 @@ use mmk_meter::view::{
 const HEADER: &str = "// Shapes of what the backend sends, generated from the Rust types (src-tauri/src/types_ts.rs).\n// Do not edit: change the Rust types and run `npm run types`.\n";
 
 fn generate() -> String {
-    // 64-bit ids and sums arrive as JSON numbers, which JSON.parse makes JS numbers (not bigint).
+    // Combat entity ids override the numeric default for large integers.
     let cfg = Config::new().with_large_int("number");
     let mut out = String::from(HEADER);
     macro_rules! decl {
@@ -74,6 +78,7 @@ fn generate() -> String {
     }
     decl!(
         crate::msg::Msg,
+        mmk_meter::entity::CombatantId,
         SkillView,
         Role,
         HitPoint,
@@ -83,12 +88,15 @@ fn generate() -> String {
         mmk_meter::view::TargetEffect,
         mmk_meter::view::TargetView,
         MeterView,
+        crate::tracker::EffectInfo,
         Update,
         SkillSeries,
         ActorSeries,
         mmk_meter::selection::Selection,
         TimelineDetail,
         FightSummary,
+        crate::history::FightKey,
+        crate::history::DeleteReport,
         HitView,
         HitCalc,
         CalcGap,
@@ -104,9 +112,19 @@ fn generate() -> String {
         Warn,
         WarnKind,
         AppConfig,
+        OperationRecord,
+        CommandReply,
+        SettingsReply,
         RegionInfo,
         ProfileInfo,
         Prefs,
+        ProfileScope,
+        GoalInput,
+        PurchaseGoal,
+        Baseline,
+        PlannedCount,
+        TrackSnapshot,
+        TrackPatch,
         BarterTrack,
         LimitBy,
         CloseAction,
@@ -182,6 +200,13 @@ fn generate() -> String {
         AlteringQueueState,
         AlterStationWork,
         AlterStation,
+        InventoryCatalog,
+        InventoryCategory,
+        InventoryEntry,
+        BoxContent,
+        InventorySlice,
+        StockLot,
+        StockLoads,
         InventoryState,
         ItemStockState,
         SocketableStockState,
@@ -216,12 +241,7 @@ fn generate() -> String {
         ChatGuilds,
         ChatRegion,
         ChatHeard,
-        EquipSlot,
         Load,
-        Gear,
-        RuneEnhance,
-        RuneEnhanceStep,
-        UpgradeMaterial,
         Character,
         UpdaterState,
         BuildInfo,

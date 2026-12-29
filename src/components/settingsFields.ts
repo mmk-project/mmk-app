@@ -1,0 +1,436 @@
+import { nextTick } from 'vue'
+import type { GlyphName } from './Icon.vue'
+import { LANGS, TABLES, text, type Lang } from '@/lib/localeText'
+import { bounds, type Draft, type Key, type Numeric, type Tab, type Target } from './settingsDraft'
+import type { Command } from './settingsRisks'
+import { settingsText } from './settingsText'
+
+// Match NumberFieldInput's IME guard, including the commit key after compositionend
+// when the browser can already report isComposing=false. Track each input across renders.
+const composing = new WeakSet<EventTarget>()
+export function numberKeys<K extends string>(key: K, check: (key: K) => void) {
+  return {
+    compositionstart(event: CompositionEvent) {
+      if (event.target) composing.add(event.target)
+    },
+    compositionend(event: CompositionEvent) {
+      const input = event.target
+      if (input) void nextTick(() => composing.delete(input))
+    },
+    keydownCapture(event: KeyboardEvent) {
+      if (event.key !== 'Enter' || event.isComposing || (event.target && composing.has(event.target))) return
+      event.preventDefault()
+      check(key)
+    },
+  }
+}
+
+// NumberField emits numbers for its steppers and raw text for direct edits.
+// Both the regular settings rows and delivery rules keep invalid text until corrected.
+export function settingsNumbers(props: { draft: Draft; locale: Lang }) {
+  function numberValue(k: Numeric) {
+    const raw = props.draft.raw[k]
+    return raw === '' ? null : Number(raw ?? props.draft.value[k])
+  }
+  function step(k: Numeric, value: number | undefined) {
+    if (value === undefined || value === numberValue(k)) return
+    props.draft.input(k, String(value))
+    props.draft.check(k)
+  }
+  function error(k: Numeric) {
+    const issue = props.draft.errors[k]
+    if (!issue) return ''
+    return settingsText(props.locale)[issue] + (issue === 'integer' ? '' : bounds[k][issue === 'min' ? 0 : 1])
+  }
+  return { numberValue, step, error }
+}
+
+export type PushState = 'available' | 'denied' | 'install' | 'unsupported' | 'unknown'
+export type Capabilities = { manage: boolean; push: PushState; awake: boolean; capturing: boolean }
+export function settingsTabs(target: Target, awake: boolean): Tab[] {
+  if (target === 'viewer')
+    return ['system', 'combat', 'notify', ...(awake ? ['awake' as const] : []), 'link', 'about']
+  return ['system', 'combat', 'notify', 'web', 'dev', 'about']
+}
+
+type Choice = { value: string; text: string }
+type ChoiceKey = Exclude<Key, Numeric | 'from' | 'to'>
+type Row = { label: string; hint?: string } & (
+  | { kind: 'number'; key: Numeric; unit?: string }
+  | { kind: 'select' | 'radio'; key: ChoiceKey; choices: Choice[] }
+  | { kind: 'switch'; key: ChoiceKey | 'awake'; disabled?: boolean }
+  | { kind: 'action'; key: 'reconnect' | 'resetZoom' | 'qr-web' | 'trial'; button: string; disabled?: boolean }
+  | { kind: 'delivery'; key: 'channels' | 'range' }
+  | { kind: 'command'; key: Command }
+  | { kind: 'folder'; key: 'folder' }
+  | { kind: 'openFolder'; key: 'openFolder' }
+  | { kind: 'info'; key: string; value?: string }
+)
+type Group = { title: string; icon: GlyphName; rows: Row[]; deviceOnly?: boolean }
+
+export function settingsGroups(
+  tab: Tab,
+  target: Target,
+  locale: Lang,
+  caps: Capabilities,
+  desktop: boolean,
+  canTrial = false,
+  canLink = false,
+  devices?: { name: string; description: string }[],
+): Group[] {
+  const l = TABLES[locale],
+    t = settingsText(locale)
+  const viewer = target === 'viewer',
+    remote = target === 'host'
+  const language: Row = {
+    kind: 'select',
+    key: 'language',
+    label: l['settings.general.language'],
+    choices: [
+      { value: 'auto', text: viewer ? l['settings.general.languageBrowser'] : l['settings.general.languageSystem'] },
+      { value: 'region', text: l['settings.general.languageRegion'] },
+      ...LANGS,
+    ],
+  }
+  const toggle = (key: ChoiceKey | 'awake', label: string, hint?: string, disabled = false): Row => ({
+    key,
+    label,
+    hint,
+    kind: 'switch',
+    disabled,
+  })
+  const info = (key: string, label: string, value?: string, hint?: string): Row => ({
+    kind: 'info',
+    key,
+    label,
+    value,
+    hint,
+  })
+  const party: Group = {
+    title: t.party,
+    icon: 'meter',
+    deviceOnly: remote,
+    rows: [
+      toggle('showPets', l['settings.fights.showPets']),
+      toggle('foldPets', l['settings.fights.mergeSummons']),
+      toggle('hideSmall', l['common.hideUnder1'], t.hideHint),
+      {
+        kind: 'number',
+        key: 'smooth',
+        label: l['settings.fights.smoothing'],
+        unit: l['settings.fights.unitFrames'],
+      },
+    ],
+  }
+  switch (tab) {
+    case 'system': {
+      const appearance: Group = {
+        title: t.appearance,
+        icon: 'window',
+        deviceOnly: remote,
+        rows: [
+          {
+            kind: 'radio',
+            key: 'units',
+            label: l['settings.general.units'],
+            choices: [
+              { value: 'cjk', text: l['common.cjkUnits'] },
+              { value: 'en', text: l['common.enUnits'] },
+            ],
+          },
+          toggle('hideMembership', l['settings.progress.hideMembership']),
+        ],
+      }
+      if (viewer) {
+        const rows: Row[] = [language]
+        if (desktop)
+          rows.push({
+            kind: 'select',
+            key: 'nav',
+            label: l['viewerSettings.sideMenu'],
+            choices: [
+              { value: 'full', text: l['viewerSettings.iconsAndNames'] },
+              { value: 'icon', text: l['viewerSettings.iconsOnly'] },
+              { value: 'hidden', text: l['nav.hideSidebar'] },
+            ],
+          })
+        return [{ title: t.device, icon: 'phone', rows }, appearance]
+      }
+      return [
+        {
+          title: t.general,
+          icon: 'settings',
+          rows: [
+            language,
+            {
+              kind: 'select',
+              key: 'updateRate',
+              label: l['settings.general.updateRate'],
+              hint: l['settings.general.updateRateHint'],
+              choices: [
+                ...[10, 15, 30, 60].map(n => ({ value: String(n), text: text(locale, 'settings.general.updatesPerSecond', { n }) })),
+                { value: 'display', text: l['settings.general.syncDisplay'] },
+                { value: 'unlimited', text: l['settings.general.unlimited'] },
+              ],
+            },
+            toggle('tray', l['settings.general.startInTray']),
+            {
+              kind: 'radio',
+              key: 'close',
+              label: l['settings.general.onClose'],
+              hint: l['settings.general.onCloseHint'],
+              choices: [
+                { value: 'tray', text: l['settings.general.closeToTray'] },
+                { value: 'quit', text: l['settings.general.closeQuit'] },
+              ],
+            },
+          ],
+        },
+        appearance,
+        {
+          title: l['settings.tab.capture'],
+          icon: 'target',
+          rows: [
+            {
+              kind: 'select',
+              key: 'region',
+              label: l['settings.general.region'],
+              hint: l['settings.general.regionAutoHint'] + l['settings.general.regionRestartOnSwitch'],
+              choices: [
+                { value: 'auto', text: l['settings.general.auto'] },
+                { value: 'tw', text: l['common.regionTw'] },
+                { value: 'jp', text: l['common.regionJp'] },
+              ],
+            },
+            remote
+              ? info('nic', l['settings.capture.nic'], undefined, t.nicOnly)
+              : {
+                  kind: 'select',
+                  key: 'nic',
+                  label: l['settings.capture.nic'],
+                  choices: [
+                    { value: 'auto', text: l['settings.capture.nicAuto'] },
+                    ...(devices?.map((d) => ({ value: d.name, text: d.description || d.name })) ?? [
+                      { value: 'ethernet', text: t.ethernet },
+                      { value: 'wifi', text: 'Wi-Fi' },
+                    ]),
+                  ],
+                },
+            { kind: 'number', key: 'port', label: l['settings.general.serverPort'], hint: t.gamePort },
+          ],
+        },
+      ]
+    }
+    case 'combat':
+      if (viewer) {
+        party.rows.push(toggle('personal', l['common.summaryCardsCountOnly']), {
+          kind: 'action',
+          key: 'resetZoom',
+          label: l['viewerSettings.dpsChartZoom'],
+          button: l['viewerSettings.reset'],
+        })
+        return [party]
+      }
+      return [
+        {
+          title: l['common.fightHistory'],
+          icon: 'analysis',
+          rows: [
+            {
+              kind: 'number',
+              key: 'idle',
+              label: l['settings.fights.split'],
+              hint: l['settings.fights.splitHint'],
+              unit: l['settings.fights.unitSeconds'],
+            },
+            {
+              kind: 'number',
+              key: 'days',
+              label: l['settings.fights.keep'],
+              hint: t.retention,
+              unit: l['settings.fights.unitDays'],
+            },
+            toggle('field', l['settings.fights.recordField'], l['settings.fights.recordFieldHint']),
+            {
+              kind: 'number',
+              key: 'people',
+              label: l['settings.fights.chartActors'],
+              hint: l['settings.fights.chartActorsHint'],
+              unit: l['settings.fights.unitPlayers'],
+            },
+          ],
+        },
+        party,
+      ]
+    case 'web':
+      return [
+        {
+          title: t.link,
+          icon: 'globe',
+          rows: [
+            toggle('web', l['settings.remote.enable']),
+            { kind: 'number', key: 'webPort', label: t.servicePort, hint: l['settings.remote.firewallHint'] },
+            toggle('tailscale', l['settings.remote.tailscale'], t.https),
+            ...(!remote
+              ? [
+                  {
+                    kind: 'action' as const,
+                    key: 'qr-web' as const,
+                    label: l['common.openPhone'],
+                    button: t.showCode,
+                    disabled: !canLink,
+                  },
+                ]
+              : []),
+          ],
+        },
+        {
+          title: t.keys,
+          icon: 'qr',
+          rows: [
+            toggle('admin', l['settings.remote.admin'], l['settings.remote.adminHint']),
+            { kind: 'command', key: 'viewKey', label: t.viewKey },
+            { kind: 'command', key: 'adminKey', label: t.adminKey },
+          ],
+        },
+      ]
+    case 'notify': {
+      if (!viewer)
+        return [
+          {
+            title: t.notificationSettings,
+            icon: 'bell',
+            rows: [
+              toggle('notice', l['settings.notify.enable']),
+              info('phoneCount', l['settings.notify.channelPush'], l['settings.notify.noPhone']),
+              toggle('quiet', l['settings.notify.quiet'], l['settings.notify.quietHint']),
+              { kind: 'delivery', key: 'range', label: t.range },
+              {
+                kind: 'action',
+                key: 'trial',
+                label: l['settings.notify.testTitle'],
+                button: l['settings.notify.test'],
+                hint: canTrial ? t.trialHint : t.noChannels,
+                disabled: !canTrial,
+              },
+            ],
+          },
+          {
+            title: t.notificationDetails,
+            icon: 'list',
+            rows: [{ kind: 'delivery', key: 'channels', label: l['settings.notify.where'] }],
+          },
+        ]
+      const hints = {
+        install: l['viewerSettings.iphoneHint'],
+        denied: l['viewerSettings.permissionDenied'],
+        unsupported: l['viewerSettings.pushUnsupported'],
+        unknown: t.pushUnknown,
+        available: l['viewerSettings.pushWorksClosed'],
+      }
+      return [
+        {
+          title: t.deviceNotices,
+          icon: 'bell',
+          rows: [
+            toggle('pops', l['viewerSettings.popUps'], l['viewerSettings.popUpsHint']),
+            toggle('each', l['common.processingEach']),
+            toggle('all', l['common.processingAll']),
+            toggle('daily', l['common.dailyMissionsUnfinished']),
+            toggle('weekly', l['common.weeklyMissionsUnfinished']),
+            toggle('barter', l['common.barterRestock']),
+            toggle('quest', l['common.questEndingSoon']),
+            toggle('summonCircle', l['notice.summonCircle.title']),
+          ],
+        },
+        {
+          title: t.background,
+          icon: 'phone',
+          rows: [toggle('push', l['settings.notify.channelPush'], hints[caps.push], caps.push !== 'available')],
+        },
+      ]
+    }
+    case 'awake':
+      return [
+        {
+          title: t.awake,
+          icon: 'phone',
+          rows: [
+            toggle('ask', l['viewerSettings.askOnOpen']),
+            toggle('awake', l['viewerSettings.keepOnNow'], l['viewerSettings.keepOnRelease']),
+          ],
+        },
+      ]
+    case 'link':
+      return [
+        {
+          title: t.reconnect,
+          icon: 'qr',
+          rows: [
+            {
+              kind: 'action',
+              key: 'reconnect',
+              label: l['common.scanQrCodeAgain'],
+              button: l['viewerSettings.scan'],
+              hint: l['viewerSettings.rescanHint'],
+            },
+          ],
+        },
+      ]
+    case 'dev':
+      return [
+        {
+          title: l['settings.packets.log'],
+          icon: 'file',
+          rows: [
+            toggle('save', l['settings.packets.save'], l['settings.packets.saveHint']),
+            {
+              kind: 'select',
+              key: 'limit',
+              label: l['settings.packets.keepMode'],
+              choices: [
+                { value: 'age', text: l['settings.packets.keepDays'] },
+                { value: 'count', text: l['settings.packets.keepFiles'] },
+              ],
+            },
+            { kind: 'number', key: 'age', label: l['settings.packets.days'], unit: l['settings.fights.unitDays'] },
+            { kind: 'number', key: 'count', label: l['settings.packets.files'], unit: l['settings.packets.unitFiles'] },
+            {
+              kind: 'folder',
+              key: 'folder',
+              label: l['settings.packets.location'],
+              hint: l['settings.packets.locationHint'],
+            },
+            { kind: 'openFolder', key: 'openFolder', label: l['settings.packets.folder'] },
+          ],
+        },
+        {
+          title: t.debug,
+          icon: 'play',
+          rows: [
+            toggle('gpu', l['settings.general.gpu'], t.gpu),
+            toggle('allow', l['settings.dev.replayAllow']),
+            { kind: 'command', key: 'replay', label: l['settings.packets.replay'] },
+            toggle('deadlock', l['settings.dev.deadlock'], l['settings.general.restartHint']),
+            toggle('debug', l['settings.dev.webview'], l['settings.general.restartHint']),
+            toggle('stderr', l['settings.dev.stderr']),
+          ],
+        },
+      ]
+    case 'about':
+      return [
+        {
+          title: t.version,
+          icon: 'window',
+          rows: [
+            info('version', t.hostVersion, 'v1.2.0'),
+            info('build', t.build, '0337c88'),
+            info('core', t.core, 'v1.2.0'),
+            ...(viewer
+              ? [info('page', t.pageVersion, 'a91de21')]
+              : [{ kind: 'command' as const, key: 'update' as const, label: l['settings.update.title'] }]),
+          ],
+        },
+      ]
+  }
+}

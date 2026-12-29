@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bossHealth, detailActors, detailFrom, healthAt, healthText, joinDetail } from '@/lib/detail'
+import { detailActors, detailFrom, healthAt, healthText, joinDetail } from '@/lib/detail'
 import type { TimelineDetail } from '@/types'
 
 type P = [number, number, number, number]
@@ -20,15 +20,6 @@ const cut = (from: number, skills: Record<number, [P[], [number, number]]>): Tim
 const old = detail({ 7: [[0, 3, 2, 0], [2, 4, 1, 1]], 8: [[1, 5, 1, 0]] })
 
 describe('incremental detail', () => {
-  it('does not show the previous snapshot while seeking backwards', () => {
-    const health = [{ target: 9, kind: 51, current: '0', maximum: null, unreadable: false, t: 32 }]
-    const bosses = new Set([51])
-    expect(bossHealth(health, bosses, 31)).toEqual([])
-    expect(bossHealth(health, bosses, 32)).toEqual(health)
-    expect(bossHealth(health, new Set())).toEqual([])
-    expect(bossHealth(health, bosses)).toEqual(health)
-  })
-
   it('replaces health in full, preserving order and never looking ahead', () => {
     const point = { target: 9, kind: 2, current: '100', maximum: null, unreadable: false }
     const health = [1, 10, 12, 12].map((t, i) => ({ ...point, t, current: ['100', '80', '60', '90'][i]! }))
@@ -44,6 +35,13 @@ describe('incremental detail', () => {
     expect(healthText(undefined)).toBe('')
   })
 
+  it('replaces the partial tick without duplicating hit timestamps', () => {
+    const earlier=detail({})
+    earlier.actors[0]!.samples=[[0.1,2,0],[0.95,3,0],[1.05,5,0]]
+    const update=cut(1,{})
+    update.actors[0]!.samples=[[1.05,5,0],[1.09,6,0]]
+    expect(joinDetail(earlier,update)?.actors[0]?.samples).toEqual([[0.1,2,0],[0.95,3,0],[1.05,5,0],[1.09,6,0]])
+  })
   it('starts the next fetch at the last point', () => {
     expect(detailFrom(old)).toBe(2)
     expect(detailFrom(null)).toBeUndefined()

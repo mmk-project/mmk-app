@@ -1,8 +1,14 @@
 // Apply each viewer's grouping before sorting or hiding anything. A pet
 // without an owner on our side stays a source of its own.
-import type { ActorView, HitPoint, MeterView } from '@/types'
+import type { CombatantId, ActorView, HitPoint, MeterView } from '@/types'
 
-export function groupsOf<T extends { id: number }>(sources: T[], owner: (a: T) => number | null): T[][] {
+/** Tied damage ranks by the full numeric id, as it does on the host. */
+export function compareCombatantIds(a: CombatantId, b: CombatantId) {
+  const x = BigInt(a), y = BigInt(b)
+  return x < y ? -1 : x > y ? 1 : 0
+}
+
+export function groupsOf<T extends { id: CombatantId }>(sources: T[], owner: (a: T) => CombatantId | null): T[][] {
   const groups = new Map(sources.map(a => [a.id, [a]]))
   for (const a of sources) {
     const id = owner(a)
@@ -54,16 +60,11 @@ export function chartActors(rows: LiveActor[], me: LiveActor | null, count: numb
   return leaders.filter(a => a.timeline.length)
 }
 
-export function skillRates(kind: ActorView['kind'], s: Pick<ActorView, 'hits' | 'crits' | 'powerful' | 'rapid' | 'double'>) {
-  const player = kind === 'self' || kind === 'player'
-  return [s.crits, s.powerful, s.rapid, s.double].map((n, i) => s.hits && (!i || player) ? n / s.hits : null)
-}
-
 export function liveParty(view: MeterView | null, fold: boolean, showPets: boolean) {
   const groups: LiveActor[] = !view ? [] : !fold ? view.actors :
     groupsOf(view.actors, a => a.kind === 'pet' ? a.pet?.[1] ?? null : null)
       .map(parts => merged(parts, view))
-      .sort((a, b) => b.total - a.total || a.id - b.id)
+      .sort((a, b) => b.total - a.total || compareCombatantIds(a.id, b.id))
   const visible = showPets ? groups : groups.filter(a => a.kind !== 'pet')
   return { groups, rows: visible.slice(0, 32), count: visible.length }
 }

@@ -9,10 +9,11 @@ const WORDS: Record<Lang, Words> = {
   'zh-TW': {
     altering: () => ['加工完成：精鐵錠', '金屬加工'],
     alteringAll: () => ['加工全部完成：金屬加工', '共 3 件，最後是精鐵錠'],
-    daily: (w) => ['每日任務還沒完成', `${w}：還有 3 項，1 小時後重置`],
-    weekly: (w) => ['每週任務還沒完成', `${w}：還有 2 項，6 小時後重置`],
+    daily: (w) => ['每日任務還沒完成', `${w}：還有 3 項，01:00:00 重置`],
+    weekly: (w) => ['每週任務還沒完成', `${w}：還有 2 項，06:00:00 重置`],
     barter: (w) => ['以物易物：可以再買了', `${w || '帳號共用'}：高級治療藥水、精鐵礦 ×5`],
     quest: (w) => ['任務快結束：送信給村長', `${w}：30 分後到期`],
+    summonCircle: (w) => ['整點召喚結界', w + ' · 3'],
     soon: () => ['加工完成：皮革', '皮革加工'],
   },
   ja: {
@@ -22,6 +23,7 @@ const WORDS: Record<Lang, Words> = {
     weekly: (w) => ['ウィークリーミッション未完了', `${w}：残り2件、6時間後にリセット`],
     barter: (w) => ['物々交換：再び購入できます', `${w || 'アカウント共有'}：高級治療ポーション、精鉄鉱石 ×5`],
     quest: (w) => ['クエスト期限間近：村長へ手紙を届ける', `${w}：30分後に期限`],
+    summonCircle: (w) => ['毎正時の召喚結界', w + ' · 3'],
     soon: () => ['加工完了：革', '革加工'],
   },
   en: {
@@ -31,6 +33,7 @@ const WORDS: Record<Lang, Words> = {
     weekly: (w) => ['Weekly missions unfinished', `${w}: 2 left, resets in 6 h`],
     barter: (w) => ['Barter: back in stock', `${w || 'Account-wide'}: Superior Healing Potion, Fine Iron Ore ×5`],
     quest: (w) => ['Quest ending soon: A Letter for the Chief', `${w}: ends in 30 min`],
+    summonCircle: (w) => ['Hourly summoning barrier', w + ' · 3'],
     soon: () => ['Processing done: Leather', 'Leatherwork'],
   },
 }

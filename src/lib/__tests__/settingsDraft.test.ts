@@ -1,0 +1,171 @@
+import { describe, expect, it } from 'vitest'
+import { settingsGroups, settingsTabs } from '@/components/settingsFields'
+import { settingsValues, createDraft, displayPatch, configPatch } from '@/components/settingsDraft'
+import { risksFor } from '@/components/settingsRisks'
+import { DEFAULT_CONFIG, DEFAULT_PREFS } from '@/types'
+
+const settings = () => ({
+  ...settingsValues(DEFAULT_CONFIG, DEFAULT_PREFS),
+  days: 30,
+  tray: false,
+  web: true,
+  webPort: 16800,
+  port: 16000,
+  admin: true,
+  tailscale: false,
+  updateRate: '10',
+  units: 'cjk',
+})
+
+describe('settings drafts', () => {
+  it('keeps hourly eligibility separate from channels and other reminders', () => {
+    const caps = { manage: true, push: 'unknown' as const, awake: false, capturing: true }
+    for (const target of ['local', 'host'] as const) {
+      const groups = settingsGroups('notify', target, 'zh-TW', caps, true)
+      expect(groups.map((g) => g.title)).toEqual(['通知設定', '通知細項'])
+      expect(groups[0]!.rows[0]!.key).toBe('notice')
+      const draft = createDraft(target, settings())
+      expect(draft.value.summonCharacters).toBe('')
+      draft.set('summonCharacters', '101,9007199254740993')
+      expect(configPatch(draft.batch()!.changes, [])).toEqual({
+        notify: { summonCharacters: ['101', '9007199254740993'] },
+      })
+      draft.set('channels6', 0)
+      expect(draft.enabled('summonCharacters')).toBe(false)
+      expect(draft.value.summonCharacters).toBe('101,9007199254740993')
+      draft.set('channels6', 3)
+      draft.set('notice', false)
+      expect(draft.enabled('summonCharacters')).toBe(false)
+    }
+    const viewer = createDraft('viewer', settings())
+    expect(viewer.enabled('summonCharacters')).toBe(false)
+    viewer.set('pops', true)
+    expect(viewer.enabled('summonCircle')).toBe(true)
+    expect(configPatch({ summonCharacters: '' }, [])).toEqual({ notify: { summonCharacters: [] } })
+  })
+  it.each(['local', 'host', 'viewer'] as const)('groups display preferences under System for %s', (target) => {
+    const caps = { manage: target !== 'viewer', push: 'unknown' as const, awake: true, capturing: true }
+    const tabs = settingsTabs(target, caps.awake)
+    expect(tabs).not.toContain('display')
+    for (const desktop of [true, false]) {
+      const groups = settingsGroups('system', target, 'zh-TW', caps, desktop)
+      const appearance = groups.find((g) => g.title === '顯示偏好')
+      expect(appearance?.rows.map((r) => r.key)).toEqual(['units', 'hideMembership'])
+      expect(appearance?.deviceOnly).toBe(target === 'host')
+      const rates = tabs.flatMap((tab) => settingsGroups(tab, target, 'zh-TW', caps, desktop)
+        .filter((g) => g.rows.some((r) => r.key === 'updateRate')).map((g) => [tab, g.title]))
+      expect(rates).toEqual(target === 'viewer' ? [] : [['system', '一般']])
+    }
+  })
+
+  it('offers one host rate selector and an integer frame window from 1 to 100', () => {
+    const caps = { manage: true, push: 'unknown' as const, awake: false, capturing: true }
+    const all = (['system', 'combat'] as const).flatMap((tab) =>
+      settingsGroups(tab, 'local', 'zh-TW', caps, true).flatMap((g) => g.rows),
+    )
+    const rate = all.find((r) => r.key === 'updateRate')
+    expect(rate?.kind === 'select' && rate.choices.map((c) => c.value)).toEqual([
+      '10',
+      '15',
+      '30',
+      '60',
+      'display',
+      'unlimited',
+    ])
+    expect(all.some((r) => r.key === 'detail')).toBe(false)
+    expect(all.find((r) => r.key === 'smooth')).toMatchObject({ kind: 'number', unit: '幀' })
+    const draft = createDraft('local', settings())
+    for (const n of ['0', '1.5', '101']) {
+      draft.input('smooth', n)
+      draft.check('smooth')
+      expect(draft.errors.smooth).toBeDefined()
+    }
+    for (const n of [1, 100]) {
+      draft.input('smooth', String(n))
+      draft.check('smooth')
+      expect(draft.errors.smooth).toBeUndefined()
+      expect(displayPatch(draft.batch()!.changes)).toMatchObject({ smoothFrames: n })
+    }
+    expect(configPatch({ updateRate: 'display' }, [])).toEqual({ updateRate: 'display' })
+  })
+
+  it('keeps the baseline until a confirmed batch succeeds and counts differences once', () => {
+    const sample = settings()
+    const d = createDraft('local', sample)
+    d.input('days', '8')
+    d.input('days', '7')
+    d.set('tray', true)
+    expect(d.count).toBe(2)
+    expect(d.batch()).toEqual({ target: 'local', changes: { days: 7, tray: true } })
+    expect(d.base.days).toBe(30)
+    expect(sample.days).toBe(30)
+    d.set('tray', false)
+    expect(d.count).toBe(1)
+    d.input('days', '30')
+    expect(d.count).toBe(0)
+    d.input('days', '7')
+    d.accept()
+    expect(d.count).toBe(0)
+    expect(d.base.days).toBe(7)
+  })
+  it('keeps the last valid number when a dependent field becomes unavailable', () => {
+    const d = createDraft('local', settings())
+    d.input('webPort', '17200')
+    d.input('webPort', '70000')
+    expect(d.errors.webPort).toBeUndefined()
+    expect(d.validate()).toBe('webPort')
+    expect(d.errors.webPort).toBe('max')
+    expect(d.batch()).toBeUndefined()
+    d.set('web', false)
+    expect(d.validate()).toBeUndefined()
+    expect(d.value.webPort).toBe(17200)
+    expect(d.raw.webPort).toBeUndefined()
+    expect(d.errors.webPort).toBeUndefined()
+    d.set('web', true)
+    d.input('webPort', '1023')
+    expect(d.validate()).toBe('webPort')
+    d.input('webPort', '1024')
+    expect(d.errors.webPort).toBeUndefined()
+  })
+  it('filters unauthorized edits and keeps device preferences out of server writes', () => {
+    const sample = settings()
+    const viewer = createDraft('viewer', sample)
+    viewer.set('web', false)
+    viewer.input('port', '1')
+    expect(viewer.count).toBe(0)
+    const remote = createDraft('host', sample)
+    remote.set('nic', 'wifi')
+    remote.set('web', false)
+    remote.set('admin', false)
+    remote.input('webPort', '3')
+    remote.set('units', 'en')
+    remote.set('updateRate', '30')
+    expect(remote.batch()).toEqual({ target: 'host', changes: { updateRate: '30' }, device: { units: 'en' } })
+    expect(viewer.value.units).toBe('cjk')
+  })
+  it('rejects the entire batch for a blank or out-of-range value on another tab', () => {
+    const d = createDraft('local', settings())
+    d.input('port', '0')
+    d.input('days', '')
+    expect(d.validate()).toBe('port')
+    expect(d.errors).toMatchObject({ port: 'min', days: 'integer' })
+    d.input('port', '65535')
+    expect(d.validate()).toBe('days')
+    expect(d.batch()).toBeUndefined()
+  })
+})
+
+it('combines actual consequences once and skips no-op changes', () => {
+  const d = createDraft('local', settings())
+  d.set('region', 'tw')
+  d.set('nic', 'wifi')
+  d.input('port', '16001')
+  expect(risksFor(d, false)).toEqual([])
+  d.set('region', 'jp')
+  d.input('days', '7')
+  d.set('admin', false)
+  d.set('tailscale', true)
+  expect(risksFor(d, true)).toEqual(['region', 'nic', 'port', 'days', 'tailscale', 'admin'])
+  d.set('web', false)
+  expect(risksFor(d, true)).toEqual(['region', 'nic', 'port', 'days', 'web', 'admin'])
+})

@@ -1,37 +1,21 @@
 // The panels' page over the game (StageApp.vue; its window: src-tauri/src/overlay.rs): what the page and its panels
 // share, and how a panel's place and size follow from its settings and the size of the game's drawing area.
-import type { ComputedRef, InjectionKey, Ref } from 'vue'
+import type { InjectionKey, Ref } from 'vue'
 import type { OverlayWidget } from '@/lib/backend'
-import type { OverlayConfig, OverlayFrame } from '@/types'
+import type { OverlayConfig, OverlayFrame, StageView } from '@/types'
 
 /** What the page gives its panels. */
 export type Stage = {
   /** The panels' settings (null until read). */
   config: Ref<OverlayConfig | null>
-  /** The settings were read once. */
-  loaded: Promise<void>
-}
-
-/** What a panel gives what it shows (useOverlay, OverlayHandle). */
-export type Panel = {
-  widget: OverlayWidget
-  pinned: ComputedRef<boolean>
-  above: ComputedRef<boolean>
-  pinShift: ComputedRef<number>
-  hidePin: ComputedRef<boolean>
-  /** Pin it where it is. */
-  pin: () => void
-  /** Start dragging it (from its handle). */
-  drag: (e: PointerEvent) => void
 }
 
 export const STAGE: InjectionKey<Stage> = Symbol('stage')
-export const PANEL: InjectionKey<Panel> = Symbol('panel')
 
 /** Where a panel goes before it is placed: a corner or edge of the drawing area. */
 export type Corner = 'topRight' | 'right' | 'left' | 'bottomLeft'
 
-/** Every panel: whether it shows the game's view (so it goes while the game is not in front), and where it starts. */
+/** Every panel: whether it needs a game window, and where it starts. */
 export const PANELS: ReadonlyArray<{ widget: OverlayWidget; needsGame: boolean; corner: Corner }> = [
   { widget: 'notice', needsGame: false, corner: 'topRight' },
   { widget: 'minimap', needsGame: true, corner: 'right' },
@@ -46,16 +30,16 @@ export function frameOf(c: OverlayConfig, w: OverlayWidget): OverlayFrame {
   return w === 'notice' ? c.notice : c[w].frame
 }
 
-/** The settings ask for the panel (the notices' is always on: it shows as notices come). */
+/** Each widget has its own display switch. */
 export function isOn(c: OverlayConfig, w: OverlayWidget): boolean {
-  return w === 'notice' || c[w].on
+  return w === 'notice' ? c.noticeOn : c[w].on
 }
 
 /** A panel's zoom: its scale, grown or shrunk with the drawing area's height against what it was when placed. */
-export function zoomOf(f: OverlayFrame, heightPx: number): number {
+export function zoomOf(f: Pick<OverlayFrame, 'scale' | 'refH'>, heightPx: number): number {
   const own = f.scale / 100
   const z = f.refH && heightPx > 0 ? (own * heightPx) / f.refH : own
-  return Math.min(4, Math.max(0.3, z))
+  return Math.min(4, Math.max(Math.min(own, 0.3), z))
 }
 
 type Size = { w: number; h: number }
@@ -91,9 +75,8 @@ export type Placement = Point & { above: boolean; pinShift: number; hidePin: boo
 
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(n, max))
 
-/** Coordinates always refer to the content. Use the same bounds while pinned. */
-export function fitPanel(p: Point, stage: Size, content: Size, grip: Grip | null, above: boolean): Placement {
-  if (!grip) return { ...p, above: false, pinShift: 0, hidePin: false }
+/** Keep the editing handle reachable while positioning the content. */
+export function fitPanel(p: Point, stage: Size, content: Size, grip: Grip, above: boolean): Placement {
   const drag = Math.min(stage.w, grip.drag * 0.2)
   const hidePin = stage.w < drag + grip.gap + grip.pin
   const keep = drag + (hidePin ? 0 : grip.gap + grip.pin)
@@ -118,16 +101,12 @@ export function clipRect(rect: Pick<DOMRectReadOnly, 'x' | 'y' | 'width' | 'heig
   return w > 0 && h > 0 ? [x, y, w, h] : null
 }
 
-/** What the app last told of the game: it is in front, a fight is going on. */
-export type Now = { front: boolean; combat: boolean; untracked: boolean }
+export type Now = Omit<StageView, 'height'>
 
-/**
- * A panel the settings ask for is shown now: one being placed always (so it can be); a pinned one that shows the game's
- * view only while the game is in front, and the ranking set to show only in a fight only while one is going on.
- */
+/** Placement stays visible. The background switch affects game panels only. */
 export function showsNow(c: OverlayConfig, p: (typeof PANELS)[number], now: Now): boolean {
   if (!isOn(c, p.widget)) return false
   if (!frameOf(c, p.widget).pinned) return true
-  if (p.needsGame && !now.front) return false
+  if (p.needsGame && !now.front && (c.hideInBackground || !now.hasGameWindow)) return false
   return p.widget !== 'meter' || (!now.untracked && (!c.meter.combatOnly || now.combat))
 }

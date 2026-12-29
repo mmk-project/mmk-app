@@ -2,9 +2,11 @@
 //! analysis shows of why a hit did what it did. Made from a record ([crate::record]).
 
 use crate::calc::{self, CalcData, HitCalc, HitIn};
+use crate::entity::CombatantId;
 use crate::{Fights, record};
 use mmk_proto::wire::{self, event::Kind};
 use serde::{Deserialize, Serialize};
+use serde_with::{As, Same};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Hits kept at most (a long fight of a strong player has a few thousand).
@@ -28,7 +30,11 @@ pub struct HitView {
     pub corrected_at: Option<f64>,
     /// Place among the record's events: tells apart what came before it at the same time.
     pub seq: u32,
+    #[serde(with = "As::<CombatantId>")]
+    #[cfg_attr(feature = "ts", ts(as = "CombatantId"))]
     pub src: u64,
+    #[serde(with = "As::<CombatantId>")]
+    #[cfg_attr(feature = "ts", ts(as = "CombatantId"))]
     pub dst: u64,
     pub skill: u32,
     pub amount: u64,
@@ -48,7 +54,11 @@ pub struct HitView {
 #[serde(rename_all = "camelCase")]
 pub struct EffectSpan {
     /// Who it was on, and who put it on (0: no one told).
+    #[serde(with = "As::<CombatantId>")]
+    #[cfg_attr(feature = "ts", ts(as = "CombatantId"))]
     pub entity: u64,
+    #[serde(with = "As::<CombatantId>")]
+    #[cfg_attr(feature = "ts", ts(as = "CombatantId"))]
     pub caster: u64,
     /// Status effect key.
     pub key: u32,
@@ -69,8 +79,15 @@ pub struct EffectSpan {
 #[serde(rename_all = "camelCase")]
 pub struct HitLog {
     /// (seconds, previous id, next id). Hits use end-of-fight ids, including when played back.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "As::<Option<Vec<(Same, CombatantId, CombatantId)>>>"
+    )]
+    #[cfg_attr(
+        feature = "ts",
+        ts(as = "Option<Vec<(f64, CombatantId, CombatantId)>>", optional)
+    )]
     pub id_changes: Option<Vec<(f64, u64, u64)>>,
     /// Hits by those asked for, in order: the first [`MAX_HITS`].
     pub hits: Vec<HitView>,
@@ -424,6 +441,41 @@ mod tests {
 
     fn bytes(evs: &[Event]) -> Vec<u8> {
         record::encode(evs)
+    }
+
+    #[test]
+    fn combat_ids_link_hits_effects_and_handovers() {
+        let src = 1000000000000000004;
+        let dst = 1000000000000000001;
+        let evs = [
+            hit(1, 10., src, 5, 50, 0, 0),
+            ev(Kind::IdChanged(wire::IdChanged {
+                t: 15.,
+                old: 9,
+                new: dst,
+            })),
+            ev(Kind::Effect(wire::Effect {
+                t: 16.,
+                entity: dst,
+                instance: 11,
+                caster: src,
+                key: 77,
+                stacks: 2,
+                timer: None,
+            })),
+        ];
+        let log = hit_log(&[], &bytes(&evs), 20., &HashSet::from([src]), None).unwrap();
+        let json = serde_json::to_value(&log).unwrap();
+        assert_eq!(json["hits"][0]["src"], src.to_string());
+        assert_eq!(json["hits"][0]["dst"], dst.to_string());
+        assert_eq!(json["hits"][0]["amount"], 50);
+        assert_eq!(json["effects"][0]["entity"], dst.to_string());
+        assert_eq!(json["effects"][0]["caster"], src.to_string());
+        assert_eq!(
+            json["idChanges"][0],
+            serde_json::json!([5., 9, dst.to_string()])
+        );
+        assert_eq!(serde_json::from_value::<HitLog>(json).unwrap(), log);
     }
 
     #[test]

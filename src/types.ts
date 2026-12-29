@@ -3,6 +3,11 @@
 
 export type Msg = string | { key: string; params: { [key in string]: string } }
 
+/**
+ * A combat entity id. Decimal string above Number.MAX_SAFE_INTEGER.
+ */
+export type CombatantId = number | string
+
 export type SkillView = {
   id: number
   total: number
@@ -29,7 +34,7 @@ export type ActorKind = 'self' | 'player' | 'companion' | 'pet' | 'unknown'
 export type HitPoint = [number, number, number, number, number, number] | [number, number]
 
 export type ActorView = {
-  id: number
+  id: CombatantId
   /**
    * Character name, when the player was announced to us.
    */
@@ -50,7 +55,7 @@ export type ActorView = {
   /**
    * Pet table key and owner id (pets).
    */
-  pet: [number, number] | null
+  pet: [number, CombatantId] | null
   total: number
   hits: number
   crits: number
@@ -80,7 +85,7 @@ export type ActorView = {
   /**
    * (entity id, damage, monster table key) by damage, the first [`MAX_TARGETS`].
    */
-  targets: Array<[number, number, number | null]>
+  targets: Array<[CombatantId, number, number | null]>
   /**
    * Targets past [`MAX_TARGETS`], not in `targets`.
    */
@@ -109,7 +114,7 @@ export type HealthPoint = {
    * Seconds since the first hit. A prior observation has a negative time.
    */
   t: number
-  target: number
+  target: CombatantId
   kind: number | null
   /**
    * Observed integers can exceed JavaScript's safe range.
@@ -124,7 +129,8 @@ export type EffectTimer = { duration: number; expires: number }
 export type TargetEffect = { instance: string; key: number; timer: EffectTimer | null }
 
 export type TargetView = {
-  id: number
+  id: CombatantId
+  instance: string
   npc: number | null
   name: string | null
   current: string | null
@@ -174,6 +180,8 @@ export type MeterView = {
   breaksLeftOut: number
 }
 
+export type EffectInfo = { mine: boolean; stacks: number }
+
 /**
  * A meter update, or a whole view fetched by command.
  */
@@ -185,7 +193,7 @@ export type Tail = {
   /**
    * In a tail, the actors sent whole; the others carry their timelines from `tail_from` on.
    */
-  wholeActors?: Array<number>
+  wholeActors?: Array<CombatantId>
   /**
    * Number of the update in its stream, from 1; in a fetched view, that of the last update it
    * includes. None for a fight no longer live.
@@ -195,6 +203,14 @@ export type Tail = {
    * This run of the app's stream ([`stream_id`]).
    */
   stream: number
+  /**
+   * Monotonic host seconds, shared by desktop and web for FIFO frame timing.
+   */
+  frameTime?: number
+  /**
+   * By effect instance on the target in this frame.
+   */
+  targetEffects?: { [key in string]: EffectInfo }
   target?: TargetView
   health?: Array<HealthPoint>
   healthCount?: number
@@ -253,7 +269,11 @@ export type SkillSeries = {
 }
 
 export type ActorSeries = {
-  id: number
+  id: CombatantId
+  /**
+   * Exact hit time, damage and flags (1 critical, 2 rapid, 4 powerful, 8 double).
+   */
+  samples?: Array<[number, number, number]>
   /**
    * Sparse (slot, rapid, powerful, double). Absent if unavailable.
    */
@@ -273,7 +293,7 @@ export type Selection = {
   /**
    * Source id, best alone, best with its pets (when present).
    */
-  byActor: Array<[number, [number, number] | null, [number, number] | null]>
+  byActor: Array<[CombatantId, [number, number] | null, [number, number] | null]>
   /**
    * Only needed for a proper subset. Whole selections reuse the chart data.
    */
@@ -316,7 +336,7 @@ export type FightSummary = {
    * Zone key of the zone.
    */
   zone: number | null
-  topActor: number | null
+  topActor: CombatantId | null
   topName: string | null
   /**
    * Name of our own character in the fight.
@@ -324,6 +344,10 @@ export type FightSummary = {
   player: string | null
   current: boolean
 }
+
+export type FightKey = { id: number; start: number }
+
+export type DeleteReport = { removed: Array<number>; failed: Array<number>; indexSaved: boolean }
 
 export type HitView = {
   /**
@@ -342,8 +366,8 @@ export type HitView = {
    * Place among the record's events: tells apart what came before it at the same time.
    */
   seq: number
-  src: number
-  dst: number
+  src: CombatantId
+  dst: CombatantId
   skill: number
   amount: number
   crit: boolean
@@ -488,8 +512,8 @@ export type EffectSpan = {
   /**
    * Who it was on, and who put it on (0: no one told).
    */
-  entity: number
-  caster: number
+  entity: CombatantId
+  caster: CombatantId
   /**
    * Status effect key.
    */
@@ -518,7 +542,7 @@ export type HitLog = {
   /**
    * (seconds, previous id, next id). Hits use end-of-fight ids, including when played back.
    */
-  idChanges?: Array<[number, number, number]>
+  idChanges?: Array<[number, CombatantId, CombatantId]>
   /**
    * Hits by those asked for, in order: the first [`MAX_HITS`].
    */
@@ -564,6 +588,10 @@ export type Usage = {
 export type EngineState = 'idle' | 'waiting' | 'live' | 'error'
 
 export type Status = {
+  /**
+   * Refresh rate of the host display.
+   */
+  displayHz?: number
   state: EngineState
   source: Msg
   error: Msg | null
@@ -640,14 +668,7 @@ export type Config = {
   deviceManual: boolean
   port: number
   idleSecs: number
-  /**
-   * Update the UI at most 10 times a second (`engine::EMIT_MIN`).
-   */
-  throttleUi: boolean
-  /**
-   * Chart resolution, seconds per point (0.1–1).
-   */
-  chartStep: number
+  updateRate: '10' | '15' | '30' | '60' | 'display' | 'unlimited'
   /**
    * How many actors the live chart draws (have timelines), besides our own character.
    */
@@ -746,6 +767,48 @@ export type Config = {
 }
 
 /**
+ * Only metadata about work already submitted is durable. Never store values, paths or credentials.
+ */
+export type OperationRecord = {
+  id: string
+  version: string
+  target: string
+  fields: Array<string>
+  applied: boolean
+  rejected: boolean
+  config: string
+  prefs: string
+  cleanup: string
+  restart: string
+  restartKind: string
+}
+
+export type CommandReply = {
+  outcome: 'ok' | 'failed' | 'partial' | 'unknown'
+  record: OperationRecord | null
+  next: string
+  /**
+   * The worker belongs to an earlier process, or its ticket has been superseded.
+   */
+  ended: boolean
+  /**
+   * Current replay source, only in the window response. Never put the path in the journal.
+   */
+  playing: [string, number] | null
+}
+
+export type SettingsReply = {
+  outcome: 'ok' | 'failed' | 'partial' | 'unknown'
+  record: OperationRecord | null
+  next: string
+  ended: boolean
+  trusted: boolean
+  automatic: string
+  active: string
+  livePort: number | null
+}
+
+/**
  * The game's services: which one MMK follows, and which clients run.
  */
 export type RegionInfo = {
@@ -782,7 +845,7 @@ export type ProfileInfo = {
  */
 export type Prefs = {
   showPets: boolean
-  smoothSecs: number
+  smoothFrames: number
   /**
    * cjk or en.
    */
@@ -803,10 +866,40 @@ export type Prefs = {
    * Daily and weekly missions: those needing a membership the account lacks are left out.
    */
   hideMembershipMissions: boolean
+}
+
+export type ProfileScope = { key: string; generation: string }
+
+export type GoalInput = {
   /**
-   * The character page: moneys of the wallet not shown (`MoneyStockState.money`); one not listed is shown.
+   * None follows all remaining stock, as opposed to a fixed per-cycle count.
    */
-  hiddenMoneys: Array<number>
+  times: number | null
+}
+
+export type PurchaseGoal = { times: number | null; setAt: number; baselines: { [key in string]: Baseline } }
+
+export type Baseline = { start: number; count: number; effectiveAt: number }
+
+export type PlannedCount = {
+  times: number
+  estimated: boolean
+  pending: boolean
+  done: boolean
+  effectiveAt: number | null
+}
+
+export type TrackSnapshot = { scope: ProfileScope | null; generation: string; unreadable: boolean; track: BarterTrack }
+
+export type TrackPatch = {
+  scope: ProfileScope
+  revision: string
+  favorites?: { [key in string]: boolean }
+  custom?: { [key in string]: number | null }
+  order?: Array<number>
+  byArea?: boolean
+  needOrder?: Array<string>
+  products?: { [key in number]: GoalInput | null }
 }
 
 /**
@@ -814,6 +907,10 @@ export type Prefs = {
  * same (any viewer may change them).
  */
 export type BarterTrack = {
+  targets: { [key in number]: PurchaseGoal }
+  favorites: Array<string>
+  custom: { [key in string]: number }
+  revision: string
   /**
    * Products followed, by key.
    */
@@ -857,6 +954,11 @@ export type NotifyConfig = {
   weekly: NotifyRule
   barter: NotifyRule
   quest: NotifyRule
+  summonCircle: NotifyRule
+  /**
+   * Empty allows any current character. IDs stay decimal strings across the UI boundary.
+   */
+  summonCharacters: Array<string>
   quiet: QuietHours
 }
 
@@ -896,6 +998,12 @@ export type Fps = '10' | '15' | '30' | '60'
  * The floating windows' settings.
  */
 export type OverlayConfig = {
+  noticeOn: boolean
+  noticeOpacity: number
+  /**
+   * Hide game panels while another application has focus.
+   */
+  hideInBackground: boolean
   /**
    * The panels' rate.
    */
@@ -908,18 +1016,13 @@ export type OverlayConfig = {
   minimap: MinimapConfig
   meter: MeterConfig
   altering: AlteringConfig
-  /**
-   * Let the mouse through or not by a low level mouse hook (`hook`), as each mouse event comes, so that a click made
-   * at once on a panel is not lost to the game. Off unless asked (Miau 2026-12-11): what the game's anti-cheat makes
-   * of a hook on every mouse event is unknown. Off, the cursor watcher alone sets it, every `CURSOR_EVERY`.
-   */
-  mouseHook: boolean
 }
 
 /**
  * The minimap drawn over the game's own.
  */
 export type MinimapConfig = {
+  backgroundOpacity: number
   on: boolean
   frame: OverlayFrame
   /**
@@ -950,7 +1053,7 @@ export type AlteringConfig = {
   columns: number
   perRow: number
   /**
-   * Compact item spacing in UnoCSS steps.
+   * Compact item spacing in UnoCSS steps. A quarter step is one pixel at 100%.
    */
   gap: number
   backgroundOpacity: number
@@ -967,7 +1070,7 @@ export type MeterConfig = {
    */
   rows: number
   /**
-   * How opaque the window is, percent.
+   * Background opacity, percent.
    */
   opacity: number
   /**
@@ -1012,10 +1115,13 @@ export type RankRow = {
  */
 export type StageView = {
   /**
-   * The game is in front: the panels that show the game's view are shown (a notice is for the user wherever they are,
-   * and a panel being placed is shown so it can be).
+   * The game window is in front.
    */
   front: boolean
+  /**
+   * A game client area is available, even when another window has focus.
+   */
+  hasGameWindow: boolean
   /**
    * The window's height (pixels): the panels grow and shrink with it. The page's own height in css pixels is
    * rounded, so it cannot tell this exactly.
@@ -1082,7 +1188,7 @@ export type Spot = {
 export type NotifyRule = {
   channels: Array<Channel>
   /**
-   * Minutes before the moment (0: at it). Not used for barter: the stock is back at the shop's reset.
+   * Minutes before the moment (0: at it). Unused for restocks and hourly summoning barriers.
    */
   leadMins: number
 }
@@ -1101,7 +1207,7 @@ export type QuietHours = { on: boolean; from: number; to: number }
 /**
  * The kinds of notice; each can be turned off (`NotifyConfig`), on the host and on a device.
  */
-export type NoticeKind = 'altering' | 'alteringAll' | 'daily' | 'weekly' | 'barter' | 'quest'
+export type NoticeKind = 'altering' | 'alteringAll' | 'daily' | 'weekly' | 'barter' | 'quest' | 'summonCircle'
 
 /**
  * A notice as a device shows it, in its language.
@@ -1177,6 +1283,10 @@ export type PushStatus = {
    */
   subscribed: boolean
   /**
+   * SHA-256 of the saved subscription (base64), for comparison on the phone.
+   */
+  fingerprint: string | null
+  /**
    * How many devices are subscribed.
    */
   devices: number
@@ -1215,6 +1325,7 @@ export type DeviceInfo = { name: string; description: string }
  * Names as the UI reads them (`game_names`).
  */
 export type GameNames = {
+  inventoryCatalog: InventoryCatalog
   skills: { [key in number]: string }
   monsters: { [key in number]: string }
   bossMonsters: Array<number>
@@ -1346,14 +1457,6 @@ export type GameNames = {
    */
   questCategories: { [key in string]: string }
   /**
-   * Equipment names by item key.
-   */
-  equipment: { [key in number]: string }
-  /**
-   * Equipment icons (`IconKind::Item`) by item key; missing: none read.
-   */
-  equipmentIcons: { [key in number]: string }
-  /**
    * Every consumable (`ItemStockState.key`): its name and icon.
    */
   items: { [key in number]: ItemLabel }
@@ -1370,7 +1473,7 @@ export type GameNames = {
    */
   recipes: { [key in number]: Array<Recipe> }
   /**
-   * Gems and runes (`Gear.socketKeys`, `Gear.runeKey`, `SocketableStock.key`) by key.
+   * Gems and runes (`SocketableStock.key`) by key.
    */
   socketables: { [key in number]: Socketable }
   /**
@@ -1581,6 +1684,7 @@ export type BarterCycle = 'unknown' | 'daily' | 'weekly'
 export type BarterScope = 'unknown' | 'character' | 'account'
 
 export type BarterProduct = {
+  rewardId: string
   /**
    * As in `BarterPurchaseState.product`.
    */
@@ -1693,6 +1797,7 @@ export type Progress = { characters: Array<CharacterProgress> }
  * A character's missions as last told.
  */
 export type CharacterProgress = {
+  loads?: StockLoads
   /**
    * The character's key (`SelfIdentity.character_id`, in decimal): what the entry is found by.
    */
@@ -1765,6 +1870,8 @@ export type Records = {
    * What was bought in the barter shops, once told.
    */
   barter: Array<BarterPurchaseState> | null
+  barterObservedAt?: number
+  barterComplete?: boolean
   /**
    * What the character holds, once told.
    */
@@ -1935,10 +2042,48 @@ export type AlterStationWork = {
  */
 export type AlterStation = 'unknown' | 'metal' | 'wood' | 'cloth' | 'leather' | 'medicine' | 'food'
 
+export type InventoryCatalog = { categories: Array<InventoryCategory>; entries: { [key in string]: InventoryEntry } }
+
+export type InventoryCategory = { id: string; name: string; parent: string; hideWhenEmpty: boolean }
+
+export type InventoryEntry = {
+  name: string
+  icon: string
+  rune: boolean
+  rarity: Rarity
+  categories: Array<string>
+  material: boolean
+  transferable: boolean | null
+  contents: Array<BoxContent>
+}
+
+export type BoxContent = { id: string; count: number; choice: boolean }
+
+export type InventorySlice = {
+  place: ItemPlace
+  kind: string
+  observedAt: number
+  complete: boolean
+  lots: Array<StockLot>
+}
+
+export type StockLot = {
+  id: string
+  instance: string | null
+  count: number
+  equipped: boolean
+  transferable: boolean | null
+  enhance: number
+  effects: Array<GearEffect>
+}
+
+export type StockLoads = { bag: Load | null; accountStorage: Load | null; characterStorage: Load | null }
+
 /**
  * What the character holds: items by kind, and money.
  */
 export type InventoryState = {
+  slices: Array<InventorySlice>
   items: Array<ItemStockState>
   wallet: Array<MoneyStockState>
   /**
@@ -1977,7 +2122,7 @@ export type SocketableStockState = {
 }
 
 /**
- * One piece of equipment held (`GameNames.equipment` key).
+ * One piece of equipment held (catalog id `equipment:<key>`).
  */
 export type HeldEquipmentState = {
   /**
@@ -2123,6 +2268,7 @@ export type ProgressNow = {
    * The moment (Unix seconds).
    */
   at: number
+  trackRevision?: string
   /**
    * In the order of `Progress.characters`.
    */
@@ -2249,6 +2395,7 @@ export type ProductLeft = {
    * is not known (a purchase cannot be told to be of this cycle or an earlier one).
    */
   left: number | null
+  planned?: PlannedCount
 }
 
 /**
@@ -2482,120 +2629,9 @@ export type ChatRegion = {
 export type ChatHeard = { region: string; guild: string; name: string; lines: Array<ChatLine> }
 
 /**
- * Where a piece of equipment is worn.
- */
-export type EquipSlot =
-  'other' | 'weapon' | 'head' | 'top' | 'bottom' | 'gloves' | 'shoes' | 'ring1' | 'ring2' | 'necklace' | 'emblem'
-
-/**
  * How much is carried, and how much can be (either not known yet: None).
  */
 export type Load = { weight: number | null; capacity: number | null }
-
-/**
- * A piece of equipment worn.
- */
-export type Gear = {
-  slot: EquipSlot
-  /**
-   * Its key (`GameNames.equipment`).
-   */
-  key: number
-  /**
-   * Enhanced to +N.
-   */
-  enhance: number
-  /**
-   * Its combat attribute, and before what raises it.
-   */
-  attribute: number
-  baseAttribute: number
-  durability: number | null
-  rune: boolean
-  /**
-   * Sockets it has, and how many hold something.
-   */
-  sockets: number
-  socketed: number
-  amplify: number
-  slotBonus: number
-  enchanted: boolean
-  /**
-   * Its dye, as the end of its icon's name (`<icon>.<dye>`: the icon as dyed so); '': not dyed, or not told.
-   */
-  dye: string
-  /**
-   * What each socket holds, in order (`GameNames.socketables` key; 0: empty).
-   */
-  socketKeys: Array<number>
-  /**
-   * The rune carved into it (`GameNames.socketables` key; 0: none), and what it gives as enhanced.
-   */
-  runeKey: number
-  runeEffects: Array<GearEffect>
-  /**
-   * What its enchantment and amplification give.
-   */
-  enchantEffects: Array<GearEffect>
-  /**
-   * What each socket gives (one list for each of `socket_keys`): the gem's own effects and its own rolls.
-   */
-  socketEffects: Array<Array<GearEffect>>
-  /**
-   * What raising its rune further takes (missing: no rune, or no table for it).
-   */
-  runeEnhance: RuneEnhance | null
-}
-
-/**
- * Where a carved rune's enhancement stands and what the steps after it take.
- */
-export type RuneEnhance = {
-  /**
-   * The enhancement points collected.
-   */
-  points: number
-  /**
-   * The steps still to go, in order.
-   */
-  steps: Array<RuneEnhanceStep>
-  /**
-   * The points its current "+N" began at.
-   */
-  base: number
-}
-
-export type RuneEnhanceStep = {
-  /**
-   * The "+N" it raises the rune to.
-   */
-  step: number
-  /**
-   * The chance it succeeds (0 to 1).
-   */
-  success: number
-  /**
-   * The points the rune has to have collected for this step.
-   */
-  points: number
-  /**
-   * What one try costs.
-   */
-  gold: number
-  materials: Array<UpgradeMaterial>
-  /**
-   * What a try may also use (not part of its cost); missing: this step cannot use one.
-   */
-  catalyst: UpgradeMaterial | null
-}
-
-export type UpgradeMaterial = {
-  /**
-   * The item's key (`GameNames.items`).
-   */
-  key: number
-  amount: number
-}
 
 /**
  * Our character now (`character` command, `character` web event).
@@ -2605,25 +2641,10 @@ export type Character = {
    * Its key (`SelfIdentity.character_id`, in decimal; `CharacterProgress.id`), once told.
    */
   id: string | null
-  name: string | null
-  /**
-   * Job key (`GameNames.jobs`).
-   */
-  job: number | null
-  level: number | null
-  combatScore: number | null
   /**
    * Zone key (`GameNames.zones`; 0: in a zone not known).
    */
   zone: number | null
-  bag: Load | null
-  accountStorage: Load | null
-  characterStorage: Load | null
-  /**
-   * What it wears, once told (`equipment_known`): weapon first.
-   */
-  equipment: Array<Gear>
-  equipmentKnown: boolean
 }
 
 /**
@@ -2685,6 +2706,10 @@ export type ReplayFrame = {
    * waits to be over, is left out: it shows nothing new (skill uses after the last hit aside).
    */
   end: number
+  /**
+   * Time of the next recorded update, used for event-paced playback.
+   */
+  nextAt?: number
 }
 
 /**
@@ -2744,6 +2769,8 @@ export type Command =
   | 'get_barter'
   | 'set_barter'
   | 'dev_replay'
+  | 'command_result'
+  | 'rotate_key'
   | 'dev_recordings'
   | 'status'
   | 'profile'
@@ -2811,8 +2838,7 @@ export const DEFAULT_CONFIG: Config = {
   deviceManual: false,
   port: 16000,
   idleSecs: 20.0,
-  throttleUi: true,
-  chartStep: 1.0,
+  updateRate: '10',
   chartActors: 6,
   gpuAcceleration: false,
   historyDays: 30,
@@ -2861,6 +2887,11 @@ export const DEFAULT_CONFIG: Config = {
       channels: ['app', 'remote'],
       leadMins: 30,
     },
+    summonCircle: {
+      channels: ['app', 'remote'],
+      leadMins: 0,
+    },
+    summonCharacters: [],
     quiet: {
       on: false,
       from: 1380,
@@ -2868,9 +2899,12 @@ export const DEFAULT_CONFIG: Config = {
     },
   },
   overlay: {
+    noticeOn: true,
+    noticeOpacity: 100,
+    hideInBackground: true,
     fps: '30',
     notice: {
-      pinned: false,
+      pinned: true,
       scale: 100,
       right: null,
       bottom: null,
@@ -2880,9 +2914,10 @@ export const DEFAULT_CONFIG: Config = {
     },
     noticeSecs: 8,
     minimap: {
+      backgroundOpacity: 0,
       on: false,
       frame: {
-        pinned: false,
+        pinned: true,
         scale: 100,
         right: null,
         bottom: null,
@@ -2898,7 +2933,7 @@ export const DEFAULT_CONFIG: Config = {
     meter: {
       on: false,
       frame: {
-        pinned: false,
+        pinned: true,
         scale: 100,
         right: null,
         bottom: null,
@@ -2913,7 +2948,7 @@ export const DEFAULT_CONFIG: Config = {
     altering: {
       on: false,
       frame: {
-        pinned: false,
+        pinned: true,
         scale: 100,
         right: null,
         bottom: null,
@@ -2924,10 +2959,9 @@ export const DEFAULT_CONFIG: Config = {
       compact: false,
       columns: 1,
       perRow: 6,
-      gap: 2,
+      gap: 2.0,
       backgroundOpacity: 0,
     },
-    mouseHook: false,
   },
 }
 
@@ -2937,17 +2971,20 @@ export const RESTARTS_CAPTURE: readonly (keyof Config)[] = ['device', 'deviceMan
 /** Display preferences until the app has some (`units` aside: until chosen, the UI follows the language's). */
 export const DEFAULT_PREFS: Prefs = {
   showPets: true,
-  smoothSecs: 1.0,
+  smoothFrames: 2,
   units: 'cjk',
   selfNames: [],
   foldPets: true,
   hideSmall: true,
   hideMembershipMissions: false,
-  hiddenMoneys: [],
 }
 
 /** The barter page's choices until the account in use has some. */
 export const DEFAULT_BARTER: BarterTrack = {
+  targets: {},
+  favorites: [],
+  custom: {},
+  revision: '0',
   tracked: [],
   order: [],
   byArea: true,

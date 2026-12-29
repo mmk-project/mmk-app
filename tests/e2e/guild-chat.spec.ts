@@ -1,0 +1,70 @@
+import { emit, expect, fits, go, open, test } from './lib'
+
+test('guild conversation loads earlier messages, catches up after a disconnect and searches only on submit', async ({
+  page,
+}) => {
+  await open(page, { viewer: true })
+  await go(page, '#/guild-chat')
+  const lines = page.getByTestId(/^message-/)
+  await expect(lines).toHaveCount(200)
+  await expect(page.getByTestId('message-1449')).toBeInViewport()
+  const more = page.getByRole('button', { name: /載入更早/ })
+  await more.click()
+  await expect(lines).toHaveCount(400)
+  await more.click()
+  await expect(lines).toHaveCount(450)
+  await expect(more).toHaveCount(0)
+  await emit(page, 'guild-chat-missed', null)
+  await expect(lines).toHaveCount(200)
+  const search = page.getByRole('searchbox')
+  await search.fill('早安')
+  await search.dispatchEvent('compositionstart')
+  await search.press('Enter')
+  await expect(lines).toHaveCount(200)
+  await search.dispatchEvent('compositionend')
+  await page.getByTestId('submit').click()
+  await expect(lines).toHaveCount(45)
+  await search.fill('Rin')
+  await search.press('Enter')
+  await expect(page.getByTestId('feed')).toContainText('Rin')
+  await search.fill('不存在的關鍵字')
+  await search.press('Enter')
+  await expect(lines).toHaveCount(0)
+  await page.getByTestId('clear-query').click()
+  await expect(lines).toHaveCount(200)
+  await page.getByTestId('date').click()
+  await expect(page.getByTestId('all-dates')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(lines).toHaveCount(200)
+  await fits(page)
+})
+
+test('the chosen guild is scoped by region and persists on reload', async ({ page }) => {
+  await open(page)
+  await go(page, '#/guild-chat')
+  const guild = page.getByTestId('guild')
+  await expect(guild).toHaveText('星月公會')
+  await page.locator('#page-header').getByRole('combobox').click()
+  await page.getByRole('option').filter({ hasText: 'ツキノワ' }).click()
+  await expect(guild).toHaveText('ツキノワ')
+  await expect(page.getByTestId(/^message-/)).toHaveCount(40)
+  await page.reload()
+  await expect(guild).toHaveText('ツキノワ')
+  await expect(page.getByTestId(/^message-/)).toHaveCount(40)
+})
+
+test('no guild requests no messages', async ({ page }) => {
+  await open(page)
+  await page.evaluate(async () => {
+    const path = performance.getEntriesByType('resource').find(r => new URL(r.name).pathname === '/src/lib/backend.ts')!.name
+    const { api } = await import(path)
+    api.guildChatGuilds = async () => ({ regions: [] })
+    api.guildChat = async () => {
+      throw Error('unscoped guild request')
+    }
+  })
+  await go(page, '#/guild-chat')
+  await expect(page.locator('main')).toContainText('還沒有聊天紀錄')
+  await expect(page.getByTestId('guild')).toHaveCount(0)
+  await expect(page.getByTestId(/^message-/)).toHaveCount(0)
+})

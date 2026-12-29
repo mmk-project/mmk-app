@@ -1,8 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { askStanding, dismissProblems, problemGone, problems, report, showProblem, type Told } from '../report'
+import { askStanding, problemGone, problems, report, showProblem, type Told } from '../report'
 
 afterEach(() => {
-  dismissProblems()
+  problems.value = []
   vi.restoreAllMocks()
 })
 

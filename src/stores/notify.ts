@@ -6,13 +6,13 @@ import { api, readOnly } from '@/lib/backend'
 import { lang, langPref } from '@/lib/i18n'
 import { browserTag, DEFAULT_PREFS, deviceId, popsUp, unreadCount, withNotice } from '@/lib/notify'
 import { usePersisted } from '@/lib/persisted'
-import { resyncPush } from '@/lib/push'
 import type { DevicePrefs, Notification } from '@/types'
 import { report } from '@/lib/report'
 
 /** How long a pop-up stays (ms), and how many show at once. */
 const TOAST_MS = 8000
 const TOASTS_MAX = 3
+const DAY = 86_400
 
 export const useNotifyStore = defineStore('notify', () => {
   const items = ref<Notification[]>([])
@@ -23,10 +23,30 @@ export const useNotifyStore = defineStore('notify', () => {
   const prefs = usePersisted<DevicePrefs>('mmk.notify.prefs', DEFAULT_PREFS)
   const unread = computed(() => unreadCount(items.value, seen.value))
 
+  // Refresh the displayed time immediately on opening or hearing a notice, then again when the list arrives.
+  const asOf = ref(Date.now() / 1000)
+  // Expire the next notice locally even if this device is offline or the bell stays open.
+  watch(items, (list, _, cleanup) => {
+    if (!list.length) return
+    const expires = Math.min(...list.map((n) => n.at)) + DAY
+    const timer = setTimeout(
+      () => {
+        asOf.value = Date.now() / 1000
+        items.value = items.value.filter((n) => n.at > asOf.value - DAY)
+      },
+      Math.max(0, Math.ceil(expires * 1000 - Date.now())),
+    )
+    cleanup(() => clearTimeout(timer))
+  })
+  let request = 0
   async function load() {
+    asOf.value = Date.now() / 1000
+    const current = ++request
     try {
       const l = await api.notifications(deviceId())
-      items.value = l.items
+      if (current !== request) return
+      asOf.value = Date.now() / 1000
+      items.value = l.items.filter((n) => n.at > asOf.value - DAY)
       upcoming.value = l.upcoming
       // The host's list started over (another game service, or its file was removed): what was seen is of the old one.
       const top = l.items[0]?.id ?? 0
@@ -54,6 +74,7 @@ export const useNotifyStore = defineStore('notify', () => {
       if (popsUp(n, prefs.value, readOnly())) pop(n)
       return
     }
+    if (n.at <= Date.now() / 1000 - DAY) return
     const had = items.value.some((x) => x.id === n.id)
     items.value = withNotice(items.value, n)
     if (!had && popsUp(n, prefs.value, readOnly())) pop(n)
@@ -80,12 +101,11 @@ export const useNotifyStore = defineStore('notify', () => {
     started = true
     await register()
     await load()
-    void resyncPush()
     watch([lang, langPref, () => JSON.stringify(prefs.value)], async () => {
       await register()
       await load()
     })
   }
 
-  return { items, upcoming, toasts, seen, prefs, unread, load, hear, dismiss, markRead, start }
+  return { items, upcoming, asOf, toasts, seen, prefs, unread, load, hear, dismiss, markRead, start }
 })

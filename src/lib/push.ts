@@ -1,12 +1,11 @@
-// Web Push on this phone: the page subscribes through the browser's push service (the worker is public/sw.js) and
+// Web Push on this phone: the page subscribes through the browser's push service (the worker is src/public/sw.js) and
 // tells the host (src-tauri/src/push.rs), which sends notices to it with the page closed. Only a page opened from
 // another device uses it; the app's own window has the desktop's notifications.
 import { ref } from 'vue'
 import { api, readOnly } from '@/lib/backend'
 import { deviceId } from '@/lib/notify'
-import { type PushState, keyBytes, pushStateOf } from '@/lib/pushState'
+import { type PushState, keyBytes, pushStateOf, subscriptionFingerprint } from '@/lib/pushState'
 import type { Subscription } from '@/types'
-import { report } from '@/lib/report'
 
 const sameKey = (a: ArrayBuffer | null, b: Uint8Array) =>
   !!a && new Uint8Array(a).length === b.length && new Uint8Array(a).every((x, i) => x === b[i])
@@ -33,7 +32,9 @@ function plain(sub: PushSubscription): Subscription | null {
 
 /** This page's Web Push: its state, how many devices the host sends to, and what turns it on and off. */
 export function usePush() {
-  const state = ref<PushState>('unsupported')
+  const state = ref<PushState | 'unknown'>('unknown')
+  // The visible on/off state alone cannot distinguish the two sides of a partial change.
+  let known: { browser: boolean; host: boolean; matches: boolean } | undefined
   const devices = ref(0)
   const busy = ref(false)
   /** What went wrong the last time (the host's words, or the browser's). */
@@ -43,85 +44,126 @@ export function usePush() {
   const tested = ref(false)
   const mine = deviceId()
 
-  async function refresh() {
+  // Even a pending attempt is verified locally. A status read may reach a different host.
+  // null means the browser step began but produced nothing we could submit.
+  let attempted: string | null | undefined
+  let reading = 0
+  async function refresh(checkAttempt = false) {
+    const current = ++reading
     try {
+      const expected = checkAttempt ? attempted : undefined
       const there = await api.pushStatus(mine)
+      const sub = capable() ? await (await registration())?.pushManager.getSubscription() : null
+      const currentSub = sub && plain(sub)
+      const fingerprint = currentSub && (await subscriptionFingerprint(currentSub))
+      const here = expected ? fingerprint === expected : !!sub
+      const host = there.subscribed && (expected === undefined || (!!expected && there.fingerprint === expected))
+      const matches = here && host && !!fingerprint && fingerprint === there.fingerprint
+      if (current !== reading) return
+      if (attempted !== undefined && !checkAttempt) {
+        known = undefined
+        state.value = 'unknown'
+        return
+      }
+      if (expected !== undefined && here === host) attempted = undefined
       devices.value = there.devices
-      let here = false
-      if (capable()) here = !!(await (await registration())?.pushManager.getSubscription())
+      known = { browser: here, host, matches }
       state.value = pushStateOf({
         capable: readOnly() && capable(),
         ios: ios(),
         standalone: standalone(),
         permission: 'Notification' in window ? Notification.permission : 'default',
         here,
-        there: there.subscribed,
+        there: matches,
       })
     } catch (e) {
-      // Asked again when the page opens again.
-      report('push.status')(e)
+      if (current !== reading) return
+      known = undefined
+      state.value = 'unknown'
+      error.value = e
     }
   }
 
   /** Run `job` as one thing at a time, keeping what went wrong to show. */
-  async function run(job: () => Promise<void>) {
-    if (busy.value) return
+  async function run(job: () => Promise<void>, checkAttempt = false) {
+    if (busy.value) return false
     busy.value = true
     error.value = ''
     try {
       await job()
+      return true
     } catch (e) {
       error.value = e
+      return false
     } finally {
+      await refresh(checkAttempt)
       busy.value = false
-      await refresh()
     }
+  }
+
+  function outcome(want: boolean) {
+    if (!known) return 'unknown' as const
+    if (known.browser !== known.host || (known.browser && !known.matches)) return 'partial' as const
+    if (want && state.value !== 'on') return 'failed' as const
+    return known.host === want ? ('ok' as const) : ('failed' as const)
+  }
+
+  async function query(want: boolean) {
+    if (busy.value) return 'unknown' as const
+    busy.value = true
+    await refresh(true)
+    busy.value = false
+    return outcome(want)
+  }
+
+  async function change(want: boolean, job: () => Promise<void>) {
+    if (busy.value) return 'unknown' as const
+    // A lost reply is not evidence that the operation failed.
+    if (!known) return query(want)
+    if (outcome(want) === 'ok') return 'ok' as const
+    await run(job, want)
+    const result = outcome(want)
+    if (result === 'ok') error.value = ''
+    return result
   }
 
   /** Ask for the permission (this must come from a tap), subscribe, and tell the host. */
   const enable = () =>
-    run(async () => {
-      if ((await Notification.requestPermission()) !== 'granted') return
+    change(true, async () => {
+      attempted = null
+      if (Notification.permission !== 'granted' && (await Notification.requestPermission()) !== 'granted')
+        throw new Error('permission denied')
       const key = keyBytes(await api.pushKey())
-      const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' })
+      const reg = (await registration()) ?? (await navigator.serviceWorker.register('/sw.js', { scope: '/' }))
       await navigator.serviceWorker.ready
       let sub = await reg.pushManager.getSubscription()
       // One made against another key (the host's was made again) is of no use.
       if (sub && !sameKey(sub.options.applicationServerKey, key)) {
-        await sub.unsubscribe()
+        if (!(await sub.unsubscribe())) throw new Error('unsubscribe failed')
         sub = null
       }
       sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
       const p = plain(sub)
       if (!p) throw new Error('subscription has no keys')
+      attempted = await subscriptionFingerprint(p)
       await api.pushSubscribe(mine, p)
     })
 
   const disable = () =>
-    run(async () => {
-      await api.pushUnsubscribe(mine)
-      await (await (await registration())?.pushManager.getSubscription())?.unsubscribe()
+    change(false, async () => {
+      attempted = undefined
+      if (known?.host) await api.pushUnsubscribe(mine)
+      const sub = await (await registration())?.pushManager.getSubscription()
+      if (sub && !(await sub.unsubscribe())) throw new Error('unsubscribe failed')
     })
 
   const test = () =>
+    state.value === 'on' &&
     run(async () => {
       await api.pushTest(mine)
       tested.value = true
       setTimeout(() => (tested.value = false), 3000)
     })
 
-  return { state, devices, busy, error, tested, refresh, enable, disable, test }
-}
-
-/** The browser may have made a new subscription since (they are renewed): the host is told again when this page opens. */
-export async function resyncPush() {
-  if (!readOnly() || !capable() || Notification.permission !== 'granted') return
-  try {
-    const sub = await (await registration())?.pushManager.getSubscription()
-    const p = sub && plain(sub)
-    if (p) await api.pushSubscribe(deviceId(), p)
-  } catch (e) {
-    // Tried again the next time the page opens.
-    report('push.resubscribe')(e)
-  }
+  return { state, devices, busy, error, tested, refresh, query, enable, disable, test }
 }

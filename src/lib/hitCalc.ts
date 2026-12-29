@@ -81,8 +81,6 @@ const order = (t: string) => {
 }
 export const calcOf = (h: HitView) => h.calc ?? null
 
-/** What a step's kind does with its sources: add them up, or (final damage) multiply. */
-export const multiplies = (k: StepKind) => k === 'final'
 /** Steps where only the biggest source counts (assumed). */
 export const STEP_NOTE: Partial<Record<StepKind, Key>> = { other: N('analysis.largestOnly'), taken: N('analysis.synergyLargestOnly') }
 

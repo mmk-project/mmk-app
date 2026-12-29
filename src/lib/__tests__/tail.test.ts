@@ -22,6 +22,16 @@ const whole = view({
 const tail = (o: Partial<Tail>) => view({ seq: 6, tailFrom: 2, timeline: [3], hitTimeline: hits(1), wholeActors: [], ...o })
 
 describe('joinTail', () => {
+  it('replaces or clears the target without new damage', () => {
+    const target = { id: 42, instance: '1', npc: null, name: 'First', current: '50', maximum: '100', effects: [] }
+    const selected = { ...whole, target }
+    const next = { ...target, instance: '2', name: null, current: null, maximum: null }
+    expect(joinTail(selected, tail({ target: next }))?.target).toEqual(next)
+    const cleared = joinTail(selected, tail({}))
+    expect(cleared).not.toBeNull()
+    expect(cleared!.target).toBeUndefined()
+  })
+
   it('shows the last observation of a frame even when no damage changed', () => {
     const health = ['100', '80', '90', '0'].map((current) => ({ target: 9, kind: 2, t: 1, current, maximum: null, unreadable: false }))
     const update = tail({ health: health.slice(-1), healthCount: health.length })

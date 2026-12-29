@@ -4,6 +4,7 @@
 //! The core tells what happened; everything made of it is here.
 
 pub mod calc;
+pub mod entity;
 pub mod feed;
 mod fight;
 pub mod hits;
@@ -15,7 +16,7 @@ pub mod view;
 pub use fight::{ActorStats, Fight, Hit, SkillStats};
 pub use roster::Roster;
 
-use mmk_proto::wire::{self, event::Kind};
+use mmk_proto::wire::{self, event::Kind, target_status::HealthPart};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -63,7 +64,7 @@ pub(crate) fn source_of(skill: u32) -> Option<wire::HitSource> {
 /// What an event changed.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Change {
-    /// The current fight's numbers, or who is who in it, changed.
+    /// The current fight's numbers, who is who in it, or the live target changed.
     pub updated: bool,
     /// The fight before was closed (moved to `done`).
     pub closed: bool,
@@ -96,6 +97,76 @@ impl ActiveEffect {
             Some(Timer::UpdatedSeconds(s)) => self.timer.map(|timer| timer.updated(effect.t, s)),
             None => None,
         };
+    }
+}
+
+/// Observations can precede selection and survive a temporary loss of hostility.
+#[derive(Default)]
+struct TargetState {
+    health: Option<wire::TargetHealth>,
+    effects: Vec<ActiveEffect>,
+}
+
+#[derive(Default)]
+struct LiveTargets {
+    aim: Option<u64>,
+    confirmed: Option<wire::AttackTarget>,
+    /// Distinguishes a return to the same entity even when clients miss the clear in between.
+    display: u64,
+    states: HashMap<u64, TargetState>,
+    /// Only the next event can be a delayed update for this departed entity.
+    past_update: Option<u64>,
+    /// Only the next health event, if adjacent and for this entity, has a stale field.
+    partial_health: Option<(u64, HealthPart)>,
+}
+
+impl LiveTargets {
+    fn shows(&self, id: u64) -> bool {
+        self.aim == Some(id) && self.confirmed.is_some()
+    }
+
+    fn select(&mut self, aim: Option<u64>) -> bool {
+        let aim = aim.filter(|&id| id != 0 && id != u64::MAX);
+        if self.aim == aim {
+            return false;
+        }
+        self.aim = aim;
+        self.confirmed.take().is_some()
+    }
+
+    fn confirm(&mut self, target: &wire::AttackTarget) -> bool {
+        if target.target.is_none() {
+            return self.confirmed.take().is_some();
+        }
+        if self.aim != target.target
+            || target.instance == 0
+            || self.confirmed.as_ref() == Some(target)
+        {
+            return false;
+        }
+        if self
+            .confirmed
+            .as_ref()
+            .is_none_or(|old| old.instance != target.instance)
+        {
+            self.display += 1;
+        }
+        self.confirmed = Some(target.clone());
+        true
+    }
+
+    fn rename(&mut self, old: u64, new: u64) -> bool {
+        self.states.remove(&new);
+        if let Some(state) = self.states.remove(&old) {
+            self.states.insert(new, state);
+        }
+        if self.aim == Some(old) {
+            self.aim = Some(new);
+            if let Some(target) = &mut self.confirmed {
+                target.target = Some(new);
+            }
+        }
+        self.shows(new)
     }
 }
 
@@ -150,10 +221,8 @@ pub struct Fights {
     pub late: u32,
     /// Recent observations and one earlier baseline per zone-local entity.
     health: BTreeMap<u64, VecDeque<wire::TargetHealth>>,
-    target: Option<u64>,
-    // In first-observed order. Appearance data never enters the combat log.
-    target_effects: HashMap<u64, Vec<ActiveEffect>>,
-    /// Active effects by entity and instance, used by the target card and recording snapshots.
+    targets: LiveTargets,
+    /// Active effects by entity and instance for recording snapshots.
     pub(crate) effects: HashMap<(u64, u64), wire::Effect>,
 }
 
@@ -185,8 +254,7 @@ impl Fights {
             named: vec![],
             late: 0,
             health: Default::default(),
-            target: None,
-            target_effects: HashMap::new(),
+            targets: LiveTargets::default(),
             effects: HashMap::new(),
         }
     }
@@ -281,12 +349,20 @@ impl Fights {
         self.current.zone = None;
         self.roster = Arc::default();
         self.lead.clear();
-        self.target = None;
-        self.target_effects.clear();
+        self.reset_live_targets();
         self.effects.clear();
         self.health.clear();
         self.unnamed.clear();
         closed
+    }
+
+    /// The character or capture changed. Forget even unselected entities, leaving fight data intact.
+    /// Returns whether a visible card was cleared.
+    pub fn reset_live_targets(&mut self) -> bool {
+        self.targets.past_update = None;
+        self.targets.partial_health = None;
+        self.targets.states.clear();
+        self.targets.select(None)
     }
 
     pub fn event(&mut self, e: &wire::Event) -> Change {
@@ -301,6 +377,8 @@ impl Fights {
 
     fn handle(&mut self, e: &wire::Event, corrected: &mut bool) -> Change {
         let mut c = Change::default();
+        let past_update = self.targets.past_update.take();
+        let partial_health = self.targets.partial_health.take();
         match e.kind.as_ref() {
             Some(Kind::Zone(z)) => {
                 // A fight never spans zones; ids are given anew in each, also in the zone we were in when it is
@@ -316,8 +394,7 @@ impl Fights {
                     ..Default::default()
                 });
                 self.lead.clear();
-                self.target = None;
-                self.target_effects.clear();
+                self.reset_live_targets();
                 self.effects.clear();
                 self.health.clear();
             }
@@ -335,28 +412,39 @@ impl Fights {
                     ..Default::default()
                 });
                 self.lead.clear();
-                self.target = None;
-                self.target_effects.clear();
+                self.reset_live_targets();
                 self.effects.clear();
                 self.health.clear();
                 self.unnamed.clear();
             }
             Some(Kind::TargetStatus(v)) => {
-                c.updated = self.target == Some(v.entity);
-                self.target_effects.remove(&v.entity);
-                if v.gone {
-                    if c.updated {
-                        self.target = None;
+                if v.past_update_follows {
+                    self.targets.past_update = Some(v.entity);
+                } else if v.gone {
+                    if self.targets.aim == Some(v.entity) {
+                        c.updated = self.targets.select(None);
                     }
+                    self.targets.states.remove(&v.entity);
                     self.health.remove(&v.entity);
-                } else if !v.effects.is_empty() {
-                    self.target_effects
-                        .insert(v.entity, v.effects.iter().map(ActiveEffect::new).collect());
+                } else if v.identity_lost {
+                    self.targets.states.remove(&v.entity);
+                    if self.targets.shows(v.entity) {
+                        self.targets.confirmed = None;
+                        c.updated = true;
+                    }
+                } else if v.health_part() != HealthPart::Full {
+                    self.targets.partial_health = Some((v.entity, v.health_part()));
+                } else {
+                    c.updated = self.targets.shows(v.entity);
+                    self.targets.states.entry(v.entity).or_default().effects =
+                        v.effects.iter().map(ActiveEffect::new).collect();
                 }
             }
             Some(Kind::AimChange(t)) => {
-                c.updated = self.target != t.target;
-                self.target = t.target;
+                c.updated = self.targets.select(t.target);
+            }
+            Some(Kind::AttackTarget(t)) => {
+                c.updated = self.targets.confirm(t);
             }
             Some(Kind::TargetHealth(h)) => {
                 // A delayed first hit can arrive after several health changes at its timestamp.
@@ -369,15 +457,34 @@ impl Fights {
                     self.current.health.push(*h);
                     c.updated = self.current.has_target(h.target);
                 }
-                c.updated |= self.target == Some(h.target);
+                if past_update != Some(h.target) {
+                    let state = self.targets.states.entry(h.target).or_default();
+                    let mut live = *h;
+                    if let Some((entity, part)) = partial_health
+                        && entity == h.target
+                    {
+                        match part {
+                            HealthPart::CurrentOnly => {
+                                live.maximum = state.health.and_then(|previous| previous.maximum);
+                            }
+                            HealthPart::MaximumOnly => {
+                                live.current = state.health.and_then(|previous| previous.current);
+                                live.unreadable =
+                                    state.health.is_some_and(|previous| previous.unreadable);
+                            }
+                            HealthPart::Full => {}
+                        }
+                    }
+                    state.health = Some(live);
+                    c.updated |= self.targets.shows(h.target);
+                }
             }
             Some(Kind::Actor(a)) => {
                 let learned_target = a.npc.is_some()
                     && self.roster.npc_kinds.get(&a.id).copied() != a.npc
                     && self.current.has_target(a.id);
                 Arc::make_mut(&mut self.roster).learn(a);
-                c.updated = self.target == Some(a.id)
-                    || learned_target
+                c.updated = learned_target
                     || self.current.actors.contains_key(&a.id)
                     || self.roster.self_ids.contains(&a.id);
             }
@@ -385,13 +492,7 @@ impl Fights {
                 if x.old != x.new {
                     Arc::make_mut(&mut self.roster).rename(x.old, x.new);
                     self.current.rename(x.old, x.new);
-                    if let Some(list) = self.target_effects.remove(&x.old) {
-                        self.target_effects.insert(x.new, list);
-                    }
-                    if self.target == Some(x.old) {
-                        self.target = Some(x.new);
-                        c.updated = true;
-                    }
+                    c.updated = self.targets.rename(x.old, x.new);
                     if let Some(mut recent) = self.health.remove(&x.old) {
                         for h in &mut recent {
                             h.target = x.new;
@@ -498,14 +599,16 @@ impl Fights {
                 c.updated = true;
             }
             Some(Kind::Effect(x)) => {
-                c.updated = self.target == Some(x.entity);
-                let list = self.target_effects.entry(x.entity).or_default();
-                if let Some(slot) = list.iter_mut().find(|e| e.instance == x.instance) {
-                    slot.update(x);
-                } else {
-                    let mut slot = ActiveEffect::new(x);
-                    slot.update(x);
-                    list.push(slot);
+                if past_update != Some(x.entity) {
+                    c.updated = self.targets.shows(x.entity);
+                    let list = &mut self.targets.states.entry(x.entity).or_default().effects;
+                    if let Some(slot) = list.iter_mut().find(|e| e.instance == x.instance) {
+                        slot.update(x);
+                    } else {
+                        let mut slot = ActiveEffect::new(x);
+                        slot.update(x);
+                        list.push(slot);
+                    }
                 }
                 if self.rec.is_some() {
                     self.effects.insert((x.entity, x.instance), *x);
@@ -513,9 +616,11 @@ impl Fights {
             }
             Some(Kind::EffectEnd(x)) => {
                 self.effects.remove(&(x.entity, x.instance));
-                if let Some(list) = self.target_effects.get_mut(&x.entity) {
-                    list.retain(|e| e.instance != x.instance);
-                    c.updated = self.target == Some(x.entity);
+                if past_update != Some(x.entity)
+                    && let Some(state) = self.targets.states.get_mut(&x.entity)
+                {
+                    state.effects.retain(|e| e.instance != x.instance);
+                    c.updated = self.targets.shows(x.entity);
                 }
             }
             Some(Kind::HitCorrected(x)) => {

@@ -22,11 +22,23 @@ pub struct MissionProgress {
     pub rewarded: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StockLoads {
+    pub bag: Option<crate::character::Load>,
+    pub account_storage: Option<crate::character::Load>,
+    pub character_storage: Option<crate::character::Load>,
+}
+
 /// A character's missions as last told.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct CharacterProgress {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub loads: Option<StockLoads>,
     /// The character's key (`SelfIdentity.character_id`, in decimal): what the entry is found by.
     pub id: String,
     /// Its name as last told (empty until told).
@@ -66,6 +78,12 @@ pub struct Records {
     pub arbeit: Option<ArbeitBoardState>,
     /// What was bought in the barter shops, once told.
     pub barter: Option<Vec<BarterPurchaseState>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub barter_observed_at: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub barter_complete: Option<bool>,
     /// What the character holds, once told.
     pub inventory: Option<InventoryState>,
     /// What the altering (processing) facilities are making, once told.
@@ -146,11 +164,105 @@ pub enum QuestStatus {
     Done,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct StockLot {
+    pub id: String,
+    pub instance: Option<String>,
+    pub count: u32,
+    pub equipped: bool,
+    pub transferable: Option<bool>,
+    pub enhance: u32,
+    pub effects: Vec<GearEffect>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct InventorySlice {
+    pub place: ItemPlace,
+    pub kind: String,
+    pub observed_at: f64,
+    pub complete: bool,
+    pub lots: Vec<StockLot>,
+}
+
+impl From<&wire::InventorySlice> for InventorySlice {
+    fn from(x: &wire::InventorySlice) -> Self {
+        Self {
+            place: match x.place() {
+                wire::ItemPlace::Bag => ItemPlace::Bag,
+                wire::ItemPlace::CharacterChest => ItemPlace::CharacterChest,
+                wire::ItemPlace::AccountChest => ItemPlace::AccountChest,
+                _ => ItemPlace::Unknown,
+            },
+            kind: x.kind.clone(),
+            observed_at: x.observed_at,
+            complete: x.complete,
+            lots: x
+                .lots
+                .iter()
+                .map(|l| StockLot {
+                    id: l.id.clone(),
+                    instance: l.instance.map(|id| id.to_string()),
+                    count: l.count,
+                    equipped: l.equipped,
+                    transferable: l.transferable,
+                    enhance: l.enhance,
+                    effects: l.effects.iter().map(GearEffect::from).collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
+// An empty complete slice is a real clear. Do not use the enclosing record's
+// timestamp: a mission or quest event may carry an old inventory again.
+fn merge_inventory(
+    old: Option<&InventoryState>,
+    incoming: Option<&InventoryState>,
+) -> Option<InventoryState> {
+    let (Some(old), Some(new)) = (old, incoming) else {
+        return incoming.or(old).cloned();
+    };
+    let mut result = new.clone();
+    for prev in &old.slices {
+        let Some(now) = result
+            .slices
+            .iter_mut()
+            .find(|s| s.place == prev.place && s.kind == prev.kind)
+        else {
+            result.slices.push(prev.clone());
+            continue;
+        };
+        if now.observed_at < prev.observed_at {
+            *now = prev.clone();
+        } else if !now.complete {
+            *now = prev.clone();
+            now.complete = false;
+        } else if now.observed_at == prev.observed_at && prev.complete && now.lots != prev.lots {
+            // Worn slots are sent separately, with the same inventory observation.
+            let same =
+                now.lots.len() == prev.lots.len()
+                    && now.lots.iter().zip(&prev.lots).all(|(a, b)| {
+                        a.id == b.id && a.instance == b.instance && a.count == b.count
+                    });
+            if !same {
+                now.complete = false;
+            }
+        }
+    }
+    Some(result)
+}
+
 /// What the character holds: items by kind, and money.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct InventoryState {
+    #[serde(default)]
+    pub slices: Vec<InventorySlice>,
     pub items: Vec<ItemStockState>,
     pub wallet: Vec<MoneyStockState>,
     /// Gems and runes held.
@@ -159,7 +271,7 @@ pub struct InventoryState {
     pub equipment: Vec<HeldEquipmentState>,
 }
 
-/// One piece of equipment held (`GameNames.equipment` key).
+/// One piece of equipment held (catalog id `equipment:<key>`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -463,6 +575,15 @@ impl Records {
         self.altering_updated.unwrap_or(self.updated)
     }
 
+    fn keep_stock(&mut self, old: &Self) {
+        self.inventory = merge_inventory(old.inventory.as_ref(), self.inventory.as_ref());
+        if self.barter.is_none() || old.barter_observed_at > self.barter_observed_at {
+            self.barter = old.barter.clone();
+            self.barter_observed_at = old.barter_observed_at;
+            self.barter_complete = old.barter_complete;
+        }
+    }
+
     fn keep_board(&mut self, old: &Self) {
         if old.altering.is_some()
             && (self.altering.is_none() || self.board_time() < old.board_time())
@@ -556,6 +677,16 @@ impl From<&wire::Records> for Records {
                 .quests
                 .as_ref()
                 .map(|b| b.quests.iter().map(QuestState::from).collect()),
+            barter_observed_at: r
+                .barter
+                .as_ref()
+                .map(|b| b.observed_at)
+                .filter(|&t| t > 0.0),
+            barter_complete: r
+                .barter
+                .as_ref()
+                .filter(|b| b.observed_at > 0.0)
+                .map(|b| b.complete),
             barter: r.barter.as_ref().map(|b| {
                 b.purchases
                     .iter()
@@ -567,6 +698,7 @@ impl From<&wire::Records> for Records {
                     .collect()
             }),
             inventory: r.inventory.as_ref().map(|i| InventoryState {
+                slices: i.slices.iter().map(InventorySlice::from).collect(),
                 items: i
                     .items
                     .iter()
@@ -709,6 +841,24 @@ impl Book {
     fn take(&mut self, e: &wire::Event) -> bool {
         match e.kind.as_ref() {
             Some(Kind::SelfIdentity(i)) => self.identified(i.character_id),
+            Some(Kind::Character(s))
+                if self.me.is_some()
+                    && (s.bag.is_some()
+                        || s.account_storage.is_some()
+                        || s.character_storage.is_some()) =>
+            {
+                let c = self.character(self.me.unwrap());
+                let loads = StockLoads {
+                    bag: s.bag.as_ref().map(Into::into),
+                    account_storage: s.account_storage.as_ref().map(Into::into),
+                    character_storage: s.character_storage.as_ref().map(Into::into),
+                };
+                if c.loads.as_ref() == Some(&loads) {
+                    return false;
+                }
+                c.loads = Some(loads);
+                true
+            }
             Some(Kind::Missions(m)) => match self.me {
                 Some(id) => self.put(id, m),
                 None => {
@@ -922,6 +1072,7 @@ impl Book {
         });
         let c = self.character(id);
         if let Some(old) = &c.records {
+            new.keep_stock(old);
             if unchanged && new.altering == old.altering {
                 new.altering_updated = Some(old.board_time());
             } else {
@@ -953,6 +1104,7 @@ impl Book {
         let c = self.character(id);
         let old = c.clone();
         *c = CharacterProgress {
+            loads: c.loads.clone(),
             id: old.id.clone(),
             name: old.name.clone(),
             records: old.records.clone(),
@@ -992,12 +1144,17 @@ pub fn join(a: Progress, b: Progress) -> Progress {
                 if all[i].updated < other.updated {
                     std::mem::swap(&mut all[i], &mut other);
                 }
+                if all[i].loads.is_none() {
+                    all[i].loads = other.loads;
+                }
                 if let Some(r) = other.records {
                     if let Some(new) = &mut all[i].records {
                         new.keep_board(&r);
-                    } else if r.altering.is_some() {
+                        new.keep_stock(&r);
+                    } else if r.altering.is_some() || r.inventory.is_some() || r.barter.is_some() {
                         let mut board = Records::default();
                         board.keep_board(&r);
+                        board.keep_stock(&r);
                         all[i].records = Some(board);
                     }
                 }
@@ -1622,6 +1779,64 @@ mod tests {
         // Once it may be written, unchanged is unchanged.
         b.reread(Kept::Missing);
         assert!(!b.event(&missions(2.0, true, 1)));
+    }
+
+    #[test]
+    fn inventory_join_preserves_newer_empty_and_time() {
+        let sample = |at: f64, n: u32| InventoryState {
+            slices: vec![InventorySlice {
+                place: ItemPlace::AccountChest,
+                kind: "item".into(),
+                observed_at: at,
+                complete: true,
+                lots: if n == 0 {
+                    vec![]
+                } else {
+                    vec![StockLot {
+                        id: "item:7".into(),
+                        count: n,
+                        ..Default::default()
+                    }]
+                },
+            }],
+            ..Default::default()
+        };
+        let old = sample(10.0, 6);
+        let empty = sample(20.0, 0);
+        let merged = merge_inventory(Some(&empty), Some(&old)).unwrap();
+        let shared = &merged.slices[0];
+        assert!(shared.lots.is_empty());
+        assert_eq!(shared.observed_at, 20.0);
+        assert!(
+            !merge_inventory(Some(&empty), Some(&sample(20.0, 1)))
+                .unwrap()
+                .slices[0]
+                .complete
+        );
+        let character = |updated, inventory| Progress {
+            characters: vec![CharacterProgress {
+                id: "1".into(),
+                updated,
+                records: Some(Records {
+                    updated,
+                    inventory,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        };
+        let all = join(character(20., Some(empty.clone())), character(30., None));
+        let restored: Progress =
+            serde_json::from_str(&serde_json::to_string(&all).unwrap()).unwrap();
+        assert_eq!(
+            restored.characters[0]
+                .records
+                .as_ref()
+                .unwrap()
+                .inventory
+                .as_ref(),
+            Some(&empty)
+        );
     }
 
     #[test]

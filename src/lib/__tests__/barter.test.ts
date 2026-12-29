@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { byRegion, moveRegion, moveShop, needs, shopView, sortShops } from '@/lib/barter'
+import { needs, shopView } from '@/lib/barter'
 import type { BarterProduct, BarterShop } from '@/types'
 
 const DAY = 86400
 const product = (key: number, limit: number, extra: Partial<BarterProduct> = {}): BarterProduct => ({
   key,
   item: `i${key}`,
+  rewardId: '',
   itemIcon: '',
   amount: 1,
   price: 1,
@@ -50,35 +51,5 @@ describe('shopView', () => {
     const paid = shop('daily', [product(2, 5, { price: 3, priceKey: 7 })])
     const v = shopView({ shop: 1, rows: [{ key: 2, left: null }], reset: 0 }, paid)
     expect(needs([v], null).map((n) => [n.key, n.need])).toEqual([[7, 15]])
-  })
-})
-
-describe('order and areas', () => {
-  it('puts the named shops first, the others after as they were', () => {
-    const l = [{ key: 1 }, { key: 2 }, { key: 3 }, { key: 4 }]
-    expect(sortShops(l, [3, 1]).map((x) => x.key)).toEqual([3, 1, 2, 4])
-  })
-  it('moves a shop before another, or to the end, keeping the order of those not shown', () => {
-    expect(moveShop([1, 2, 3, 9], [1, 2, 3], 3, 1)).toEqual([3, 1, 2, 9])
-    expect(moveShop([1, 2, 3], [1, 2, 3], 1, null)).toEqual([2, 3, 1])
-  })
-  it('groups by area in the order they first show, the unknown one last', () => {
-    const l = [
-      { region: '', regionKey: '' },
-      { region: 'B', regionKey: 'b' },
-      { region: 'A', regionKey: 'a' },
-      { region: 'B', regionKey: 'b' },
-    ]
-    const g = byRegion(l)
-    expect(g.map((x) => [x.regionKey, x.items.length])).toEqual([
-      ['b', 2],
-      ['a', 1],
-      ['', 1],
-    ])
-  })
-
-  it('moves an area with its shops, and keeps the shops outside the view', () => {
-    expect(moveRegion([1, 2, 3, 4, 9], [[1, 2], [3], [4]], 1, -1)).toEqual([3, 1, 2, 4, 9])
-    expect(moveRegion([1, 2, 3], [[1, 2], [3]], 1, 1)).toEqual([1, 2, 3])
   })
 })

@@ -1,6 +1,5 @@
 <script setup lang="ts">
-// The UI's icons, all SVG. `label` names it for screen readers; without one it is decoration.
-const props = defineProps<{ name: GlyphName; size?: number; label?: string }>()
+const props = defineProps<{ name: GlyphName; size?: number }>()
 
 </script>
 
@@ -144,11 +143,8 @@ const ICONS = {
     class="shrink-0"
     :style="{ '--icon': `calc(var(--spacing) * ${(props.size ?? 16) / 4})`, width: 'var(--icon)', height: 'var(--icon)', minWidth: 'var(--icon)' }"
     viewBox="0 0 24 24"
-    :role="props.label ? 'img' : undefined"
-    :aria-label="props.label"
-    :aria-hidden="props.label ? undefined : 'true'"
+    aria-hidden="true"
   >
-    <title v-if="props.label">{{ props.label }}</title>
     <template v-for="(p, i) in ICONS[props.name] as Part[]" :key="i">
       <ellipse
         v-if="'ellipse' in p"

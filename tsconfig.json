@@ -2,16 +2,16 @@
   "files": [],
   "references": [
     {
-      "path": "./tsconfig.node.json"
+      "path": "./config/tsconfig.node.json"
     },
     {
-      "path": "./tsconfig.app.json"
+      "path": "./config/tsconfig.app.json"
     },
     {
-      "path": "./tsconfig.vitest.json"
+      "path": "./config/tsconfig.vitest.json"
     },
     {
-      "path": "./tsconfig.e2e.json"
+      "path": "./config/tsconfig.e2e.json"
     }
   ]
 }

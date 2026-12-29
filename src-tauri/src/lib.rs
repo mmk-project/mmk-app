@@ -37,6 +37,7 @@ mod sysstat;
 mod tailscale;
 mod texts;
 mod tracker;
+mod tracking;
 mod tray;
 #[cfg(test)]
 mod types_ts;
@@ -46,7 +47,7 @@ mod web;
 
 use crate::msg::Msg;
 use engine::{Engine, Source, Status};
-use mmk_meter::view::{self, FightSummary};
+use mmk_meter::view;
 use mmk_proto::wire::{self, request};
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -92,9 +93,11 @@ fn open_main_window(app: &AppHandle, gpu: bool) -> tauri::Result<()> {
             return Err(e);
         }
     };
+    app.state::<sysstat::WebViews>().observe(&w);
     let handle = app.clone();
     w.on_window_event(move |e| {
         if let tauri::WindowEvent::Destroyed = e {
+            overlay::interrupt(&handle);
             web::window_closed(n);
             // Closing this window quits when the settings say so; closing any other (the panels over the game)
             // never does, even when it was the last one open (main window in the tray).
@@ -125,6 +128,9 @@ fn show_main_window(app: &AppHandle) {
 }
 
 struct App {
+    /// Serializes settings operations from the native window and remote managers.
+    settings: Mutex<[config::OperationLog; 2]>,
+    commands: [Mutex<config::OperationLog>; 4],
     engine: Engine,
     /// The game's service followed this run, and its folders (`region`).
     region: region::Dirs,
@@ -139,9 +145,7 @@ struct App {
     prefs: config::KeptFile<Option<Prefs>>,
     /// The service followed last ("tw", "jp"; `last-region.json`): auto follows it while no client runs. Kept by MMK.
     last_region: config::KeptFile<String>,
-    /// The barter shops the account in use follows (its profile's `barter.json`); None until a device first saves it
-    /// (then a device may bring what it remembered), or while the account is not known.
-    barter: Mutex<Option<BarterTrack>>,
+    barter: Mutex<tracking::TrackSnapshot>,
     /// `gpu_acceleration` as it was at start.
     gpu: bool,
     /// Saved fights viewers are playing again.
@@ -234,90 +238,444 @@ fn get_prefs(state: State<'_, App>) -> Option<Prefs> {
 }
 
 #[tauri::command]
-fn get_barter(state: State<'_, App>) -> Option<BarterTrack> {
-    state.barter.lock().clone()
+fn get_barter(state: State<'_, App>) -> tracking::TrackSnapshot {
+    let store = state.engine.store().lock();
+    tracking::current(&store, &mut state.barter.lock())
 }
 
-/// Change the settings named in `changes` (as in the file: `{"idleSecs": 30}`), the others staying as they are now;
-/// returns the settings as kept. Capture starts again when a setting it uses changed, or when it is not running.
+/// The same request shape in the desktop window and over HTTP. The scope comes
+/// from the transport, never from a field supplied by the caller.
 #[tauri::command]
-fn set_config(
+async fn set_config(
     app: AppHandle,
-    state: State<'_, App>,
-    changes: serde_json::Map<String, serde_json::Value>,
-) -> Result<Config, Msg> {
-    change_config(&app, &state, &changes, false)
+    request: config::SettingsRequest,
+) -> Result<config::SettingsReply, Msg> {
+    change_config(app, request, None).await
 }
 
-fn change_config(
-    app: &AppHandle,
-    state: &App,
-    changes: &serde_json::Map<String, serde_json::Value>,
-    remote: bool,
-) -> Result<Config, Msg> {
-    let (before, config) = {
-        let mut c = state.config.lock();
-        let before = c.clone();
-        let mut next = before.with_changes(changes, remote)?;
-        // Where the floating windows are and whether they are pinned are changed by the windows themselves
-        // (overlay.rs), whatever a form loaded earlier sent.
-        next.overlay.keep_placement_of(&before.overlay);
-        if next.web_key.is_empty() {
-            next.web_key = before.web_key.clone();
+/// Store::open and every later profile reopen prune by this value. A missing
+/// file has first-run defaults. On read failure keep every timestamp instead.
+fn retention_at_open(c: &Config, trusted: bool) -> u32 {
+    if trusted { c.history_days } else { u32::MAX }
+}
+
+struct SettingsLive {
+    active: &'static str,
+    live_port: Option<u16>,
+    automatic: &'static str,
+    capturing: bool,
+    follows: bool,
+}
+
+impl SettingsLive {
+    fn restart_kind(&self, before: &Config, next: &Config) -> &'static str {
+        let region = region::known(&next.region).unwrap_or(self.automatic);
+        if next.region != before.region && region != self.active {
+            "region"
+        } else if self.capturing && before.restarts_capture(next) {
+            "capture"
+        } else {
+            ""
         }
-        // Admin mode on: an admin key, unlike the view key (made when first turned on).
+    }
+}
+
+// Permission to clean history does not imply permission to interrupt
+// capture. Compare the reviewed effects against the state under the lock.
+fn approved(
+    request: &config::SettingsRequest,
+    before: &Config,
+    next: &Config,
+    live: &SettingsLive,
+) -> bool {
+    let covers = |key: &str| request.confirmed && request.risks.iter().any(|risk| risk == key);
+    let needs = |changed: bool, key: &str| !changed || covers(key);
+    let region = region::known(&next.region).unwrap_or(live.automatic);
+    needs(
+        next.region != before.region && region != live.active,
+        "region",
+    ) && needs(live.capturing && before.port != next.port, "port")
+        && needs(
+            live.capturing
+                && (before.device_manual != next.device_manual || before.device != next.device),
+            "nic",
+        )
+        && needs(next.history_days < before.history_days, "days")
+        && (!next.saves_captures()
+            || (needs(!before.saves_captures(), "save")
+                && needs(next.capture_dir != before.capture_dir, "folder")
+                && needs(next.capture_limit_by != before.capture_limit_by, "limit")
+                && match next.capture_limit_by {
+                    LimitBy::Days => needs(next.capture_days < before.capture_days, "age"),
+                    LimitBy::Count => needs(next.capture_count < before.capture_count, "count"),
+                }))
+        && (!before.web_enabled
+            || if !next.web_enabled {
+                covers("web")
+            } else {
+                needs(next.web_port != before.web_port, "webPort")
+                    && needs(next.web_tailscale != before.web_tailscale, "tailscale")
+            })
+        && needs(before.web_admin && !next.web_admin, "admin")
+}
+
+/// The IO and waits run on a blocking worker. Do not hold the config, profile or
+/// preferences locks across IO, a start, or a wait for the history thread.
+async fn change_config(
+    app: AppHandle,
+    request: config::SettingsRequest,
+    remote: Option<commands::Args>,
+) -> Result<config::SettingsReply, Msg> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<App>();
+        let mut logs = state.settings.lock();
+        let live = SettingsLive {
+            active: state.region.region,
+            live_port: state.engine.live_port(),
+            automatic: region::resolve("auto", &state.last_region.lock(), &region::running()),
+            capturing: state.engine.status.lock().state == engine::State::Live,
+            follows: state.engine.follows(&state.config.lock()),
+        };
+        let scope = usize::from(remote.is_some());
+
+        let before_prefs = state.prefs.lock().clone();
+        let changing = request.operation == config::Operation::Apply;
+        let id = request.id.clone();
+        let version = request.version.clone();
+        let reply = submit_settings(
+            &mut logs[scope],
+            (&state.config, &state.prefs),
+            request,
+            remote.as_ref(),
+            live,
+            |config, retention| {
+                let work = if retention {
+                    state.engine.apply(config, &state.default_captures_dir)
+                } else {
+                    state.engine.configure(config, &state.default_captures_dir);
+                    None
+                };
+                web::apply(
+                    &app,
+                    config.web_enabled,
+                    config.web_port,
+                    &config.web_key,
+                    config.admin_key(),
+                    config.web_tailscale,
+                );
+                overlay::apply(&app);
+                tray::refresh(&app);
+                web::emit(&app, "config", ());
+                work.and_then(|job| job.join().ok())
+            },
+            |kind| {
+                if kind == "region" {
+                    return update::restart(&app).into();
+                }
+                let playback = state.commands[commands::CommandKind::Replay as usize].lock();
+                if replay().is_some()
+                    || (playback.expected.is_some()
+                        && playback
+                            .record
+                            .as_ref()
+                            .is_some_and(|r| r.outcome() == "unknown"))
+                {
+                    // A replay has no live adapter to acknowledge a settings restart.
+                    // Do not replace the observer of an in-flight return to live capture.
+                    return config::Restart::NoLaunch;
+                }
+                drop(playback);
+                let a = app.clone();
+                let live = state.engine.status.lock().state == engine::State::Live;
+                let changed = !state.engine.follows(&state.config.lock());
+                if !state.starter.after_save(changed, live) {
+                    return config::Restart::Started;
+                }
+                let mut ack = state.engine.observe_start(&state.config.lock());
+                let (tx, mut launch) = tokio::sync::oneshot::channel();
+                match capture::start_observed(&a, tx) {
+                    Ok(_) => {
+                        let decision = launch.try_recv().ok();
+                        if decision == Some(false) {
+                            return config::Restart::NoLaunch;
+                        }
+                        if decision == Some(true)
+                            && let Ok(result) = ack.try_recv()
+                        {
+                            return result.into();
+                        }
+                        // Wait for the queued adapter probe first. A probe that
+                        // found no traffic cannot have a device-start callback.
+                        tauri::async_runtime::spawn(async move {
+                            let launched = match decision {
+                                Some(v) => v,
+                                None => match launch.await {
+                                    Ok(v) => v,
+                                    Err(_) => return,
+                                },
+                            };
+                            let result = if launched {
+                                let Ok(started) = ack.await else { return };
+                                started.into()
+                            } else {
+                                config::Restart::NoLaunch
+                            };
+                            a.state::<App>().settings.lock()[scope]
+                                .finish_capture(&id, &version, result);
+                        });
+                        config::Restart::Pending
+                    }
+                    Err(e) => {
+                        log::warn(format_args!("capture: {e}"));
+                        a.state::<web::Standing>().tell(web::Problem {
+                            r#where: START_LIVE.into(),
+                            message: e,
+                        });
+                        config::Restart::Failed
+                    }
+                }
+            },
+        );
+        // A later manager may have superseded a local change or vice versa.
+        // Never make the old save valid again when the value later changes back.
+        let now = state.prefs.lock().clone();
+        if changing && reply.record.as_ref().is_some_and(|r| r.applied) && !reply.ended {
+            let other = &mut logs[1 - scope];
+            if other.expected.is_some()
+                && !other.current(&state.config.lock(), &now.clone().unwrap_or_default())
+            {
+                other.expected = None;
+            }
+        }
+        if now != before_prefs
+            && let Some(p) = now
+        {
+            web::emit(&app, "prefs", p);
+        }
+        reply
+    })
+    .await
+    .map_err(Msg::text)
+}
+
+fn submit_settings(
+    log: &mut config::OperationLog,
+    (config, prefs): (&config::KeptFile<Config>, &config::KeptFile<Option<Prefs>>),
+    request: config::SettingsRequest,
+    remote: Option<&commands::Args>,
+    live: SettingsLive,
+    apply: impl FnOnce(&Config, bool) -> Option<history::DeleteReport>,
+    restart: impl FnOnce(&str) -> config::Restart,
+) -> config::SettingsReply {
+    use config::{Operation, OperationRecord, SettingsReply};
+    let before = config.lock().clone();
+    let display = prefs.lock().clone().unwrap_or_default();
+    let target = if remote.is_some() { "host" } else { "local" };
+    let trusted = config.trusted && (remote.is_some() || prefs.trusted);
+    let reply = |log: &config::OperationLog, outcome, record, ended| SettingsReply {
+        trusted,
+        outcome,
+        record,
+        next: log.next.clone(),
+        ended,
+        automatic: live.automatic,
+        active: live.active,
+        live_port: live.live_port,
+    };
+    let failed = |log: &config::OperationLog| reply(log, "failed", None, false);
+    if remote.is_some_and(|args| !args.authorized(&before))
+        || (remote.is_some() && (!request.prefs.is_empty() || !request.prefs_base.is_empty()))
+    {
+        return failed(log);
+    }
+    if request.operation == Operation::Query && !log.readable {
+        return reply(log, "unknown", None, trusted);
+    }
+    let lookup = request.operation == Operation::Query && request.id.is_empty();
+    let original = log.record.as_ref().filter(|r| {
+        r.target == target && (lookup || (r.id == request.id && r.version == request.version))
+    });
+    if !trusted {
+        return if request.operation == Operation::Apply {
+            failed(log)
+        } else {
+            reply(log, "unknown", original.cloned(), false)
+        };
+    }
+    let mut record;
+
+    if let Some(found) = original {
+        let ended = found.ended() || !log.current(&before, &display);
+        // Unknown or replaced work is never applied again. A fresh process
+        // has no old worker and no live baseline against which to save.
+        if ended
+            || matches!(request.operation, Operation::Query | Operation::Apply)
+            || (request.operation == Operation::Save && found.saved())
+            || (request.operation == Operation::Restart
+                && (!request.confirmed
+                    || request.attempt != log.next
+                    || !found.saved()
+                    || !matches!(found.restart.as_str(), "needed" | "failed")))
+        {
+            return reply(log, found.outcome(), Some(found.clone()), ended);
+        }
+        record = found.clone();
+    } else {
+        if request.operation != Operation::Apply {
+            return reply(
+                log,
+                if lookup { "ok" } else { "unknown" },
+                None,
+                !lookup && request.version != log.next,
+            );
+        }
+        if !request.changes.is_empty() && config.reserved()
+            || !request.prefs.is_empty() && prefs.reserved()
+            || request.changes.is_empty() && request.prefs.is_empty()
+            || log.record.as_ref().is_some_and(|r| {
+                !r.ended() && r.outcome() != "ok" && log.current(&before, &display)
+            })
+        {
+            return failed(log);
+        }
+        let Ok(mut next) =
+            before.checked_changes(&request.base, &request.changes, remote.is_some())
+        else {
+            return failed(log);
+        };
+        let Ok(next_prefs) = display.checked_changes(&request.prefs_base, &request.prefs) else {
+            return failed(log);
+        };
+        if before.replay_enabled && !next.replay_enabled && replay().is_some() {
+            return failed(log);
+        }
         if next.web_admin && (next.web_admin_key.is_empty() || next.web_admin_key == next.web_key) {
             next.web_admin_key = web::new_key();
         }
-        *c = next.clone();
-        (before, next)
-    };
-    // Failing to keep them, they still take effect this run (and the failure is told).
-    let saved = save_config(state);
-    state.engine.apply(&config, &state.default_captures_dir);
-    web::apply(
-        app,
-        config.web_enabled,
-        config.web_port,
-        &config.web_key,
-        config.admin_key(),
-        config.web_tailscale,
-    );
-    overlay::apply(app);
-    tray::refresh(app);
-    // The other pages show the settings as they are now.
-    web::emit(app, "config", ());
-    saved?;
-    let follow = region::resolve(
-        &config.region,
-        &state.last_region.lock().clone(),
-        &region::running(),
-    );
-    // Another service: its fights and game data are opened at start.
-    if follow != state.region.region {
-        log::info(format_args!("service: {} set; starting again", follow));
-        update::restart(app);
-    } else {
-        // The recording follows its settings without capture starting again (`Engine::apply`, above).
-        let live = state.engine.status.lock().state == engine::State::Live;
-        if !state
-            .starter
-            .after_save(before.restarts_capture(&config), live)
-        {
-            return Ok(config);
+        let restart_kind = live.restart_kind(&before, &next);
+        if !approved(&request, &before, &next, &live) {
+            return failed(log);
         }
-        let a = app.clone();
-        tauri::async_runtime::spawn(async move {
-            if let Err(e) = start_live(a.clone()).await {
-                log::warn(format_args!("capture: {e}"));
-                a.state::<web::Standing>().tell(web::Problem {
-                    r#where: START_LIVE.into(),
-                    message: e,
-                });
+        let retention = next.history_days != before.history_days;
+        let pending = |yes| if yes { "unknown".into() } else { String::new() };
+        record = OperationRecord {
+            target: target.into(),
+            id: request.id,
+            version: request.version,
+            fields: config::affected(&request.changes, &request.prefs),
+            config: pending(!request.changes.is_empty()),
+            prefs: pending(!request.prefs.is_empty()),
+            cleanup: pending(retention),
+            restart_kind: restart_kind.into(),
+            restart: if restart_kind.is_empty() {
+                String::new()
+            } else {
+                "needed".into()
+            },
+            ..Default::default()
+        };
+        if !log.begin(record.clone()) {
+            return failed(log);
+        }
+        // A system change (adapter detection, window movement, --web)
+        // may have happened during the durable reservation.
+        {
+            let mut c = config.lock();
+            let mut p = prefs.lock();
+            if serde_json::to_value(&*c).ok() != serde_json::to_value(&before).ok()
+                || p.clone().unwrap_or_default() != display
+            {
+                drop(p);
+                drop(c);
+                record.rejected = true;
+                record.config.clear();
+                record.prefs.clear();
+                record.cleanup.clear();
+                record.restart.clear();
+                log.finish(record);
+                return failed(log);
             }
-        });
+            if !request.changes.is_empty() {
+                config.reserve(&record.version);
+                *c = next.clone()
+            }
+            if !request.prefs.is_empty() {
+                prefs.reserve(&record.version);
+                *p = Some(next_prefs)
+            }
+        }
+        let mut expected = request.changes;
+        if !next.device_manual {
+            // Automatic detection can update the descriptive fields without changing the user's selection.
+            expected.remove("device");
+            expected.remove("deviceDescription");
+        }
+        log.expected = Some((expected, request.prefs));
+        record.applied = true;
+        if !record.config.is_empty() {
+            let report = apply(&next, retention);
+            if retention {
+                record.cleanup = match report {
+                    Some(r) if r.failed.is_empty() && r.index_saved => "ok",
+                    Some(_) => "failed",
+                    None => "unknown",
+                }
+                .into();
+                log.write(&record);
+            }
+        }
     }
-    Ok(config)
+
+    // A save retry never enters apply, even if its original response went missing.
+    if matches!(request.operation, Operation::Apply | Operation::Save) {
+        let save = |result: Result<(), Msg>| {
+            if result.is_ok() {
+                "ok".into()
+            } else {
+                String::from("failed")
+            }
+        };
+        if matches!(record.config.as_str(), "unknown" | "failed") {
+            record.config = save(config.save_for(Some(&record.version)))
+        }
+        if matches!(record.prefs.as_str(), "unknown" | "failed") {
+            record.prefs = save(prefs.save_for(Some(&record.version)))
+        }
+    }
+
+    let retry = request.operation == Operation::Restart && request.confirmed;
+    if retry {
+        log.next = web::new_key();
+    }
+    if (retry || request.operation == Operation::Apply)
+        && record.saved()
+        && matches!(record.restart.as_str(), "needed" | "failed")
+    {
+        let needed = match record.restart_kind.as_str() {
+            "region" => {
+                region::known(&config.lock().region).unwrap_or(live.automatic) != live.active
+            }
+            "capture" => {
+                (live.capturing && (!retry || !live.follows)) || record.restart == "failed"
+            }
+            _ => false,
+        };
+        if !needed {
+            record.restart.clear()
+        } else {
+            // Persist the in-flight marker first. A crash between starting and
+            // receiving a result must not cause another start.
+            record.restart = "unknown".into();
+            record.restart = if !log.write(&record) {
+                "needed"
+            } else {
+                restart(&record.restart_kind).status()
+            }
+            .into();
+        }
+    }
+    log.finish(record.clone());
+    reply(log, record.outcome(), Some(record.clone()), record.ended())
 }
 
 /// A viewer may change the settings only with the admin key.
@@ -332,21 +690,25 @@ fn admin_only(args: &commands::Args) -> Result<(), commands::Refused> {
 
 /// `set_config` for a viewer: only the settings a viewer may change ([`config::Setting::remote`]); others refuse the
 /// whole change.
-fn set_config_remote(app: AppHandle, mut args: commands::Args) -> commands::Answer {
+async fn set_config_remote(app: AppHandle, mut args: commands::Args) -> commands::Answer {
     admin_only(&args)?;
-    let changes: serde_json::Map<String, serde_json::Value> = args.get("changes")?;
-    let config = change_config(&app, &app.state::<App>(), &changes, true)
-        .map_err(commands::Refused::Failed)?;
-    commands::ok(config.for_viewer())
+    let request = args.get("request")?;
+    commands::ok(
+        change_config(app, request, Some(args))
+            .await
+            .map_err(commands::Refused::Failed)?,
+    )
 }
 
 #[tauri::command]
 fn set_prefs(app: AppHandle, state: State<'_, App>, prefs: Prefs) -> Result<(), Msg> {
     {
         let mut p = state.prefs.lock();
-        if p.as_ref() == Some(&prefs) {
-            return Ok(());
+        // Bootstrap only. Once there are preferences every edit goes through set_config.
+        if p.is_some() || !state.prefs.trusted {
+            return Err(Msg::key("err.config.unreadable"));
         }
+        prefs.checked_changes(&Default::default(), &Default::default())?;
         *p = Some(prefs.clone());
     }
     state.prefs.save()?;
@@ -359,53 +721,86 @@ fn set_prefs(app: AppHandle, state: State<'_, App>, prefs: Prefs) -> Result<(), 
 fn set_barter(
     app: AppHandle,
     state: State<'_, App>,
-    found: State<'_, Arc<fs::Found>>,
-    barter: BarterTrack,
-) -> Result<(), Msg> {
-    if state.barter.lock().as_ref() == Some(&barter) {
-        return Ok(());
-    }
-    // Each account follows its own: kept in the profile in use, once it is known whose game it is.
-    let dir = {
-        let s = state.engine.store().lock();
-        s.known().then(|| s.dir().to_path_buf())
+    barter: tracking::TrackPatch,
+) -> Result<tracking::TrackSnapshot, Msg> {
+    let snap = {
+        let tracker = state.engine.tracker.lock();
+        let store = state.engine.store().lock();
+        let mut saved = state.barter.lock();
+        let current = tracking::current(&store, &mut saved);
+        let track = tracking::apply_at(
+            &current,
+            barter,
+            &tracker.progress.progress,
+            state.game.get().map(|g| &g.names),
+            notify::unix_now(),
+        )?;
+        drop(tracker);
+        if current.track == track {
+            return Ok(current);
+        }
+        persist_barter(&store, &track)?;
+        saved.track = track;
+        saved.clone()
     };
-    let dir = dir.ok_or(Msg::key("err.config.accountUnknown"))?;
-    let path = profile::barter(&dir);
-    // One there that cannot be opened is not written over (one that does not read is set aside first).
-    if !fs::load_json::<BarterTrack>("barter", &path, &found).writable() {
+    web::emit(&app, "barter", snap.clone());
+    Ok(snap)
+}
+
+fn persist_barter(store: &profile::Store, track: &BarterTrack) -> Result<(), Msg> {
+    let path = profile::barter(store.dir());
+    if !fs::load_json::<BarterTrack>("barter", &path, store.found()).writable() {
         return Err(Msg::key("err.barter.unreadable"));
     }
-    let b = serde_json::to_vec_pretty(&barter).map_err(Msg::text)?;
-    fs::write_atomic(&path, &b).map_err(Msg::text)?;
-    *state.barter.lock() = Some(barter.clone());
-    web::emit(&app, "barter", barter);
-    Ok(())
+    fs::write_atomic(&path, &serde_json::to_vec_pretty(track).map_err(Msg::text)?)
+        .map_err(Msg::text)
+}
+
+fn confirm_purchases(app: &AppHandle) {
+    let Some(state) = app.try_state::<App>() else {
+        return;
+    };
+    let Some(game) = state.game.get() else { return };
+    let snap = {
+        let tracker = state.engine.tracker.lock();
+        let store = state.engine.store().lock();
+        let mut saved = state.barter.lock();
+        let mut current = tracking::current(&store, &mut saved);
+        if current.scope.is_none() || current.track.tracked.is_empty() {
+            return;
+        }
+        tracking::reconcile(
+            &mut current.track,
+            &tracker.progress.progress,
+            &game.names,
+            notify::unix_now(),
+        );
+        drop(tracker);
+        if current.track == saved.track {
+            return;
+        }
+        tracking::advance_revision(&mut current.track);
+        if let Err(e) = persist_barter(&store, &current.track) {
+            log::warn(format_args!("barter: {e}"));
+            return;
+        }
+        *saved = current.clone();
+        current
+    };
+    web::emit(app, "barter", snap);
 }
 
 /// The profile in use changed (profile.rs): its barter shops followed, fights and missions shown.
 pub(crate) fn profile_changed(app: &AppHandle) {
-    let (Some(st), Some(found)) = (app.try_state::<App>(), app.try_state::<Arc<fs::Found>>())
-    else {
+    let Some(st) = app.try_state::<App>() else {
         return;
     };
-    let (dir, info) = {
-        let s = st.engine.store().lock();
-        (s.known().then(|| s.dir().to_path_buf()), s.info())
-    };
-    if let Some(dir) = dir {
-        let barter = match fs::load_json::<BarterTrack>("barter", &profile::barter(&dir), &found) {
-            fs::Kept::Read(b) => Some(b),
-            // Nothing kept, set aside, or not opened (logged; `set_barter` does not write over it).
-            _ => None,
-        };
-        *st.barter.lock() = barter.clone();
-        web::emit(app, "barter", barter.unwrap_or_default());
-    }
+    let info = st.engine.store().lock().info();
+    web::emit(app, "barter", get_barter(app.state()));
     web::emit(app, "profile", info);
     let progress = st.engine.tracker.lock().progress.progress.clone();
     overlay::progress(app, &progress);
-    web::emit(app, "progress", progress);
+    emit_progress(app, progress);
     web::emit(app, "history", fights(app.state()));
 }
 
@@ -419,15 +814,6 @@ fn profile(state: State<'_, App>) -> profile::ProfileInfo {
 /// (`start_capture`).
 const START_LIVE: &str = "startLive";
 
-/// Start capturing again (after the settings changed: `change_config`).
-async fn start_live(app: AppHandle) -> Result<(), Msg> {
-    let a = app.clone();
-    tauri::async_runtime::spawn_blocking(move || start_capture(&a))
-        .await
-        .map_err(Msg::text)?
-        .map(|_| ())
-}
-
 /// Every start of capture: [`begin`] is private here, so nothing starts capture but through the starter.
 mod capture {
     use super::*;
@@ -437,6 +823,17 @@ mod capture {
     pub(crate) fn start_capture(app: &AppHandle) -> Result<bool, Msg> {
         let st = app.state::<App>();
         runs(app, st.starter.start(&st.engine, || begin(app)))
+    }
+
+    pub(super) fn start_observed(
+        app: &AppHandle,
+        tx: tokio::sync::oneshot::Sender<bool>,
+    ) -> Result<bool, Msg> {
+        let st = app.state::<App>();
+        runs(
+            app,
+            st.starter.observed(&st.engine, || begin(app), Some(tx)),
+        )
     }
 
     /// Stop capture and start it again from another source (`dev_replay`), through the starter like any start.
@@ -499,6 +896,7 @@ mod capture {
         st.engine.start(
             app.clone(),
             Source::Live {
+                manual: c.device_manual,
                 device,
                 description,
             },
@@ -512,13 +910,18 @@ use capture::start_capture;
 
 #[tauri::command]
 fn status(state: State<'_, App>) -> Status {
-    state.engine.status.lock().clone()
+    let mut status = state.engine.status.lock().clone();
+    status.display_hz = Some(engine::display_hz());
+    status
 }
 
 #[tauri::command]
-fn fights(state: State<'_, App>) -> Vec<FightSummary> {
-    let live = view::summaries(&state.engine.tracker.lock().fights);
-    state.engine.history().summaries(live)
+fn fights(state: State<'_, App>) -> Vec<history::HistoryRow> {
+    let tracker = state.engine.tracker.lock();
+    let history = state.engine.history();
+    let live = view::summaries(&tracker.fights);
+    drop(tracker);
+    history.rows(live)
 }
 
 /// A fight's whole view at the chart resolution; the live fight's carries the number of the last
@@ -537,12 +940,12 @@ fn fight_view(app: &AppHandle, id: u32, stream: web::Stream) -> Option<web::Upda
         if let Some(e) = tracker.fights.get(id) {
             let live = e.id == tracker.fights.current.id;
             return Some(web::whole(app, stream, live, || {
-                view::meter_view(&tracker.fights, e, step, chart)
+                tracker.display(e, step, chart)
             }));
         }
     }
     let v = st.engine.history().load(id, step, chart)?;
-    Some(web::whole(app, stream, false, || v))
+    Some(web::whole(app, stream, false, || v.into()))
 }
 
 #[tauri::command]
@@ -550,42 +953,95 @@ fn fight(app: AppHandle, id: u32) -> Option<web::Update> {
     fight_view(&app, id, web::Stream::Window)
 }
 
-/// Delete saved fights (not the live one); returns how many were.
-#[tauri::command]
-fn delete_fights(app: AppHandle, state: State<'_, App>, ids: Vec<u32>) -> usize {
-    // The fight in progress is not deleted: it is saved again as it goes on.
-    let ids: Vec<u32> = {
-        let mut tracker = state.engine.tracker.lock();
-        let current = tracker.fights.current.id;
-        let ids: Vec<u32> = ids.into_iter().filter(|&i| i != current).collect();
-        // This run's closed fights are listed (and shown) from memory first.
-        tracker.fights.forget(&ids);
-        ids
-    };
-    let n = state.engine.history().delete(&ids);
-    state.replays.forget(&ids);
-    if !ids.is_empty() {
-        web::emit(&app, "history", fights(state));
+fn scoped_history(store: &profile::Store, scope: &str) -> Result<Arc<history::History>, Msg> {
+    let history = store.history();
+    if history.scope != scope || (store.identified() && store.edit_scope().is_none()) {
+        return Err(Msg::key("err.fight.notFound"));
     }
-    n
+    Ok(history)
+}
+
+fn delete_records(
+    engine: &Engine,
+    replays: &replay::Replays,
+    scope: &str,
+    mut keys: Vec<history::FightKey>,
+) -> Result<history::DeleteReport, Msg> {
+    let mut rejected = Vec::new();
+    let (history, result) = {
+        // Same order as profile::follow. Its barrier must come after our request.
+        let tracker = engine.tracker.lock();
+        let store = engine.store().lock();
+        let history = scoped_history(&store, scope)?;
+        let fights = &tracker.fights;
+        keys.retain(|key| {
+            let valid = key.id != fights.current.id
+                && fights
+                    .get(key.id)
+                    .is_none_or(|f| f.start == Some(key.start));
+            if !valid {
+                rejected.push(key.id);
+            }
+            valid
+        });
+        if keys.is_empty() && !rejected.is_empty() {
+            return Ok(history::DeleteReport {
+                removed: vec![],
+                failed: rejected,
+                index_saved: history.index_saved(),
+            });
+        }
+        let result = history.delete_confirmed(keys);
+        (history, result)
+    };
+    let mut report = result.recv().map_err(Msg::text)?;
+    report.failed.extend(rejected);
+    if !report.removed.is_empty() {
+        let mut tracker = engine.tracker.lock();
+        if Arc::ptr_eq(&history, &engine.history()) {
+            tracker.fights.forget(&report.removed);
+        }
+        drop(tracker);
+        replays.forget(history.dir(), &report.removed);
+    }
+    Ok(report)
+}
+
+#[tauri::command]
+async fn delete_fights(
+    app: AppHandle,
+    scope: String,
+    keys: Vec<history::FightKey>,
+) -> Result<history::DeleteReport, Msg> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<App>();
+        let report = delete_records(&state.engine, &state.replays, &scope, keys)?;
+        if !report.removed.is_empty() {
+            web::emit(&app, "history", fights(state));
+        }
+        Ok(report)
+    })
+    .await
+    .map_err(Msg::text)?
 }
 
 /// Save a saved fight as plain JSON in the Downloads folder and show it there; returns the file's path.
 #[tauri::command]
-fn export_fight(app: AppHandle, state: State<'_, App>, id: u32) -> Result<String, Msg> {
-    let json = state
-        .engine
-        .history()
-        .export(id)
+fn export_fight(
+    app: AppHandle,
+    state: State<'_, App>,
+    scope: String,
+    id: u32,
+    start: f64,
+) -> Result<String, Msg> {
+    let history = scoped_history(&state.engine.store().lock(), &scope)?;
+    let json = history
+        .summaries(vec![])
+        .iter()
+        .find(|s| s.id == id && s.start == start)
+        .and_then(|_| history.export(id))
         .ok_or(Msg::key("err.fight.notFound"))?;
     let dir = app.path().download_dir().map_err(Msg::text)?;
-    let start = state
-        .engine
-        .history()
-        .summaries(vec![])
-        .into_iter()
-        .find(|s| s.id == id)
-        .map_or(0.0, |s| s.start);
     let path = dir.join(format!("MMK-{}-{id}.json", engine::local_stamp(start)));
     std::fs::write(&path, json).map_err(Msg::text)?;
     if let Err(e) = std::process::Command::new("explorer")
@@ -651,14 +1107,14 @@ fn replay_detail(
 async fn fight_hits(
     state: State<'_, App>,
     id: u32,
-    who: Vec<u64>,
+    who: mmk_meter::entity::CombatantIds,
 ) -> Result<mmk_meter::hits::HitLog, Msg> {
     let path = state
         .engine
         .history()
         .path(id)
         .ok_or(Msg::key("err.fight.noHitData"))?;
-    let who: std::collections::HashSet<u64> = who.into_iter().collect();
+    let who: std::collections::HashSet<u64> = who.0.into_iter().collect();
     // Hits are worked out once the game's tables are read.
     let game = state.game.get().cloned();
     tauri::async_runtime::spawn_blocking(move || {
@@ -682,7 +1138,7 @@ fn fight_detail(
     state: State<'_, App>,
     id: u32,
     from: Option<u32>,
-    have: Option<Vec<u64>>,
+    have: Option<mmk_meter::entity::CombatantIds>,
     range: Option<[f64; 2]>,
 ) -> Option<view::TimelineDetail> {
     let (step, _) = state.engine.chart();
@@ -694,7 +1150,8 @@ fn fight_detail(
             // The live fight changes only near its end: a receiver that has it sends where to start,
             // and whose detail it has.
             if let Some(from) = from {
-                mmk_meter::view::cut_detail(&mut d, from, have.as_deref().unwrap_or_default());
+                let known = have.map(|ids| ids.0).unwrap_or_default();
+                view::cut_detail(&mut d, from, &known);
             }
             return Some(d);
         }
@@ -704,17 +1161,50 @@ fn fight_detail(
 
 /// Our characters' daily and weekly missions as last told, the one told of last first.
 #[tauri::command]
-fn progress(state: State<'_, App>) -> progress::Progress {
-    state.engine.tracker.lock().progress.progress.clone()
+fn progress(state: State<'_, App>) -> tracking::Scoped<progress::Progress> {
+    let tracker = state.engine.tracker.lock();
+    let store = state.engine.store().lock();
+    tracking::Scoped {
+        generation: store.generation.to_string(),
+        value: tracker.progress.progress.clone(),
+    }
+}
+
+pub(crate) fn emit_progress(app: &AppHandle, p: progress::Progress) {
+    confirm_purchases(app);
+    let generation = app
+        .state::<App>()
+        .engine
+        .store()
+        .lock()
+        .generation
+        .to_string();
+    web::emit(
+        app,
+        "progress",
+        tracking::Scoped {
+            generation,
+            value: p,
+        },
+    );
 }
 
 /// How our characters' progress stands now, by the game's rules (rules.rs): missions open and left, shops' stock
 /// left, quests and jobs with their texts as the game shows them. None until the game's names are read.
 #[tauri::command]
-fn progress_now(state: State<'_, App>) -> Option<rules::ProgressNow> {
+fn progress_now(state: State<'_, App>) -> Option<tracking::Scoped<rules::ProgressNow>> {
     let game = state.game.get()?.clone();
-    let progress = state.engine.tracker.lock().progress.progress.clone();
-    let now = rules::progress_now(&progress, &game.names, notify::unix_now());
+    let (p, saved) = {
+        let tracker = state.engine.tracker.lock();
+        let store = state.engine.store().lock();
+        (
+            tracker.progress.progress.clone(),
+            tracking::current(&store, &mut state.barter.lock()),
+        )
+    };
+    let at = notify::unix_now();
+    let mut now = rules::progress_now(&p, &game.names, at);
+    tracking::project(&mut now, &saved.track, &p, &game.names, at);
     note_markers(&state, &now.unknown_markers);
     let new = state.drift.lock().new_missions(&now.unknown_missions);
     for key in new {
@@ -722,7 +1212,10 @@ fn progress_now(state: State<'_, App>) -> Option<rules::ProgressNow> {
             "rules: mission {key} has no goal in the game data (not in it, or 0): shown as not known"
         ));
     }
-    Some(now)
+    Some(tracking::Scoped {
+        generation: saved.generation,
+        value: now,
+    })
 }
 
 /// Logs the kinds of the game's markers left unknown in `unknown` not logged before this run.
@@ -785,13 +1278,17 @@ fn notice_plan(app: &AppHandle, now: f64) -> Option<Vec<notify::Planned>> {
     let st = app.state::<App>();
     let game = st.game.get()?.clone();
     let rules = st.config.lock().notify.clone();
-    let barter = st.barter.lock().clone();
-    let progress = st.engine.tracker.lock().progress.progress.clone();
+    let barter = get_barter(app.state());
+    let (progress, login) = {
+        let tracker = st.engine.tracker.lock();
+        (tracker.progress.progress.clone(), tracker.live_login())
+    };
     let plan = notify::plan(
         st.region.region,
+        login.as_ref().map(|(id, since)| (id.as_str(), *since)),
         &progress,
         &game.names,
-        barter.as_ref(),
+        barter.scope.as_ref().map(|_| &barter.track),
         &rules,
         now,
     );
@@ -905,6 +1402,52 @@ fn push_test(app: AppHandle, id: String) -> Result<(), Msg> {
     push::try_device(&app, &id)
 }
 
+#[tauri::command]
+fn command_result(
+    state: State<'_, App>,
+    kind: commands::CommandKind,
+    ticket: Option<commands::Ticket>,
+) -> commands::CommandReply {
+    commands::command_status(&state.commands[kind as usize].lock(), kind, ticket.as_ref())
+}
+
+#[tauri::command]
+async fn rotate_key(
+    app: AppHandle,
+    admin: bool,
+    ticket: commands::Ticket,
+) -> Result<commands::CommandReply, Msg> {
+    use commands::CommandKind;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<App>();
+        let kind = if admin {
+            CommandKind::AdminKey
+        } else {
+            CommandKind::ViewKey
+        };
+        commands::command_once(&state.commands[kind as usize], kind, ticket, |record| {
+            let _settings = state.settings.lock();
+            let Some(config) = state.config.rotate_key(admin) else {
+                record.rejected = true;
+                return;
+            };
+            record.applied = true;
+            record.config = "ok".into();
+            web::apply(
+                &app,
+                config.web_enabled,
+                config.web_port,
+                &config.web_key,
+                config.admin_key(),
+                config.web_tailscale,
+            );
+            web::emit(&app, "config", ());
+        })
+    })
+    .await
+    .map_err(Msg::text)
+}
+
 /// Show what a notice looks like where `channels` say (from the settings: the host's, or a viewer with the admin key).
 #[tauri::command]
 fn notify_try(app: AppHandle, channels: Vec<notify::Channel>) -> Vec<notify::Channel> {
@@ -920,13 +1463,23 @@ fn watch_notices(app: AppHandle) {
     std::thread::spawn(move || {
         loop {
             let now = notify::unix_now();
+            app.state::<notify::Notifier>().expire(now);
+            let mut delay = notify::TICK;
             if let Some(plan) = notice_plan(&app, now) {
                 let rules = app.state::<App>().config.lock().notify.clone();
                 let quiet = rules.quiet.contains(engine::local_minute(now));
                 app.state::<notify::Notifier>()
                     .tick(&plan, &rules, now, quiet);
+                // Recheck eligibility on the hour, even when the polling cycle started between ticks.
+                if let Some(next) = plan.iter().find(|p| {
+                    p.at > now && matches!(p.subject, notify::Subject::HourlySummon { .. })
+                }) {
+                    delay = delay.min(std::time::Duration::from_secs_f64(
+                        (next.at - notify::unix_now()).max(0.),
+                    ));
+                }
             }
-            std::thread::sleep(notify::TICK);
+            std::thread::sleep(delay);
         }
     });
 }
@@ -1015,16 +1568,18 @@ commands::commands! {
     // Nothing about this PC's adapters or the key.
     get_config => |app, args| commands::ok(get_config(app.state()).for_viewer()),
     // Only with the admin key (`Role::Admin`), and only the settings a viewer may change (`config::SETTINGS`).
-    set_config => |app, args| set_config_remote(app, args),
+    set_config => |app, args| set_config_remote(app, args).await,
     get_prefs => |app, args| commands::ok(get_prefs(app.state())),
     set_prefs,
     get_barter => |app, args| commands::ok(get_barter(app.state())),
     // The barter page's list: any viewer may change it.
     set_barter => |app, args| {
-        set_barter(app.clone(), app.state(), app.state(), args.get("barter")?).map_err(commands::Refused::Failed)?;
-        commands::ok(())
+        let saved=set_barter(app.clone(), app.state(), args.get("barter")?).map_err(commands::Refused::Failed)?;
+        commands::ok(saved)
     },
     dev::dev_replay,
+    command_result,
+    rotate_key,
     dev::dev_recordings,
     status => |app, args| commands::ok(status(app.state())),
     profile => |app, args| commands::ok(profile(app.state())),
@@ -1077,7 +1632,9 @@ commands::commands! {
     overlay::overlay_hits,
     overlay::overlay_idle,
     notify_try => |app, args| {
-        admin_only(&args)?;
+        if !args.authorized(&app.state::<App>().config.lock()) {
+            return Err(commands::Refused::Forbidden(Msg::key("err.web.adminKeyNeeded")));
+        }
         commands::ok(notify_try(app.clone(), args.get("channels")?))
     },
     open_captures_dir,
@@ -1240,12 +1797,20 @@ fn quit_arg(args: &[String]) -> bool {
     args.iter().any(|a| a == "--quit")
 }
 
+fn cli_web_config(config: &config::KeptFile<Config>, on: bool) -> Option<Config> {
+    let mut c = config.lock();
+    if config.reserved() {
+        return None;
+    }
+    c.web_enabled = on;
+    Some(c.clone())
+}
+
 fn set_web_enabled(app: &AppHandle, on: bool) {
     let st = app.state::<App>();
-    let c = {
-        let mut c = st.config.lock();
-        c.web_enabled = on;
-        c.clone()
+    let Some(c) = cli_web_config(&st.config, on) else {
+        log::warn(format_args!("web: --web ignored while settings await save"));
+        return;
     };
     web::apply(
         app,
@@ -1365,6 +1930,7 @@ pub fn run() {
                 config.web_key = web::new_key();
             }
             app.manage(web::Hub::new());
+            app.manage(sysstat::WebViews::default());
             let web = (
                 config.web_enabled,
                 config.web_port,
@@ -1401,10 +1967,17 @@ pub fn run() {
             let store = profile::Store::open(
                 dirs.profiles(),
                 dirs.region,
-                config.history_days,
+                retention_at_open(&config, kept_config.trusted),
                 found.clone(),
             );
             let engine = Engine::with_settings(store, &config, &default_captures_dir);
+            let views = app.state::<sysstat::WebViews>().inner().clone();
+            match sysstat::start(engine.status.clone(), views) {
+                Ok(worker) => {
+                    app.manage(worker);
+                }
+                Err(e) => log::warn(format_args!("usage: could not start sampling: {e}")),
+            }
             let game_dir = game::GAME_DIR.get_or_init(|| dirs.game()).clone();
             // The core: kept or downloaded (core_dl.rs); the game data is read through it once it is there.
             {
@@ -1443,6 +2016,14 @@ pub fn run() {
                 &found,
             ));
             let st = App {
+                commands: commands::CommandKind::ALL.map(|kind| {
+                    Mutex::new(config::OperationLog::open(
+                        data_dir.join(format!("command-{}.json", kind.field())),
+                    ))
+                }),
+                settings: Mutex::new(["local", "host"].map(|scope| {
+                    config::OperationLog::open(data_dir.join(format!("settings-{scope}.json")))
+                })),
                 engine,
                 region: dirs,
                 default_captures_dir,
@@ -1455,7 +2036,7 @@ pub fn run() {
                 prefs: config::KeptFile::load(data_dir.join("prefs.json"), "prefs", &found),
                 last_region,
                 // The account's, once it is known (`profile_changed`).
-                barter: Mutex::new(None),
+                barter: Mutex::default(),
                 gpu,
                 replays: Default::default(),
                 drift: Default::default(),
@@ -1519,6 +2100,9 @@ pub fn run() {
             }
             // Keep the fight in progress.
             tauri::RunEvent::Exit => {
+                if let Some(worker) = app.try_state::<sysstat::UsageWorker>() {
+                    worker.stop();
+                }
                 let st = app.state::<App>();
                 st.engine.shutdown();
             }
@@ -1538,6 +2122,1052 @@ fn open_data(data_dir: &std::path::Path) -> Arc<fs::Found> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_once_queries_never_reinstall_after_launch_failure() {
+        use commands::{CommandKind, Ticket, command_once, command_status};
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("update.json");
+        let log = Mutex::new(config::OperationLog::open(path.clone()));
+        let ticket = Ticket {
+            id: web::new_key(),
+            version: log.lock().next.clone(),
+        };
+        let kind = CommandKind::Update;
+        let mut executions = 0;
+        let mut query_executions = 0;
+        let mut reinstalls = 0;
+        let first = command_once(&log, kind, ticket.clone(), |record| {
+            executions += 1;
+            update::install_and_start(record, || Ok(()), |_| false);
+        });
+        assert_eq!(first.outcome, "partial");
+        assert_eq!(first.record.unwrap().restart, "failed");
+        let query = command_status(&log.lock(), kind, Some(&ticket));
+        assert_eq!(query.outcome, "partial");
+        assert_eq!(query.record.unwrap().id, ticket.id);
+        command_once(&log, kind, ticket.clone(), |_| query_executions += 1);
+        let fresh = Ticket {
+            id: web::new_key(),
+            version: log.lock().next.clone(),
+        };
+        command_once(&log, kind, fresh, |_| reinstalls += 1);
+        assert_eq!(executions, 1);
+        assert_eq!(query_executions, 0);
+        assert_eq!(reinstalls, 0);
+        let reopened = config::OperationLog::open(path);
+        assert!(command_status(&reopened, kind, Some(&ticket)).ended);
+        assert_eq!(
+            command_status(&reopened, kind, Some(&ticket)).outcome,
+            "partial"
+        );
+    }
+
+    #[test]
+    fn command_once_in_flight_does_not_block_queries_or_repeat_effects() {
+        use commands::{CommandKind, Ticket, command_once, command_status};
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("replay.json");
+        let log = Mutex::new(config::OperationLog::open(path.clone()));
+        let ticket = Ticket {
+            id: web::new_key(),
+            version: log.lock().next.clone(),
+        };
+        let kind = CommandKind::Replay;
+        let first = command_once(&log, kind, ticket.clone(), |record| {
+            let pending = command_status(&log.lock(), kind, Some(&ticket));
+            assert_eq!(pending.outcome, "unknown");
+            assert!(!pending.ended);
+            let another = Ticket {
+                id: web::new_key(),
+                version: pending.next,
+            };
+            assert_eq!(
+                command_once(&log, kind, another, |_| panic!("pending")).outcome,
+                "unknown"
+            );
+            let after_exit = command_status(
+                &config::OperationLog::open(path.clone()),
+                kind,
+                Some(&ticket),
+            );
+            assert!(after_exit.ended);
+            assert_eq!(after_exit.outcome, "unknown");
+            record.applied = true;
+            record.restart = "ok".into();
+        });
+        assert_eq!(first.outcome, "ok");
+        assert_eq!(
+            command_status(&log.lock(), kind, Some(&ticket)).outcome,
+            "ok"
+        );
+        let newer = Ticket {
+            id: web::new_key(),
+            version: first.next,
+        };
+        assert_eq!(
+            command_once(&log, kind, newer, |r| r.rejected = true).outcome,
+            "failed"
+        );
+        let stale = command_once(&log, kind, ticket, |_| panic!("stale"));
+        assert!(stale.ended);
+        assert_eq!(stale.outcome, "unknown");
+        let unavailable = temp.path().join("unwritable.json");
+        let blocked = Mutex::new(config::OperationLog::open(unavailable.clone()));
+        std::fs::create_dir(unavailable).unwrap();
+        let request = Ticket {
+            id: web::new_key(),
+            version: blocked.lock().next.clone(),
+        };
+        assert_eq!(
+            command_once(&blocked, kind, request.clone(), |_| panic!("no receipt")).outcome,
+            "failed"
+        );
+        let refused = command_status(&blocked.lock(), kind, Some(&request));
+        assert_eq!(refused.outcome, "failed");
+        assert_ne!(refused.next, request.version);
+    }
+
+    #[test]
+    fn command_once_key_rotation_keeps_the_other_key_and_refuses_reserved_writes() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("config.json");
+        let config =
+            config::KeptFile::<Config>::load(path.clone(), "config", &fs::Found::default());
+        *config.lock() = Config {
+            web_enabled: true,
+            web_admin: true,
+            web_key: "view".into(),
+            web_admin_key: "admin".into(),
+            ..Default::default()
+        };
+        assert!(config.rotate_key(false).is_some());
+        let view = config.lock().web_key.clone();
+        assert_ne!(view, "view");
+        assert_eq!(config.lock().web_admin_key, "admin");
+        assert!(config.rotate_key(true).is_some());
+        let saved: Config = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved.web_key, view);
+        assert_ne!(saved.web_admin_key, "admin");
+        assert!(
+            saved
+                .checked_changes(
+                    &serde_json::from_value(serde_json::json!({"webKey":view})).unwrap(),
+                    &serde_json::from_value(serde_json::json!({"webKey":"view"})).unwrap(),
+                    false
+                )
+                .is_err()
+        );
+        config.reserve("unsaved");
+        assert!(config.rotate_key(false).is_none());
+        assert_eq!(config.lock().web_key, view);
+        assert!(config.reserved());
+        config.save_for(Some("unsaved")).unwrap();
+        config.lock().web_admin = false;
+        assert!(config.rotate_key(true).is_none());
+        assert_eq!(config.lock().web_admin_key, saved.web_admin_key);
+        let failed = config::KeptFile::<Config>::load(
+            temp.path().join("missing").join("config.json"),
+            "config",
+            &fs::Found::default(),
+        );
+        *failed.lock() = saved;
+        std::fs::create_dir_all(failed.path()).unwrap();
+        assert!(failed.rotate_key(false).is_none());
+        assert_eq!(failed.lock().web_key, view);
+        assert!(!failed.reserved());
+    }
+
+    #[test]
+    fn settings_recovery_unrelated_saved_config_change_does_not_orphan_prefs() {
+        use serde_json::json;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        let found = fs::Found::default();
+        let config = config::KeptFile::<Config>::load(path.join("config.json"), "config", &found);
+        let prefs =
+            config::KeptFile::<Option<Prefs>>::load(path.join("prefs.json"), "prefs", &found);
+        let mut local = config::OperationLog::open(path.join("local.json"));
+        let mut remote = config::OperationLog::open(path.join("remote.json"));
+        *config.lock() = Config {
+            web_enabled: true,
+            web_admin: true,
+            web_admin_key: "manager".into(),
+            ..Default::default()
+        };
+        std::fs::create_dir(prefs.path()).unwrap();
+        let args = commands::Args::parse("{}")
+            .unwrap()
+            .with_admin(Some("manager"));
+        let id = "0123456789abcdef0123456789abcdef";
+        let run = |log: &mut config::OperationLog, input, auth| {
+            submit_settings(
+                log,
+                (&config, &prefs),
+                serde_json::from_value(input).unwrap(),
+                auth,
+                SettingsLive {
+                    active: "tw",
+                    automatic: "tw",
+                    live_port: None,
+                    capturing: false,
+                    follows: false,
+                },
+                |_, _| None,
+                |_| panic!(),
+            )
+        };
+        let version = local.next.clone();
+        let apply = json!({"operation":"apply","id":id,"version":version,"base":{"idleSecs":20},"changes":{"idleSecs":22},"prefsBase":{"showPets":true},"prefs":{"showPets":false}});
+        assert_eq!(run(&mut local, apply, None).outcome, "partial");
+        assert!(prefs.reserved());
+        let edit = json!({"operation":"apply","id":id,"version":remote.next,"base":{"idleSecs":22},"changes":{"idleSecs":44}});
+        assert_eq!(run(&mut remote, edit, Some(&args)).outcome, "ok");
+        assert!(
+            local.current(&config.lock(), prefs.lock().as_ref().unwrap()),
+            "pending prefs lost their owner"
+        );
+        let actual = std::fs::read(config.path()).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Config>(&actual).unwrap().idle_secs,
+            44.
+        );
+        std::fs::remove_dir(prefs.path()).unwrap();
+        let status = run(
+            &mut local,
+            json!({"operation":"query","version":version,"id":id}),
+            None,
+        );
+        assert!(!status.ended);
+        assert_eq!(status.outcome, "partial");
+        assert!(!prefs.path().exists());
+        let result = run(
+            &mut local,
+            json!({"operation":"save","version":version,"id":id}),
+            None,
+        );
+        assert_eq!(result.outcome, "ok");
+        assert!(!prefs.reserved());
+        assert_eq!(std::fs::read(config.path()).unwrap(), actual);
+        assert!(
+            !serde_json::from_slice::<Prefs>(&std::fs::read(prefs.path()).unwrap())
+                .unwrap()
+                .show_pets
+        );
+        let edit = json!({"operation":"apply","id":id,"version":local.next,"prefsBase":{"showPets":false},"prefs":{"showPets":true}});
+        assert_eq!(run(&mut local, edit, None).outcome, "ok");
+        assert_eq!(std::fs::read(config.path()).unwrap(), actual);
+    }
+
+    #[test]
+    fn settings_recovery_no_traffic_allows_correcting_the_saved_port() {
+        use serde_json::json;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        let found = fs::Found::default();
+        let config = config::KeptFile::<Config>::load(path.join("config.json"), "config", &found);
+        let prefs =
+            config::KeptFile::<Option<Prefs>>::load(path.join("prefs.json"), "prefs", &found);
+        let mut log = config::OperationLog::open(path.join("result.json"));
+        let id = "0123456789abcdef0123456789abcdef";
+        let version = log.next.clone();
+        let run = |log: &mut config::OperationLog, input, capturing| {
+            submit_settings(
+                log,
+                (&config, &prefs),
+                serde_json::from_value(input).unwrap(),
+                None,
+                SettingsLive {
+                    active: "tw",
+                    automatic: "tw",
+                    live_port: Some(16000),
+                    capturing,
+                    follows: false,
+                },
+                |_, _| None,
+                |_| config::Restart::NoLaunch,
+            )
+        };
+        let wrong = json!({"operation":"apply","id":id,"version":version,"changes":{"port":16001},"base":{"port":16000},"confirmed":true,"risks":["port"]});
+        let no_traffic = run(&mut log, wrong, true);
+        assert_eq!(no_traffic.outcome, "partial");
+        assert!(no_traffic.ended);
+        let query = run(
+            &mut log,
+            json!({"operation":"query","version":version,"id":id}),
+            false,
+        );
+        assert!(query.ended);
+        assert_eq!(query.record.unwrap().restart, "notStarted");
+        let correct = json!({"operation":"apply","id":"12345678123456781234567812345678","version":query.next,"changes":{"port":16000},"base":{"port":16001}});
+        assert_eq!(run(&mut log, correct, false).outcome, "ok");
+        assert_eq!(
+            serde_json::from_slice::<Config>(&std::fs::read(config.path()).unwrap())
+                .unwrap()
+                .port,
+            16000
+        );
+    }
+
+    #[test]
+    fn settings_recovery_queued_start_is_unknown_until_actual_failure() {
+        use serde_json::json;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        let found = fs::Found::default();
+        let config = config::KeptFile::<Config>::load(path.join("config.json"), "config", &found);
+        let prefs =
+            config::KeptFile::<Option<Prefs>>::load(path.join("prefs.json"), "prefs", &found);
+        let mut log = config::OperationLog::open(path.join("result.json"));
+        let version = log.next.clone();
+        let id = "0123456789abcdef0123456789abcdef";
+        let run = |log: &mut config::OperationLog, input| {
+            submit_settings(
+                log,
+                (&config, &prefs),
+                serde_json::from_value(input).unwrap(),
+                None,
+                SettingsLive {
+                    active: "tw",
+                    automatic: "tw",
+                    live_port: Some(16000),
+                    capturing: true,
+                    follows: false,
+                },
+                |_, _| None,
+                |_| config::Restart::Pending,
+            )
+        };
+        let request = json!({"operation":"apply","id":id,"version":version,"changes":{"port":16001},"base":{"port":16000},"confirmed":true,"risks":["port"]});
+        assert_eq!(run(&mut log, request).outcome, "unknown");
+        let query = json!({"operation":"query","id":id,"version":version});
+        let raw = std::fs::read(path.join("result.json")).unwrap();
+        assert_eq!(run(&mut log, query.clone()).outcome, "unknown");
+        assert_eq!(std::fs::read(path.join("result.json")).unwrap(), raw);
+        log.finish_capture("wrong", &version, true.into());
+        assert_eq!(run(&mut log, query.clone()).outcome, "unknown");
+        log.finish_capture(id, &version, false.into());
+        let result = run(&mut log, query);
+        assert_eq!(result.outcome, "partial");
+        assert_eq!(result.record.unwrap().restart, "failed");
+    }
+
+    #[test]
+    fn settings_recovery_confirmation_covers_only_reviewed_effects() {
+        let temp = tempfile::tempdir().unwrap();
+        let found = fs::Found::default();
+        let config =
+            config::KeptFile::<Config>::load(temp.path().join("config.json"), "config", &found);
+        let prefs = config::KeptFile::<Option<Prefs>>::load(
+            temp.path().join("prefs.json"),
+            "prefs",
+            &found,
+        );
+        let mut log = config::OperationLog::open(temp.path().join("result.json"));
+        let version = log.next.clone();
+        // The form confirmed cleanup while idle. Capture was live by admission.
+        let request = serde_json::json!({"operation":"apply","id":"12345678123456781234567812345678","version":version,"changes":{"historyDays":7,"port":16001},"base":{"historyDays":30,"port":16000},"confirmed":true,"risks":["days"]});
+        let reply = submit_settings(
+            &mut log,
+            (&config, &prefs),
+            serde_json::from_value(request).unwrap(),
+            None,
+            SettingsLive {
+                active: "tw",
+                automatic: "tw",
+                live_port: Some(16000),
+                capturing: true,
+                follows: false,
+            },
+            |_, _| panic!("cleanup"),
+            |_| panic!("restart"),
+        );
+        assert_eq!(reply.outcome, "failed");
+        assert_eq!(config.lock().history_days, 30);
+        assert!(!config.path().exists() && log.record.is_none());
+    }
+
+    #[test]
+    fn settings_recovery_other_authority_cannot_commit_unsaved_config() {
+        use serde_json::json;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        let found = fs::Found::default();
+        let config = config::KeptFile::<Config>::load(path.join("config.json"), "config", &found);
+        let prefs =
+            config::KeptFile::<Option<Prefs>>::load(path.join("prefs.json"), "prefs", &found);
+        let mut local = config::OperationLog::open(path.join("local.json"));
+        let mut remote = config::OperationLog::open(path.join("remote.json"));
+        *config.lock() = Config {
+            web_enabled: false,
+            web_admin: true,
+            web_admin_key: "manager".into(),
+            ..Default::default()
+        };
+        config.save().unwrap();
+        std::fs::rename(config.path(), path.join("old")).unwrap();
+        std::fs::create_dir(config.path()).unwrap();
+        let args = commands::Args::parse("{}")
+            .unwrap()
+            .with_admin(Some("manager"));
+        let id = "0123456789abcdef0123456789abcdef";
+        let run = |log: &mut config::OperationLog, input, auth| {
+            submit_settings(
+                log,
+                (&config, &prefs),
+                serde_json::from_value(input).unwrap(),
+                auth,
+                SettingsLive {
+                    active: "tw",
+                    automatic: "tw",
+                    live_port: None,
+                    capturing: false,
+                    follows: false,
+                },
+                |_, _| None,
+                |_| panic!(),
+            )
+        };
+        let version = local.next.clone();
+        let apply = json!({"operation":"apply","id":id,"version":version,"base":{"historyDays":30,"webEnabled":false},"changes":{"historyDays":7,"webEnabled":true},"confirmed":true,"risks":["days"]});
+        assert_eq!(run(&mut local, apply, None).outcome, "partial");
+        std::fs::remove_dir(config.path()).unwrap();
+        std::fs::rename(path.join("old"), config.path()).unwrap();
+        let read =
+            || serde_json::from_slice::<Config>(&std::fs::read(config.path()).unwrap()).unwrap();
+        let edit = json!({"operation":"apply","id":id,"version":remote.next,"base":{"idleSecs":20},"changes":{"idleSecs":22}});
+        assert_eq!(
+            run(&mut remote, edit.clone(), Some(&args)).outcome,
+            "failed"
+        );
+        assert_eq!((read().history_days, config.lock().idle_secs), (30, 20.));
+        assert!(config.save().is_err());
+        assert!(cli_web_config(&config, false).is_none());
+        assert!(config.lock().web_enabled);
+        assert!(!read().web_enabled);
+        run(
+            &mut local,
+            json!({"operation":"save","version":version,"id":id}),
+            None,
+        );
+        assert_eq!(read().history_days, 7);
+        assert!(read().web_enabled);
+        assert_eq!(run(&mut remote, edit, Some(&args)).outcome, "ok");
+        assert_eq!((read().history_days, read().idle_secs), (7, 22.));
+        assert!(!cli_web_config(&config, false).unwrap().web_enabled);
+    }
+
+    #[test]
+    fn settings_recovery_unreadable_retains_history_on_account_reopen() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        let config = path.join("config.json");
+        let open = || {
+            let found = Arc::new(fs::Found::default());
+            let file = config::KeptFile::<Config>::load(config.clone(), "config", &found);
+            let effective = file.lock().clone().clamped();
+            Engine::with_settings(
+                profile::Store::open(
+                    path.join("profiles"),
+                    "tw",
+                    retention_at_open(&effective, file.trusted),
+                    found,
+                ),
+                &effective,
+                path,
+            )
+        };
+        let follow = |engine: &Engine, id| {
+            let mut tracker = engine.tracker.lock();
+            let mut store = engine.store().lock();
+            store.identity(id, 3);
+            assert!(profile::follow(&mut store, &mut tracker));
+        };
+        let old = view::unix_now().floor() - 60. * 86400.;
+        std::fs::write(
+            &config,
+            serde_json::to_vec(&Config {
+                history_days: 90,
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let original = open();
+        let files = [0xabc_0001, 0xdef_0001].map(|id| {
+            follow(&original, id);
+            let h = original.history();
+            let key = record_closed(&mut original.tracker.lock(), &h, old);
+            h.path(key.id).unwrap()
+        });
+        drop(original);
+        std::fs::remove_file(&config).unwrap();
+        std::fs::create_dir(&config).unwrap();
+        let broken = open();
+        for id in [0xabc_0001, 0xdef_0001] {
+            follow(&broken, id);
+        }
+        assert!(
+            files.iter().all(|p| p.exists()),
+            "an unreadable config must not apply 30-day cleanup"
+        );
+        drop(broken);
+        std::fs::remove_dir(&config).unwrap();
+        let missing = open();
+        for id in [0xabc_0001, 0xdef_0001] {
+            follow(&missing, id);
+        }
+        assert!(
+            files.iter().all(|p| !p.exists()),
+            "a missing config still uses normal first-run retention"
+        );
+    }
+
+    #[test]
+    fn settings_recovery_unreadable_is_not_missing_on_reopen() {
+        use serde_json::json;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        let found = fs::Found::default();
+        let mut old = config::OperationLog::open(path.join("op.json"));
+        let id = "0123456789abcdef0123456789abcdef";
+        assert!(old.begin(config::OperationRecord {
+            id: id.into(),
+            version: old.next.clone(),
+            target: "local".into(),
+            applied: true,
+            config: "failed".into(),
+            cleanup: "ok".into(),
+            ..Default::default()
+        }));
+        let mut log = config::OperationLog::open(path.join("op.json"));
+        let load = || config::KeptFile::<Config>::load(path.join("config.json"), "config", &found);
+        let prefs =
+            config::KeptFile::<Option<Prefs>>::load(path.join("prefs.json"), "prefs", &found);
+        let mut run = |cfg: &config::KeptFile<Config>, input| {
+            submit_settings(
+                &mut log,
+                (cfg, &prefs),
+                serde_json::from_value(input).unwrap(),
+                None,
+                SettingsLive {
+                    active: "tw",
+                    automatic: "tw",
+                    live_port: None,
+                    capturing: false,
+                    follows: false,
+                },
+                |_, _| panic!("cleanup"),
+                |_| panic!(),
+            )
+        };
+        std::fs::create_dir(path.join("config.json")).unwrap();
+        let broken = load();
+        let query = json!({"operation":"query"});
+        let reply = run(&broken, query.clone());
+        assert!(!reply.ended);
+        assert_eq!(reply.outcome, "unknown");
+        let send = json!({"operation":"apply","id":id,"version":reply.next,"base":{"historyDays":30},"changes":{"historyDays":7},"confirmed":true,"risks":["days"]});
+        assert_eq!(run(&broken, send).outcome, "failed");
+        std::fs::remove_dir(path.join("config.json")).unwrap();
+        assert!(run(&load(), query).ended);
+    }
+
+    #[test]
+    fn settings_recovery_remote_cannot_recover_after_revocation() {
+        use serde_json::json;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        let found = fs::Found::default();
+        let config = config::KeptFile::<Config>::load(path.join("config.json"), "config", &found);
+        let prefs =
+            config::KeptFile::<Option<Prefs>>::load(path.join("prefs.json"), "prefs", &found);
+        let mut log = config::OperationLog::open(path.join("remote.json"));
+        *config.lock() = Config {
+            web_enabled: true,
+            web_admin: true,
+            web_admin_key: "manager".into(),
+            ..Default::default()
+        };
+        let args = commands::Args::parse("{}")
+            .unwrap()
+            .with_admin(Some("manager"));
+        let id = "0123456789abcdef0123456789abcdef";
+        let version = log.next.clone();
+        let mut submit = |input| {
+            submit_settings(
+                &mut log,
+                (&config, &prefs),
+                serde_json::from_value(input).unwrap(),
+                Some(&args),
+                SettingsLive {
+                    active: "tw",
+                    live_port: None,
+                    automatic: "tw",
+                    capturing: false,
+                    follows: false,
+                },
+                |_, _| None,
+                |_| panic!("no restart"),
+            )
+        };
+        let mut request = json!({"operation":"apply","version":version,"id":id,"base":{"idleSecs":20},"changes":{"idleSecs":22},"prefsBase":{"units":"cjk"},"prefs":{"units":"en"}});
+        assert_eq!(submit(request.clone()).outcome, "failed");
+        assert_eq!(config.lock().idle_secs, 20.);
+        assert!(prefs.lock().is_none());
+        request.as_object_mut().unwrap().remove("prefs");
+        request.as_object_mut().unwrap().remove("prefsBase");
+        std::fs::create_dir(config.path()).unwrap();
+        assert_eq!(submit(request).outcome, "partial");
+        std::fs::remove_dir(config.path()).unwrap();
+        let recorded = std::fs::read(path.join("remote.json")).unwrap();
+        assert!(!String::from_utf8_lossy(&recorded).contains("manager"));
+        config.lock().web_admin = false;
+        for op in ["query", "save", "restart"] {
+            let reply = submit(json!({"operation":op,"version":version,"id":id,"confirmed":true}));
+            assert_eq!(reply.outcome, "failed");
+            assert!(reply.record.is_none());
+        }
+        assert_eq!(std::fs::read(path.join("remote.json")).unwrap(), recorded);
+        assert!(!config.path().exists());
+    }
+
+    #[test]
+    fn settings_recovery_device_save_only_and_confirmed_restart_once() {
+        use serde_json::json;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        let found = fs::Found::default();
+        let config = config::KeptFile::<Config>::load(path.join("config.json"), "config", &found);
+        let prefs =
+            config::KeptFile::<Option<Prefs>>::load(path.join("prefs.json"), "prefs", &found);
+        let mut log = config::OperationLog::open(path.join("result.json"));
+        let version = log.next.clone();
+        let id = "00000000000000000000000000000001";
+        let mut restarted = 0;
+        let mut applied = 0;
+        let mut submit = |input| {
+            submit_settings(
+                &mut log,
+                (&config, &prefs),
+                serde_json::from_value(input).unwrap(),
+                None,
+                SettingsLive {
+                    active: "tw",
+                    live_port: None,
+                    automatic: "tw",
+                    capturing: true,
+                    follows: false,
+                },
+                |_, retention| {
+                    assert!(!retention);
+                    applied += 1;
+                    None
+                },
+                |kind| {
+                    assert_eq!(kind, "region");
+                    restarted += 1;
+                    config::Restart::Failed
+                },
+            )
+        };
+        std::fs::create_dir(prefs.path()).unwrap();
+        let result = submit(
+            json!({"operation":"apply","id":id,"version":version,"confirmed":true,"risks":["region"],
+            "base":{"region":"auto"},"changes":{"region":"jp"},
+            "prefsBase":{"units":"cjk"},"prefs":{"units":"en"}}),
+        );
+        assert_eq!(result.record.as_ref().unwrap().config, "ok");
+        assert_eq!(result.record.unwrap().prefs, "failed");
+        std::fs::remove_dir(prefs.path()).unwrap();
+        // A prefs-only save must not rewrite config.
+        let path_before = config.path().with_extension("bak");
+        std::fs::rename(config.path(), &path_before).unwrap();
+        let saved = submit(json!({"operation":"save","id":id,"version":version}));
+        assert!(!config.path().exists());
+        assert_eq!(saved.record.unwrap().restart, "needed");
+        assert_eq!(
+            serde_json::from_slice::<Prefs>(&std::fs::read(prefs.path()).unwrap())
+                .unwrap()
+                .units,
+            "en"
+        );
+        let mut restart =
+            json!({"operation":"restart","id":id,"version":version,"attempt":saved.next});
+        assert_eq!(submit(restart.clone()).record.unwrap().restart, "needed");
+        restart["confirmed"] = true.into();
+        assert_eq!(submit(restart.clone()).record.unwrap().restart, "failed");
+        assert_eq!(submit(restart).record.unwrap().restart, "failed");
+        assert_eq!(applied, 1);
+        assert_eq!(restarted, 1);
+    }
+
+    #[test]
+    fn settings_recovery_cannot_replay_an_older_operation_after_a_new_commit() {
+        use serde_json::json;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        let found = fs::Found::default();
+        let config = config::KeptFile::<Config>::load(path.join("config.json"), "config", &found);
+        let prefs =
+            config::KeptFile::<Option<Prefs>>::load(path.join("prefs.json"), "prefs", &found);
+        let mut log = config::OperationLog::open(path.join("result.json"));
+        let id = "0123456789abcdef0123456789abcdef";
+        let original = json!({"operation":"apply","id":id,"version":log.next,"base":{"idleSecs":20},"changes":{"idleSecs":25}});
+        let mut writes = 0;
+        let mut submit = |log: &mut config::OperationLog, input| {
+            submit_settings(
+                log,
+                (&config, &prefs),
+                serde_json::from_value(input).unwrap(),
+                None,
+                SettingsLive {
+                    active: "tw",
+                    live_port: None,
+                    automatic: "tw",
+                    capturing: false,
+                    follows: false,
+                },
+                |_, _| {
+                    writes += 1;
+                    None
+                },
+                |_| panic!("no restart"),
+            )
+        };
+        let first = submit(&mut log, original.clone());
+        assert_eq!(first.outcome, "ok");
+        let second = json!({"operation":"apply","id":"11111111111111111111111111111111","version":first.next,"base":{"idleSecs":25},"changes":{"idleSecs":20}});
+        assert_eq!(submit(&mut log, second).outcome, "ok");
+        assert_eq!(submit(&mut log, original.clone()).outcome, "failed");
+        let late = submit(
+            &mut log,
+            json!({"operation":"query","id":id,"version":original["version"]}),
+        );
+        assert_eq!(late.outcome, "unknown");
+        assert!(late.ended);
+        std::fs::write(path.join("result.json"), "corrupt").unwrap();
+        let mut unreadable = config::OperationLog::open(path.join("result.json"));
+        let query = submit(&mut unreadable, json!({"operation":"query"}));
+        assert_eq!(query.outcome, "unknown");
+        assert!(query.ended);
+        let mut new = original;
+        new["version"] = query.next.into();
+        assert_eq!(submit(&mut unreadable, new).outcome, "failed");
+        assert_eq!(writes, 2);
+        assert_eq!(config.lock().idle_secs, 20.);
+    }
+
+    #[test]
+    fn settings_recovery_never_calls_incomplete_steps_successful() {
+        let mut r = config::OperationRecord {
+            applied: true,
+            config: "unknown".into(),
+            ..Default::default()
+        };
+        assert_eq!(r.outcome(), "unknown");
+        r.config = "ok".into();
+        for state in ["failed", "unknown"] {
+            r.cleanup = state.into();
+            assert_ne!(r.outcome(), "ok");
+            assert!(r.ended());
+        }
+        r.cleanup = "ok".into();
+        for state in ["needed", "failed", "unknown"] {
+            r.restart = state.into();
+            assert_ne!(r.outcome(), "ok");
+            assert!(!r.ended());
+        }
+    }
+
+    #[test]
+    fn settings_recovery_cleanup_once_lost_reply_conflict_revocation_and_restart() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let found = fs::Found::default();
+        let load = || config::KeptFile::<Config>::load(path.join("config.json"), "config", &found);
+        let config = load();
+        let prefs =
+            config::KeptFile::<Option<Prefs>>::load(path.join("prefs.json"), "prefs", &found);
+        let mut journal = config::OperationLog::open(path.join("settings-local.json"));
+        let engine = Engine::new(
+            20.,
+            profile::Store::open(path.to_owned(), "tw", 30, Default::default()),
+        );
+        let history = engine.history();
+        record_closed(&mut engine.tracker.lock(), &history, 1.);
+        history.wait();
+        let mut cleanup_calls = 0;
+        let mut retry_restart_calls = 0;
+        let mut run = |journal: &mut config::OperationLog,
+                       cfg: &config::KeptFile<Config>,
+                       request,
+                       remote: Option<&commands::Args>| {
+            submit_settings(
+                journal,
+                (cfg, &prefs),
+                serde_json::from_value(request).unwrap(),
+                remote,
+                SettingsLive {
+                    active: "tw",
+                    live_port: None,
+                    automatic: "tw",
+                    capturing: true,
+                    follows: false,
+                },
+                |next, retention| {
+                    assert!(retention);
+                    cleanup_calls += 1;
+                    engine.apply(next, path).unwrap().join().ok()
+                },
+                |_| {
+                    retry_restart_calls += 1;
+                    config::Restart::Started
+                },
+            )
+        };
+        let version = journal.next.clone();
+        let id = "12345678123456781234567812345678";
+        let apply = json!({"operation":"apply","id":id,"version":version,"changes":{"historyDays":7,"port":16001},"base":{"historyDays":30,"port":16000},"prefs":{"showPets":false},"prefsBase":{"showPets":true},"confirmed":true,"risks":["days","port"]});
+        let query = json!({"operation":"query","version":version,"id":id});
+        let save = json!({"operation":"save","version":version,"id":id});
+        let mut unconfirmed = apply.clone();
+        unconfirmed["confirmed"] = false.into();
+        assert_eq!(
+            run(&mut journal, &config, unconfirmed, None).outcome,
+            "failed"
+        );
+        config.lock().history_days = 15;
+        assert_eq!(
+            run(&mut journal, &config, apply.clone(), None).outcome,
+            "failed"
+        );
+        assert!(prefs.lock().is_none());
+        config.lock().history_days = 30;
+        let mut invalid = apply.clone();
+        invalid["prefs"]["showPets"] = "invalid".into();
+        assert_eq!(run(&mut journal, &config, invalid, None).outcome, "failed");
+        let mut revoked = apply.clone();
+        revoked.as_object_mut().unwrap().remove("prefs");
+        revoked.as_object_mut().unwrap().remove("prefsBase");
+        let args = commands::Args::parse("{}").unwrap().with_admin(Some("old"));
+        assert_eq!(
+            run(&mut journal, &config, revoked, Some(&args)).outcome,
+            "failed"
+        );
+        let unauthorized_writes = [
+            config.path(),
+            prefs.path(),
+            &path.join("settings-local.json"),
+        ]
+        .iter()
+        .filter(|p| p.exists())
+        .count();
+        assert_eq!(unauthorized_writes, 0);
+        let mut blocked = config::OperationLog::open(path.join("missing").join("journal.json"));
+        let mut blocked_apply = apply.clone();
+        blocked_apply["version"] = blocked.next.clone().into();
+        std::fs::write(path.join("missing"), b"file").unwrap();
+        assert_eq!(
+            run(&mut blocked, &config, blocked_apply, None).outcome,
+            "failed"
+        );
+        assert_eq!(config.lock().history_days, 30);
+        std::fs::create_dir(config.path()).unwrap();
+        let result = run(&mut journal, &config, apply.clone(), None);
+        assert_eq!(result.outcome, "partial");
+        assert_eq!(config.lock().history_days, 7);
+        assert!(history.summaries(vec![]).is_empty());
+        assert!(!prefs.lock().as_ref().unwrap().show_pets);
+        assert_eq!(
+            run(&mut journal, &config, apply.clone(), None).outcome,
+            "partial"
+        );
+        let answer = run(&mut journal, &config, query, None);
+        let record = answer.record.unwrap();
+        assert_eq!(record.cleanup, "ok");
+        assert_eq!(record.restart, "needed");
+        assert_eq!(record.prefs, "ok");
+        let saved = std::fs::read_to_string(path.join("settings-local.json")).unwrap();
+        assert!(!saved.contains("16001") && !saved.contains("changes"));
+        std::fs::remove_dir(config.path()).unwrap();
+        let mut reopened = config::OperationLog::open(path.join("settings-local.json"));
+        let restart = load();
+        let old = run(&mut reopened, &restart, save.clone(), None);
+        assert!(old.ended);
+        assert_eq!(old.record.unwrap().cleanup, "ok");
+        assert_eq!(restart.lock().history_days, 30);
+        assert!(run(&mut reopened, &restart, apply, None).ended);
+        assert!(!config.path().exists());
+        config.lock().history_days = 10;
+        assert!(run(&mut journal, &config, save.clone(), None).ended);
+        assert!(!config.path().exists());
+        config.lock().history_days = 7;
+        config.lock().idle_secs = 37.;
+        let result = run(&mut journal, &config, save.clone(), None);
+        assert_eq!(result.record.unwrap().restart, "needed");
+        assert_eq!(
+            (load().lock().history_days, load().lock().idle_secs),
+            (7, 37.)
+        );
+        assert_eq!(run(&mut journal, &config, save, None).outcome, "partial");
+        assert_eq!(cleanup_calls, 1);
+        assert_eq!(retry_restart_calls, 0);
+    }
+
+    pub(super) fn record_closed(
+        tracker: &mut tracker::Tracker,
+        history: &history::History,
+        start: f64,
+    ) -> history::FightKey {
+        let id = tracker.fights.current.id;
+        let hit = |seq, t| wire::Event {
+            kind: Some(wire::event::Kind::Hit(wire::Hit {
+                seq,
+                t,
+                src: 1,
+                dst: 9,
+                amount: 10,
+                ..Default::default()
+            })),
+        };
+        tracker.facts(vec![hit(1, start), hit(2, start + 1.)]);
+        tracker.finish().save(history);
+        history.wait();
+        assert!(history.path(id).unwrap().is_file());
+        history::FightKey { id, start }
+    }
+
+    #[test]
+    fn delete_report_rejecting_all_leaves_index_retry_pending_without_writing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let engine = Engine::new(
+            20.,
+            profile::Store::open(tmp.path().into(), "tw", 30, Default::default()),
+        );
+        let replays = replay::Replays::default();
+        let h = engine.history();
+        let start = view::unix_now().floor();
+        let first = record_closed(&mut engine.tracker.lock(), &h, start);
+        let second = record_closed(&mut engine.tracker.lock(), &h, start + 5.);
+        let other = h.path(second.id).unwrap();
+        let index = h.dir().join("index.json");
+        std::fs::remove_file(&index).unwrap();
+        std::fs::create_dir(&index).unwrap();
+        let delete = |keys| delete_records(&engine, &replays, &h.scope, keys).unwrap();
+        let report = delete(vec![first]);
+        assert_eq!(report.removed, [first.id]);
+        assert!(!report.index_saved);
+        std::fs::remove_dir(&index).unwrap();
+        let live = engine.tracker.lock().fights.current.id;
+        let report = delete(vec![
+            history::FightKey { id: live, start },
+            history::FightKey { start, ..second },
+        ]);
+        assert_eq!(report.failed, [live, second.id]);
+        assert!(!report.index_saved);
+        assert!(!index.exists());
+        let retry = delete(vec![]);
+        assert!(retry.index_saved && retry.removed.is_empty() && retry.failed.is_empty());
+        let entries: Vec<serde_json::Value> =
+            serde_json::from_slice(&std::fs::read(index).unwrap()).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["summary"]["id"], second.id);
+        assert!(other.exists());
+    }
+
+    #[test]
+    fn delete_report_rejects_live_and_changed_profile_even_with_matching_id_and_start() {
+        let tmp = tempfile::tempdir().unwrap();
+        let engine = Engine::new(
+            20.,
+            profile::Store::open(tmp.path().into(), "tw", 30, Default::default()),
+        );
+        let replays = replay::Replays::default();
+        let switch = |character| {
+            let mut tracker = engine.tracker.lock();
+            let mut store = engine.store().lock();
+            store.identity(character, 3);
+            assert!(profile::follow(&mut store, &mut tracker));
+        };
+        switch(0xabc_0001);
+        let start = view::unix_now().floor();
+        let key = history::FightKey { id: 1, start };
+        let history = engine.history();
+        let scope = history.scope.clone();
+        {
+            let mut tracker = engine.tracker.lock();
+            let hit = |seq, t| wire::Event {
+                kind: Some(wire::event::Kind::Hit(wire::Hit {
+                    seq,
+                    t,
+                    src: 1,
+                    dst: 9,
+                    amount: 10,
+                    ..Default::default()
+                })),
+            };
+            tracker
+                .apply(
+                    [wire::Events {
+                        t: start + 1.,
+                        events: vec![hit(1, start), hit(2, start + 1.)],
+                        decoded: None,
+                    }],
+                    &mut Default::default(),
+                )
+                .save(&history);
+            history.save_current(history::History::current(&tracker.fights));
+        }
+        history.wait();
+        let file = history.path(1).unwrap();
+        let report = delete_records(&engine, &replays, &scope, vec![key]).unwrap();
+        assert_eq!(report.failed, [1]);
+        assert!(file.is_file());
+        engine.tracker.lock().finish().save(&history);
+        history.wait();
+        let row = serde_json::to_value(&history.rows(vec![])[0]).unwrap();
+        assert_eq!(row["scope"], scope);
+        let stale = history::FightKey {
+            id: 1,
+            start: start + 1.,
+        };
+        let report = delete_records(&engine, &replays, &scope, vec![stale]).unwrap();
+        assert_eq!(report.failed, [1]);
+        assert!(engine.tracker.lock().fights.get(1).is_some());
+        engine.store().lock().identity(0xabc_0002, 3);
+        assert!(engine.tracker.lock().fights.get(1).is_some());
+        let other_dir = profile::fights(&tmp.path().join("tw-def"));
+        std::fs::create_dir_all(&other_dir).unwrap();
+        let other_file = other_dir.join(file.file_name().unwrap());
+        std::fs::copy(&file, &other_file).unwrap();
+        switch(0xdef_0001);
+        assert!(
+            engine.tracker.lock().fights.get(1).is_none(),
+            "the old account still masks the new record"
+        );
+        assert_eq!(engine.history().path(1).unwrap(), other_file);
+        // A delayed replay of the old file must never populate the new account's cache.
+        replays.view(1, &file, 0., 1., 6).unwrap();
+        let backup = other_file.with_extension("bak");
+        std::fs::rename(&other_file, &backup).unwrap();
+        assert!(replays.view(1, &other_file, 1., 1., 6).is_err());
+        std::fs::rename(backup, &other_file).unwrap();
+        assert!(delete_records(&engine, &replays, &scope, vec![key]).is_err());
+        assert!(other_file.exists());
+        assert!(file.exists());
+        let new_scope = engine.history().scope.clone();
+        let report = delete_records(&engine, &replays, &new_scope, vec![key]).unwrap();
+        assert_eq!(
+            serde_json::to_value(report).unwrap(),
+            serde_json::json!({
+                "removed": [1], "failed": [], "indexSaved": true,
+            })
+        );
+        assert!(!other_file.exists());
+        assert!(file.exists());
+    }
 
     /// Every start of capture goes through the starter, so two never run at once: the game watch and a save each
     /// starting it was capture starting twice after every save. `begin` is private to the `capture` module (the
@@ -1730,7 +3360,7 @@ mod tests {
         let d = dir();
         let p = d.path().join("config.json");
         let mine = Config {
-            chart_step: 0.1,
+            update_rate: config::UpdateRate::Hz60,
             web_enabled: true,
             close_action: CloseAction::Exit,
             ..Config::default()

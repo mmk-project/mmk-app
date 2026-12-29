@@ -13,8 +13,8 @@ try {
   execFileSync(process.execPath, [...args, '--png', '180'])
   for (const name of ['icon.ico', 'icon.png', '32x32.png', '128x128.png', '128x128@2x.png'])
     copyFileSync(join(out.path, name), join('src-tauri/icons', name))
-  copyFileSync(join(out.path, '128x128.png'), 'public/favicon.png')
-  copyFileSync(join(out.path, '180x180.png'), 'public/apple-touch-icon.png')
+  copyFileSync(join(out.path, '128x128.png'), 'src/public/favicon.png')
+  copyFileSync(join(out.path, '180x180.png'), 'src/public/apple-touch-icon.png')
 } finally {
   out.remove()
 }

@@ -2,10 +2,10 @@
 [workspace]
 resolver = "3"
 # The app and the crates it is made of.
-members = ["src-tauri", "proto", "meter", "testkit"]
+members = ["src-tauri", "proto", "meter", "tests/testkit"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 

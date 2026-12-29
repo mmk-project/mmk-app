@@ -2313,7 +2313,7 @@ dependencies = [
 
 [[package]]
 name = "mmk"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2347,6 +2347,8 @@ dependencies = [
  "tokio-rustls",
  "ts-rs",
  "ureq",
+ "webview2-com",
+ "windows-core",
  "windows-sys 0.61.2",
 ]
 
@@ -2360,12 +2362,13 @@ dependencies = [
  "prost",
  "serde",
  "serde_json",
+ "serde_with",
  "ts-rs",
 ]
 
 [[package]]
 name = "mmk-proto"
-version = "3.3.0"
+version = "3.5.0"
 dependencies = [
  "prost",
  "prost-build",

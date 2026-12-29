@@ -309,6 +309,7 @@
               }
             ],
             "inventory": {
+              "slices": [],
               "items": [
                 {
                   "key": 1,
@@ -335,25 +336,11 @@
                   "amount": 12345
                 }
               ],
-              "socketables": [
-                {
-                  "key": 900101,
-                  "count": 3,
-                  "effects": []
-                },
-                {
-                  "key": 900102,
-                  "count": 1,
-                  "effects": []
-                },
-                {
-                  "key": 900103,
-                  "count": 2,
-                  "effects": []
-                }
-              ],
+              "socketables": [],
               "equipment": []
             },
+            "barterComplete": true,
+            "barterObservedAt": 1800000000,
             "barter": [
               {
                 "product": 1002,
@@ -930,6 +917,7 @@
               }
             ],
             "inventory": {
+              "slices": [],
               "items": [
                 {
                   "key": 1,
@@ -956,25 +944,11 @@
                   "amount": 12345
                 }
               ],
-              "socketables": [
-                {
-                  "key": 900101,
-                  "count": 3,
-                  "effects": []
-                },
-                {
-                  "key": 900102,
-                  "count": 1,
-                  "effects": []
-                },
-                {
-                  "key": 900103,
-                  "count": 2,
-                  "effects": []
-                }
-              ],
+              "socketables": [],
               "equipment": []
             },
+            "barterComplete": true,
+            "barterObservedAt": 1800000000,
             "barter": [
               {
                 "product": 1002,
@@ -1421,6 +1395,7 @@
               }
             ],
             "inventory": {
+              "slices": [],
               "items": [
                 {
                   "key": 1,
@@ -1447,25 +1422,11 @@
                   "amount": 12345
                 }
               ],
-              "socketables": [
-                {
-                  "key": 900101,
-                  "count": 3,
-                  "effects": []
-                },
-                {
-                  "key": 900102,
-                  "count": 1,
-                  "effects": []
-                },
-                {
-                  "key": 900103,
-                  "count": 2,
-                  "effects": []
-                }
-              ],
+              "socketables": [],
               "equipment": []
             },
+            "barterComplete": true,
+            "barterObservedAt": 1800000000,
             "barter": [
               {
                 "product": 1002,
@@ -1826,7 +1787,8 @@
             "itemIcon": "",
             "priceIcon": "",
             "priceKey": 1,
-            "priceMoney": 0
+            "priceMoney": 0,
+            "rewardId": ""
           },
           {
             "key": 1002,
@@ -1842,7 +1804,8 @@
             "itemIcon": "",
             "priceIcon": "",
             "priceKey": 1,
-            "priceMoney": 0
+            "priceMoney": 0,
+            "rewardId": ""
           },
           {
             "key": 1003,
@@ -1858,7 +1821,8 @@
             "itemIcon": "",
             "priceIcon": "",
             "priceKey": 2,
-            "priceMoney": 0
+            "priceMoney": 0,
+            "rewardId": ""
           },
           {
             "key": 1004,
@@ -1874,7 +1838,8 @@
             "itemIcon": "",
             "priceIcon": "",
             "priceKey": 2,
-            "priceMoney": 0
+            "priceMoney": 0,
+            "rewardId": ""
           }
         ],
         "key": 900,
@@ -1901,7 +1866,8 @@
             "itemIcon": "",
             "priceIcon": "",
             "priceKey": 3,
-            "priceMoney": 0
+            "priceMoney": 0,
+            "rewardId": ""
           }
         ],
         "key": 901,
@@ -1928,7 +1894,8 @@
             "itemIcon": "",
             "priceIcon": "",
             "priceKey": 4,
-            "priceMoney": 0
+            "priceMoney": 0,
+            "rewardId": ""
           },
           {
             "key": 2002,
@@ -1944,7 +1911,8 @@
             "itemIcon": "",
             "priceIcon": "",
             "priceKey": 4,
-            "priceMoney": 0
+            "priceMoney": 0,
+            "rewardId": ""
           }
         ],
         "key": 902,

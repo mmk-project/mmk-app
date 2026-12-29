@@ -1,10 +1,13 @@
-// The barter shops followed, as one character stands with them: each shop's stock, and the materials still to buy,
-// short of what the character holds, in the player's own order. Shared by the shop stock page and the items page.
+// One material plan for the selected character, built before searching or hiding fulfilled rows.
 import { useIntervalFn } from '@vueuse/core'
 import { storeToRefs } from 'pinia'
 import { type Ref, computed, ref, watch } from 'vue'
-import { type Need, type ShopStock, heldIn, itemIndex, needs, shopView, sortShops } from '@/lib/barter'
-import { defaultPicks, expand, keptPicks, recipeId, recipeIndex } from '@/lib/recipes'
+import { type ShopStock, shopView } from '@/lib/barter'
+import { indexStock, catalogOf } from './inventory'
+import { materialNeeds } from './materials'
+import { useAppStore } from '@/stores/app'
+import { useProgressStore } from '@/stores/progress'
+import { defaultPicks, keptPicks, recipeId, recipeIndex } from '@/lib/recipes'
 import { useBarterStore } from '@/stores/barter'
 import { t } from '@/lib/i18n'
 import { useNamesStore } from '@/stores/names'
@@ -13,31 +16,60 @@ import type { CharacterProgress } from '@/types'
 
 export function useBarterNeeds(char: Ref<CharacterProgress | undefined>) {
   const names = useNamesStore()
-  const { tracked, order, needOrder, expand: expanding, recipePick } = storeToRefs(useBarterStore())
+  const progress = useProgressStore()
+  const app = useAppStore()
+  const received = computed(() => app.status.received)
+  const includeFixed = ref(false),
+    includeOthers = ref(false)
+  const { tracked, custom, generation, revision, expand: expanding, recipePick } = storeToRefs(useBarterStore())
+  watch(generation, () => {
+    includeFixed.value = false
+    includeOthers.value = false
+  })
   /** What is left in the shops for the character, as it stands now by the game's rules (worked out by the app). */
   const standing = useProgressNow()
   /** Now, for the recipes open (asked again every half minute). */
   const now = ref(Date.now() / 1000)
   useIntervalFn(() => (now.value = Date.now() / 1000), 30_000)
 
-  const stocks = computed<ShopStock[]>(() => {
-    const c = standing.of(char.value?.id)
-    if (!c) return []
-    const only = new Set(tracked.value)
+  const ready = computed(() =>
+    received.value?.barter && standing.now?.trackRevision === revision.value ? standing.of(char.value?.id) : null,
+  )
+  const allStocks = computed<ShopStock[]>(() => {
+    const c = ready.value
     const shops = new Map(names.names.barterShops.map((s) => [s.key, s]))
-    const list = c.shops
-      .flatMap((x) => {
-        const shop = shops.get(x.shop)
-        return shop ? [shopView(x, shop, only)] : []
-      })
+    if (!c)
+      return Array.from(shops.values(), (shop) =>
+        shopView(
+          {
+            shop: shop.key,
+            reset: 0,
+            rows: shop.products
+              .filter((p) => (!p.start || p.start <= now.value) && (!p.end || p.end > now.value))
+              .map((p) => ({ key: p.key, left: null })),
+          },
+          shop,
+        ),
+      ).filter((s) => s.rows.length)
+    return c.shops.flatMap((x) => {
+      const shop = shops.get(x.shop)
+      return shop ? [shopView(x, shop)] : []
+    })
+  })
+  const stocks = computed<ShopStock[]>(() => {
+    if (!ready.value) return []
+    const only = new Set(tracked.value)
+    return allStocks.value
+      .map((x) => ({ ...x, key: x.shop.key, rows: x.rows.filter((r) => only.has(r.key)) }))
       .filter((x) => x.rows.length)
-      .map((x) => ({ ...x, key: x.shop.key }))
-    return sortShops(list, order.value)
   })
 
   /** What the products still to buy cost, against what the character holds (bag and storages). */
-  const inventory = computed(() => char.value?.records?.inventory ?? null)
-  const direct = computed(() => needs(stocks.value, inventory.value))
+  const inventory = computed(() => (received.value?.inventory ? (char.value?.records?.inventory ?? null) : null))
+  const catalog = computed(() => catalogOf(names.names))
+  const index = computed(() =>
+    indexStock(received.value?.inventory ? progress.progress.characters : [], char.value?.id ?? '', catalog.value),
+  )
 
   const recipes = computed(() => names.names.recipes ?? {})
   const canExpand = computed(() => Object.keys(recipes.value).length > 0)
@@ -65,65 +97,35 @@ export function useBarterNeeds(char: Ref<CharacterProgress | undefined>) {
     },
     { immediate: true },
   )
-  const itemNeed = (key: number, need: number, held: { bag: number; storage: number }): Need => {
-    const info = names.names.items[key]
-    return {
-      id: `item:${key}`,
-      kind: 'item',
-      key,
-      name: info?.name || t('items.itemLabel', { key }),
-      icon: info?.icon ?? '',
-      need,
-      bag: held.bag,
-      storage: held.storage,
-      missing: null,
-    }
-  }
-  /** The inventory by item key, built once for each inventory. */
-  const byKey = computed(() => itemIndex(inventory.value))
-  /** The materials taken apart (when the switch is on and the inventory is known): the base ones, and what is made. */
-  const taken = computed(() => {
-    if (!expanding.value || !inventory.value) return null
-    const want = new Map<number, number>()
-    for (const n of direct.value) if (n.kind === 'item') want.set(n.key, n.need)
-    const nowSec = now.value
-    const out = expand(
-      want,
-      (k) => {
-        const h = heldIn(byKey.value, k)
-        return h.bag + h.storage
-      },
-      recipes.value,
-      pickOf,
-      (r) => r.start <= nowSec,
+  // Keep shop costs first, followed by the catalog order used in the item picker.
+  // An older goal absent from this catalog still belongs in the list.
+  const catalogOrder = computed(() => new Map(Object.keys(catalog.value.entries).map((id, i) => [id, i])))
+  const targets = computed(() => {
+    const order = catalogOrder.value
+    return Object.fromEntries(
+      Object.entries(custom.value).sort(([a], [b]) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity)),
     )
-    // One flat list, like the materials as they are: each item to make (short by what of it is not held) and each
-    // base material, in the order the products ask for them, then the ones met on the way down.
-    // An item both made and taken as it is (a loop leads back to it) counts both.
-    const row = (k: number): Need | undefined => {
-      const m = out.blocked.has(k) ? undefined : out.made.get(k)
-      const total = out.total.get(k)
-      if (!m && total === undefined) return undefined
-      const n = itemNeed(k, (m?.need ?? 0) + (total ?? 0), heldIn(byKey.value, k))
-      n.missing = (m?.short ?? 0) + (out.base.get(k) ?? 0)
-      return n
-    }
-    const keys = [...new Set([...want.keys(), ...out.made.keys(), ...out.total.keys()])]
-    const rows = keys.flatMap((k) => row(k) ?? [])
-    return { out, rows }
   })
-  const wanted = computed<Need[]>(() => {
-    const t = taken.value
-    if (!t) return direct.value
-    return [...direct.value.filter((n) => n.kind !== 'item'), ...t.rows]
-  })
-  const made = computed(() => {
-    const out = taken.value?.out
-    return new Set(out ? [...out.made.keys()].filter((key) => !out.blocked.has(key)) : [])
-  })
+  const calculation = computed(() =>
+    materialNeeds({
+      stocks: stocks.value,
+      custom: targets.value,
+      index: index.value,
+      catalog: catalog.value,
+      wallet: inventory.value?.wallet ?? [],
+      recipes: recipes.value,
+      pick: pickOf,
+      now: now.value,
+      includeFixed: includeFixed.value,
+      includeOthers: includeOthers.value,
+      shopsPending: tracked.value.length > 0 && (!ready.value || !names.names.barterShops.length),
+    }),
+  )
+  const rows = computed(() => (expanding.value ? calculation.value.base : calculation.value.direct))
+
   // Recipe selection must survive even when a shortage hides the row.
   const choices = computed(() =>
-    (taken.value?.out.choices ?? []).map((key) => ({
+    (expanding.value ? calculation.value.choices : []).map((key) => ({
       key,
       name: names.names.items[key]?.name || t('items.itemLabel', { key }),
       ways: recipes.value[key]!.length,
@@ -138,23 +140,20 @@ export function useBarterNeeds(char: Ref<CharacterProgress | undefined>) {
     if (!r) return
     recipePick.value = { ...recipePick.value, [key]: recipeId(r) }
   }
-  /** The lacking ones in the player's own order (what is not in it yet goes last, in the default order). */
-  const lacking = computed(() => {
-    const at = (id: string) => {
-      const i = needOrder.value.indexOf(id)
-      return i < 0 ? Infinity : i
-    }
-    return wanted.value
-      .filter((n) => n.missing !== null && n.missing > 0)
-      .map((n, i) => ({ n, i }))
-      .sort((a, b) => at(a.n.id) - at(b.n.id) || a.i - b.i)
-      .map((x) => x.n)
-  })
-  /** Ones whose held amount is not known. */
-  const unknown = computed(() => wanted.value.filter((n) => n.missing === null))
-  /** The order the player gave the lacking ones (ids): kept first, then what was in the order before. */
-  function reorder(ids: string[]) {
-    needOrder.value = ids.concat(needOrder.value.filter((k) => !ids.includes(k)))
+
+  return {
+    allStocks,
+    stocks,
+    now,
+    index,
+    catalog,
+    calculation,
+    rows,
+    includeFixed,
+    includeOthers,
+    expanding,
+    choices,
+    nextRecipe,
+    canExpand,
   }
-  return { stocks, inventory, lacking, unknown, reorder, expanding, made, choices, nextRecipe, canExpand }
 }

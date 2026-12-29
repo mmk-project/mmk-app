@@ -226,6 +226,7 @@ impl Fights {
                 | Kind::PositionGone(_)
                 | Kind::TargetStatus(_)
                 | Kind::AimChange(_)
+                | Kind::AttackTarget(_)
                 | Kind::QuestChange(_)
                 | Kind::AlteringChange(_)
                 | Kind::CoreReset(_),
@@ -279,7 +280,7 @@ pub fn time(e: &wire::Event) -> Option<f64> {
         Kind::PlaceSeen(x) => x.t,
         Kind::PositionGone(x) => x.t,
         Kind::CoreReset(x) => x.t,
-        Kind::AimChange(_) | Kind::TargetStatus(_) => return None,
+        Kind::AimChange(_) | Kind::AttackTarget(_) | Kind::TargetStatus(_) => return None,
         Kind::QuestChange(x) => x.t,
         Kind::AlteringChange(x) => x.t,
         Kind::Status(_)
@@ -755,6 +756,25 @@ mod version_tests {
                     fights.event(&wire::Event {
                         kind: Some(Kind::Records(wire::Records {
                             t,
+                            barter: Some(wire::BarterRecords {
+                                observed_at: t,
+                                complete: true,
+                                ..Default::default()
+                            }),
+                            inventory: Some(wire::InventoryRecords {
+                                slices: vec![wire::InventorySlice {
+                                    kind: "item".into(),
+                                    observed_at: t,
+                                    complete: true,
+                                    lots: vec![wire::StockLot {
+                                        id: "item:7".into(),
+                                        count: 6,
+                                        ..Default::default()
+                                    }],
+                                    ..Default::default()
+                                }],
+                                ..Default::default()
+                            }),
                             altering: Some(wire::AlteringBoard {
                                 queues: vec![wire::AlteringQueue {
                                     capacity: Some(6),
@@ -778,11 +798,26 @@ mod version_tests {
                                 ..Default::default()
                             }],
                             gone: false,
+                            ..Default::default()
                         })),
                     });
                     fights.event(&wire::Event {
                         kind: Some(Kind::AimChange(wire::AimChange { t, target: Some(9) })),
                     });
+                    for target in [
+                        wire::AttackTarget {
+                            target: Some(9),
+                            instance: 1,
+                            ..Default::default()
+                        },
+                        wire::AttackTarget::default(),
+                    ] {
+                        let event = wire::Event {
+                            kind: Some(Kind::AttackTarget(target)),
+                        };
+                        assert_eq!(time(&event), None);
+                        fights.event(&event);
+                    }
                     fights.event(&wire::Event {
                         kind: Some(Kind::AlteringChange(wire::AlteringChange {
                             t,
@@ -816,12 +851,110 @@ mod version_tests {
             }
             fights.take_records()
         };
-        let original = record(false);
+        let old = record(false);
         assert!(matches!(
-            original.as_slice(),
+            old.as_slice(),
             [Out::Open { .. }, Out::Events { .. }]
         ));
-        assert_eq!(record(true), original);
+        assert_eq!(old, record(true));
+    }
+
+    #[test]
+    fn past_update_and_identity_lost_preserve_combat_history_and_record_bytes() {
+        let ev = |kind| wire::Event { kind: Some(kind) };
+        let marker = ev(Kind::TargetStatus(wire::TargetStatus {
+            entity: 9,
+            past_update_follows: true,
+            ..Default::default()
+        }));
+        assert_eq!(time(&marker), None);
+        let hp = |t, current| {
+            ev(Kind::TargetHealth(wire::TargetHealth {
+                t,
+                target: 9,
+                current: Some(current),
+                maximum: Some(100),
+                unreadable: false,
+            }))
+        };
+        let effect = |t, stacks| {
+            ev(Kind::Effect(wire::Effect {
+                t,
+                entity: 9,
+                instance: 12,
+                key: 17,
+                caster: 5,
+                stacks,
+                timer: None,
+            }))
+        };
+        let opening = [hp(1., 90), effect(1., 1)];
+        let hit = ev(Kind::Hit(wire::Hit {
+            src: 5,
+            dst: 9,
+            t: 2.,
+            amount: 20,
+            ..Default::default()
+        }));
+        let events = [
+            hit,
+            hp(3., 70),
+            effect(3., 2),
+            ev(Kind::EffectEnd(wire::EffectEnd {
+                t: 4.,
+                entity: 9,
+                instance: 12,
+            })),
+        ];
+        let record = |live_marker: Option<&wire::Event>| {
+            let mut fights = Fights::new(10.);
+            fights.set_recording(true);
+            for event in opening.iter().chain(&events) {
+                if let Some(marker) = live_marker
+                    && !matches!(event.kind, Some(Kind::Hit(_)))
+                {
+                    assert_eq!(fights.event(marker), crate::Change::default());
+                }
+                let change = fights.event(event);
+                match event.kind {
+                    Some(Kind::Effect(x)) => assert_eq!(fights.effects[&(9, 12)], x),
+                    Some(Kind::TargetHealth(_)) => {
+                        assert_eq!(change.updated, !fights.current.is_empty());
+                    }
+                    _ => {}
+                }
+            }
+            assert!(fights.effects.is_empty());
+            assert_eq!(fights.current.total(), 20);
+            assert_eq!(fights.current.health.len(), 2);
+            assert_eq!(fights.current.health[1].current, Some(70));
+            fights.take_records()
+        };
+        let plain = record(None);
+        let [Out::Open { snapshot, .. }, Out::Events { bytes, .. }] = &plain[..] else {
+            panic!("{plain:?}")
+        };
+        assert_eq!(decode(snapshot).unwrap(), opening);
+        assert_eq!(decode(bytes).unwrap(), events);
+        assert_eq!(record(Some(&marker)), plain);
+        let identity_lost = ev(Kind::TargetStatus(wire::TargetStatus {
+            entity: 9,
+            identity_lost: true,
+            ..Default::default()
+        }));
+        assert_eq!(time(&identity_lost), None);
+        assert_eq!(record(Some(&identity_lost)), plain);
+
+        use wire::target_status::HealthPart;
+        for part in [HealthPart::CurrentOnly, HealthPart::MaximumOnly] {
+            let partial = ev(Kind::TargetStatus(wire::TargetStatus {
+                entity: 9,
+                health_part: part as i32,
+                ..Default::default()
+            }));
+            assert_eq!(time(&partial), None);
+            assert_eq!(record(Some(&partial)), plain);
+        }
     }
 
     #[test]
@@ -878,9 +1011,9 @@ mod version_tests {
             "the messages records hold changed: raise CODEC_VERSION, then set RECORD_SCHEMA_FNV to the new value.\n{schema}"
         );
     }
-    // Live-only fields (quests, processing, targeting and countdowns) also enter the Event-wide
-    // fingerprint. The byte comparisons above verify codec 4 stays unchanged.
-    const RECORD_SCHEMA_FNV: &str = "5456c8d8bac2ec1c";
+    // Live-only fields (including inventory slices and purchase observations) enter the
+    // Event-wide fingerprint. The byte comparisons above verify codec 4 stays unchanged.
+    const RECORD_SCHEMA_FNV: &str = "54bdcf9234c75a67";
 
     /// The guard above notices what moved C2: `Hit.skill` (5) as 1.21 had it.
     #[test]

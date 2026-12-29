@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLangPref } from '@/lib/i18n'
-import { ago, channelNames, clockOf, minutesOf, popsUp, unreadCount, upcomingAt, withNotice } from '@/lib/notify'
+import { ago, channelNames, popsUp, unreadCount, upcomingAt, withNotice } from '@/lib/notify'
 import type { Notification } from '@/types'
 
 const n = (id: number, over: Partial<Notification> = {}): Notification => ({
@@ -47,6 +47,69 @@ describe('notify', () => {
     expect(withNotice(items, n(4), 2).map((x) => x.id)).toEqual([4, 3])
   })
 
+  it('expires history and the badge at 24 hours without removing scheduled notices', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1000 * 1000)
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+    try {
+      const { createPinia } = await import('pinia')
+      const { api } = await import('@/lib/backend')
+      const { useNotifyStore } = await import('@/stores/notify')
+      vi.spyOn(api, 'notifications').mockResolvedValue({
+        items: [n(2), n(1, { at: 1000 - 86400 })],
+        upcoming: [n(0, { at: 100000 })],
+      })
+      const store = useNotifyStore(createPinia())
+      await store.load()
+      expect(store.unread).toBe(1)
+      await vi.advanceTimersByTimeAsync(86400000)
+      expect(store.items).toHaveLength(0)
+      expect(store.unread).toBe(0)
+      expect(store.upcoming).toHaveLength(1)
+      store.$dispose()
+    } finally {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('refreshes relative times on reopen, incoming notices and a late list, without marking anything read', async () => {
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1_000_000)
+    try {
+      const { createPinia } = await import('pinia')
+      const { api } = await import('@/lib/backend')
+      const { useNotifyStore } = await import('@/stores/notify')
+      const store = useNotifyStore(createPinia())
+      const initial = { items: [n(1)], upcoming: [] }
+      const next = Promise.withResolvers<typeof initial>()
+      vi.spyOn(api, 'notifications')
+        .mockResolvedValueOnce(initial)
+        .mockReturnValueOnce(next.promise)
+        .mockResolvedValueOnce({ items: [n(2, { at: 2200 }), n(1)], upcoming: [] })
+      await store.load()
+      store.markRead()
+      clock.mockReturnValue(1_600_000)
+      const loading = store.load()
+      expect(ago(store.items[0]!.at, store.asOf)).toBe('10 分鐘前')
+      clock.mockReturnValue(1_720_000)
+      next.resolve(initial)
+      await loading
+      expect(ago(store.items[0]!.at, store.asOf)).toBe('12 分鐘前')
+      clock.mockReturnValue(2_200_000)
+      store.hear(n(2, { at: 2200, quiet: true }))
+      expect(ago(store.items[1]!.at, store.asOf)).toBe('20 分鐘前')
+      expect(store.unread).toBe(1)
+      expect(store.seen).toBe(1)
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('says when, near now', () => {
     const now = 1_800_000_000
     expect(ago(now - 30, now)).toBe('剛剛')
@@ -56,13 +119,6 @@ describe('notify', () => {
     setLangPref('en')
     expect(ago(now - 600, now)).toBe('10 min ago')
     expect(upcomingAt(now + 60, now)).toMatch(/^(\d+\/\d+ )?\d\d:\d\d$/)
-  })
-
-  it('reads and writes the quiet hours as times of day', () => {
-    expect(clockOf(23 * 60)).toBe('23:00')
-    expect(clockOf(8 * 60 + 5)).toBe('08:05')
-    expect(minutesOf('07:30', 0)).toBe(450)
-    expect(minutesOf('', 99)).toBe(99)
   })
 })
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { compact, dur, fmt, pct, rankCount, rate, units } from '@/lib/format'
+import { compact, countdown, decimal, dur, fmt, pct, rate, units } from '@/lib/format'
 
 afterEach(() => {
   units.value = 'cjk'
@@ -34,24 +34,45 @@ describe('format', () => {
     expect(rate(1.5e6)).toBe('1.50M')
   })
 
+  it.each([
+    [-1, '00'],
+    [0, '00'],
+    [0.1, '01'],
+    [9, '09'],
+    [59, '59'],
+    [59.1, '01:00'],
+    [69, '01:09'],
+    [3599, '59:59'],
+    [3600, '01:00:00'],
+    [3609, '01:00:09'],
+    [86_401, '24:00:01'],
+  ] as const)('omits leading zero units for target effects at %s seconds', (seconds, expected) => {
+    expect(countdown(seconds, 'compact')).toBe(expected)
+  })
+
+  it.each([
+    [-1, '00:00:00'],
+    [0, '00:00:00'],
+    [0.1, '00:00:01'],
+    [59.2, '00:01:00'],
+    [3600, '01:00:00'],
+    [39_232.7, '10:53:53'],
+    [86_399, '23:59:59'],
+    [86_400, '01:00:00:00'],
+    [2 * 86_400 + 11_045, '02:03:04:05'],
+    [100 * 86_400, '100:00:00:00'],
+  ] as const)('formats %s seconds remaining', (seconds, expected) => {
+    expect(countdown(seconds)).toBe(expected)
+  })
+
   it('writes durations and shares', () => {
+    expect(decimal(1.005)).toBe('1.01')
+    expect(decimal(4.7367)).toBe('4.74')
+    expect(decimal(0.2)).toBe('0.2')
+    expect(dur(59.97)).toBe('1:00')
+    expect(dur(65.37)).toBe('1:05')
     expect(dur(125.4)).toBe('2:05')
     expect(dur(-3)).toBe('0:00')
     expect(pct(0.1234)).toBe('12.3%')
-  })
-})
-
-describe('rankCount', () => {
-  it('tells how many when all are listed', () => {
-    expect(rankCount(3, 3, 3)).toBe('3 名')
-    expect(rankCount(0, 0, 0)).toBe('')
-  })
-
-  it('tells both when only the top ones are listed', () => {
-    expect(rankCount(32, 32, 37)).toBe('37 名・列出前 32')
-  })
-
-  it('tells the rows shown when some of those listed are left out (pets hidden)', () => {
-    expect(rankCount(21, 32, 37)).toBe('21 名')
   })
 })

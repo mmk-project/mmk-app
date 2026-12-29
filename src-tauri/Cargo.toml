@@ -21,7 +21,7 @@ tauri-build = { version = "2", features = [] }
 # Independent tag checks on original recordings in the local migration test.
 prost = "0.14"
 proptest = { version = "1", default-features = false, features = ["std"] }
-mmk-testkit = { path = "../testkit" }
+mmk-testkit = { path = "../tests/testkit" }
 mmk-meter = { path = "../meter", features = ["ts"] }
 ts-rs = "12"
 # The app handle without a window (tauri::test::mock_app), for what is sent through it (web.rs).
@@ -53,6 +53,8 @@ minisign-verify = "0.3"
 # Release versions (update.rs `version`): already in the lock through tauri.
 semver = "1"
 base64 = "0.22"
+webview2-com = "0.39.1"
+windows-core = "0.62.2"
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Globalization",
@@ -66,6 +68,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_Memory",
   "Win32_System_ProcessStatus",
   "Win32_System_Registry",
+  "Win32_System_SystemInformation",
   "Win32_System_Threading",
   "Win32_System_Time",
   "Win32_UI_Shell",

@@ -34,6 +34,9 @@ const LOOP_COST = Infinity
 
 /** What an expansion comes to. */
 export type Expansion = {
+  /** Direct amounts plus dependencies, before taking off stock. */
+  demand: Map<number, number>
+  unknown: Set<number>
   /** Base materials still to get, by item key (what is held already taken off). */
   base: Map<number, number>
   /** Base materials in all (before what is held is taken off), by item key. */
@@ -166,11 +169,12 @@ export function defaultPicks(recipes: Record<number, Recipe[]>): Map<number, num
  */
 export function expand(
   wanted: Map<number, number>,
-  held: (key: number) => number,
+  held: (key: number) => number | null,
   recipes: Record<number, Recipe[]>,
   pick: Pick,
   usable: (r: Recipe) => boolean = () => true,
 ): Expansion {
+  const unknown = new Set<number>()
   const base = new Map<number, number>()
   const total = new Map<number, number>()
   const made = new Map<number, Made>()
@@ -202,7 +206,13 @@ export function expand(
     const need = demand.get(key) ?? 0
     if (need <= 0) continue
     const r = recipeOf(key)
-    const own = Math.max(held(key), 0)
+    const heldCount = held(key)
+    if (heldCount === null || !Number.isSafeInteger(need)) {
+      unknown.add(key)
+      total.set(key, need)
+      continue
+    }
+    const own = Math.max(heldCount, 0)
     const use = Math.min(own, need)
     const list = recipes[key]
     if (need > use && list && list.length > 1 && list.some(usable)) choices.push(key)
@@ -225,11 +235,11 @@ export function expand(
     }
   }
   // Once all demands have been pooled, walk back from missing materials to every parent.
-  const blocked = new Set(base.keys())
+  const blocked = new Set([...base.keys(), ...unknown])
   for (const key of order.reverse()) {
     if (made.has(key) && recipeOf(key)?.ingredients.some((i) => i.amount > 0 && blocked.has(i.key))) {
       blocked.add(key)
     }
   }
-  return { base, total, made, blocked, choices }
+  return { base, total, made, blocked, choices, demand, unknown }
 }

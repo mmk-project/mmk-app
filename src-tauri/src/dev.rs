@@ -11,7 +11,23 @@ use tauri::{AppHandle, Manager};
 
 /// A recording to play in place of capturing, at a speed, for measuring and testing: from
 /// `MMK_REPLAY=<file.pcap>[,<speed>]` when starting, or `dev_replay` (which the `replay_enabled` setting allows).
-static REPLAY: Mutex<Option<(PathBuf, f64)>> = Mutex::new(None);
+struct Playback {
+    path: PathBuf,
+    speed: f64,
+    startup: Option<tokio::sync::oneshot::Sender<bool>>,
+}
+static REPLAY: Mutex<Option<Playback>> = Mutex::new(None);
+
+pub(crate) fn take_startup(
+    path: &std::path::Path,
+    speed: f64,
+) -> Option<tokio::sync::oneshot::Sender<bool>> {
+    let mut current = REPLAY.lock();
+    let requested = current
+        .as_mut()
+        .filter(|p| p.path == path && p.speed == speed)?;
+    requested.startup.take()
+}
 
 /// Settings and data of their own for a run started with `MMK_DATA_DIR=<dir>`, so trying things out
 /// (replays above all) leaves the real ones alone. Replays need it.
@@ -43,7 +59,7 @@ pub(crate) fn cache_dir(app: &AppHandle, data_dir: &std::path::Path) -> PathBuf 
 }
 
 pub(crate) fn replay() -> Option<(PathBuf, f64)> {
-    REPLAY.lock().clone()
+    REPLAY.lock().as_ref().map(|p| (p.path.clone(), p.speed))
 }
 
 /// Play `path` at `speed` times its pace in place of capturing, or capture again (no `path`).
@@ -52,26 +68,93 @@ pub(crate) async fn dev_replay(
     app: AppHandle,
     path: Option<String>,
     speed: Option<f64>,
-) -> Result<(), Msg> {
-    if path.as_deref().is_some_and(|p| !p.is_empty()) {
-        if !app.state::<App>().config.lock().replay_allowed() {
-            return Err(Msg::key("err.dev.replayOff"));
-        }
-        if dev_data_dir().is_none() {
-            return Err(Msg::key("err.dev.replayNeedsDir"));
-        }
-    }
-    *REPLAY.lock() = path
-        .filter(|p| !p.is_empty())
-        .map(|p| (PathBuf::from(p), speed.unwrap_or(1.0)));
-    let a = app.clone();
+    ticket: crate::commands::Ticket,
+) -> Result<crate::commands::CommandReply, Msg> {
+    use crate::commands::{CommandKind, command_once};
     tauri::async_runtime::spawn_blocking(move || {
-        // Another source: started again even if a start running now starts the one before.
-        restart_capture(&a)
+        let state = app.state::<App>();
+        let kind = CommandKind::Replay;
+        command_once(&state.commands[kind as usize], kind, ticket, |record| {
+            let settings = state.settings.lock();
+            if settings.iter().any(|log| {
+                log.expected.is_some()
+                    && log
+                        .record
+                        .as_ref()
+                        .is_some_and(|r| r.restart_kind == "capture" && r.restart == "unknown")
+            }) {
+                record.rejected = true;
+                return;
+            }
+            let speed = speed.unwrap_or(1.);
+            if let Some(p) = &path {
+                let allowed = state.config.lock().replay_allowed();
+                if !allowed
+                    || dev_data_dir().is_none()
+                    || ![1., 2., 4., 8., 16.].contains(&speed)
+                    || !dev_recordings(app.clone(), app.state())
+                        .recordings
+                        .iter()
+                        .any(|r| &r.path == p)
+                {
+                    record.rejected = true;
+                    return;
+                }
+            } else if replay().is_none() {
+                record.rejected = true;
+                return;
+            }
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let stopping = path.is_none();
+            *REPLAY.lock() = path.map(|p| Playback {
+                path: PathBuf::from(p),
+                speed,
+                startup: Some(tx),
+            });
+            record.applied = true;
+            record.restart_kind = if stopping { "live" } else { "replay" }.into();
+            // A queued start returns false too. For playback, wait for the recording to
+            // open and the tracker to connect, even if another caller runs that turn.
+            let result = if stopping {
+                // As for a settings restart, wait for a queued adapter probe before
+                // waiting for the real device-start acknowledgement.
+                state.engine.stop();
+                // Subscribe before advancing the generation the game watcher can start.
+                let ack = state.engine.observe_start(&state.config.lock());
+                state.starter.changed();
+                let (probe, launch) = tokio::sync::oneshot::channel();
+                let start = crate::capture::start_observed(&app, probe);
+                drop(settings);
+                match start {
+                    Err(_) => crate::config::Restart::Failed,
+                    Ok(_) => match launch.blocking_recv() {
+                        Ok(false) => crate::config::Restart::NoLaunch,
+                        Ok(true) => ack
+                            .blocking_recv()
+                            .map(Into::into)
+                            .unwrap_or(crate::config::Restart::Pending),
+                        Err(_) => crate::config::Restart::Pending,
+                    },
+                }
+            } else {
+                let start = restart_capture(&app);
+                drop(settings);
+                match start {
+                    Err(_) => crate::config::Restart::Failed,
+                    Ok(_) => rx
+                        .blocking_recv()
+                        .map(Into::into)
+                        .unwrap_or(crate::config::Restart::Pending),
+                }
+            };
+            if !stopping && matches!(result, crate::config::Restart::Failed) {
+                REPLAY.lock().take();
+            }
+            record.restart = result.status().into();
+        })
     })
     .await
-    .map_err(Msg::text)?
-    .map(|_| ())
+    .map_err(Msg::text)
 }
 
 /// A recording, for replaying.
@@ -150,7 +233,11 @@ pub(crate) fn replay_from_env() {
                 Some((p, s)) => (p, s.trim().parse().unwrap_or(1.0)),
                 None => (v.as_str(), 1.0),
             };
-            *REPLAY.lock() = Some((PathBuf::from(path), speed));
+            *REPLAY.lock() = Some(Playback {
+                path: PathBuf::from(path),
+                speed,
+                startup: None,
+            });
         } else {
             log::warn(format_args!(
                 "replay: MMK_REPLAY ignored without MMK_DATA_DIR"

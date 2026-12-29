@@ -62,13 +62,12 @@ unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> i32 {
 pub struct Look {
     /// Its client area; none when it is not running, hidden or minimized.
     pub rect: Option<Rect>,
-    /// What the user has in front is the game: not another program's window, and not one of this app's own (its main
-    /// window in front hides the panels too).
+    /// A game process owns the foreground window.
     pub front: bool,
 }
 
 impl Look {
-    /// A window that shows the game's view (the minimap, the lists) is worth showing only while the game is in front.
+    /// The game has a visible client area and is in front.
     pub fn shows_game(&self) -> bool {
         self.rect.is_some() && self.front
     }
@@ -98,9 +97,7 @@ pub fn look() -> Look {
     }
 }
 
-/// The foreground window (its process) is one of the game's. This app's own windows do not count: with its main window
-/// in front the panels stay hidden. Clicking a panel does not take the game out of front, since the window the panels
-/// are on never takes focus (`focusable(false)`, overlay.rs).
+/// Clicking a panel leaves the game in front because the overlay never takes focus.
 fn game_in_front(front_pid: u32, game: &[u32]) -> bool {
     front_pid != 0 && game.contains(&front_pid)
 }

@@ -57,18 +57,18 @@ mod tests {
         assert_eq!(
             text(
                 Language::En,
-                "notice.duration.hm",
-                &[("h", "1"), ("m", "30")]
+                "notice.endsIn.body",
+                &[("who", "A"), ("when", "01:30:00")]
             ),
-            "1 h 30 min"
+            "A: ends in 01:30:00"
         );
         assert_eq!(
             text(
                 Language::Ja,
-                "notice.duration.hm",
-                &[("h", "1"), ("m", "30")]
+                "notice.endsIn.body",
+                &[("who", "A"), ("when", "01:30:00")]
             ),
-            "1時間30分"
+            "A：01:30:00後に期限"
         );
         assert_eq!(text(Language::ZhTw, "tray.quit", &[]), "結束");
     }

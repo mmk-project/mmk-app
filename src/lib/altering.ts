@@ -129,12 +129,3 @@ const order = (f: AlterStation) => {
 
 /** Whole percent, as the game shows it: 100 only once done. */
 export const percent = (w: WorkRow) => (w.done ? 100 : Math.min(99, Math.floor(w.progress * 100)))
-
-/** Seconds as `h:mm:ss` (hours past a day keep counting). */
-export function clock(s: number): string {
-  const t = Math.max(0, Math.ceil(s))
-  const h = Math.floor(t / 3600)
-  const m = Math.floor((t % 3600) / 60)
-  const sec = t % 60
-  return `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
-}

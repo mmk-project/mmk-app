@@ -1,6 +1,6 @@
 // Plays recorded views through the stream the app makes (meter/src/feed.rs `Feed`, run as the mmk-meter example
 // `feed`, so this needs cargo) and a `Receiver`, and checks that every view the receiver ends up with is the one
-// sent. The views: the frames of the fights in e2e/fixtures (always there), and local recordings where there are
+// sent. The views: the frames of the fights in tests/e2e/fixtures (always there), and local recordings where there are
 // any (src/dev/views.jsonl, and every .jsonl in the folder MMK_VIEWS names). Besides every update arriving,
 // updates are dropped at random (as a slow web client's are), and the receiver starts over at random (a page
 // reconnecting or opened mid-fight), fetching the whole view each time it has to, a few updates late.
@@ -85,7 +85,7 @@ function play(views: MeterView[], updates: Tail[], o: { drop: number; restart: n
   return { wrong, fetches }
 }
 
-const FIXTURES = 'e2e/fixtures'
+const FIXTURES = 'tests/e2e/fixtures'
 const files = [
   ...readdirSync(FIXTURES)
     .filter((n) => /^\d+\.json$/.test(n))
@@ -98,7 +98,7 @@ const files = [
     : []),
 ].filter((p) => existsSync(p))
 
-/** A fixture's frames (e2e/fixtures: `frames[].view`), or a recording's lines (`meter`). */
+/** A fixture's frames (tests/e2e/fixtures: `frames[].view`), or a recording's lines (`meter`). */
 function read(file: string): MeterView[] {
   const text = readFileSync(file, 'utf8')
   const views: MeterView[] = file.endsWith('.jsonl')

@@ -17,75 +17,60 @@ if (!base) {
 /** What each spec opens: the pages it renders. Every spec also renders the app's frame (main.ts and what it
  * imports up front). A new spec goes here; one missing is an error. */
 const SPECS = {
-  'e2e/meter.spec.ts': ['src/views/MeterPage.vue'],
-  'e2e/live.spec.ts': ['src/views/MeterPage.vue'],
-  'e2e/profile.spec.ts': ['src/views/MeterPage.vue'],
-  'e2e/analysis.spec.ts': ['src/views/MeterPage.vue', 'src/views/AnalysisPage.vue'],
-  'e2e/hit-receipt-gaps.spec.ts': ['src/views/MeterPage.vue', 'src/views/AnalysisPage.vue'],
-  'e2e/i18n.spec.ts': ['src/views/MeterPage.vue', 'src/views/ViewerSettingsPage.vue'],
-  'e2e/personal-only.spec.ts': ['src/views/MeterPage.vue', 'src/views/AnalysisPage.vue'],
-  'e2e/progress.spec.ts': ['src/views/MeterPage.vue', 'src/views/ProgressPage.vue'],
-  'e2e/quests.spec.ts': ['src/views/MeterPage.vue', 'src/views/QuestsPage.vue'],
-  'e2e/shops.spec.ts': ['src/views/MeterPage.vue', 'src/views/BarterPage.vue'],
-  'e2e/waiting.spec.ts': [
+  'tests/e2e/meter.spec.ts': ['src/views/MeterPage.vue', 'src/views/AnalysisPage.vue'],
+  'tests/e2e/profile.spec.ts': ['src/views/MeterPage.vue'],
+  'tests/e2e/analysis.spec.ts': ['src/views/MeterPage.vue', 'src/views/AnalysisPage.vue'],
+  'tests/e2e/i18n.spec.ts': [
     'src/views/MeterPage.vue',
     'src/views/AnalysisPage.vue',
-    'src/views/AlteringPage.vue',
     'src/views/ItemsPage.vue',
+    'src/views/BarterPage.vue',
     'src/views/ProgressPage.vue',
     'src/views/QuestsPage.vue',
-    'src/views/BarterPage.vue',
-    'src/views/SettingsPage.vue',
-    'src/views/CharacterPage.vue',
-  ],
-  'e2e/altering.spec.ts': ['src/views/MeterPage.vue', 'src/views/AlteringPage.vue'],
-  'e2e/guild-chat.spec.ts': ['src/views/MeterPage.vue', 'src/views/GuildChatPage.vue'],
-  'e2e/overlay.spec.ts': ['src/overlay/OverlayApp.vue'],
-  'e2e/minimap.spec.ts': ['src/overlay/MinimapApp.vue'],
-  'e2e/meter-overlay.spec.ts': ['src/overlay/MeterApp.vue'],
-  'e2e/altering-overlay.spec.ts': ['src/overlay/AlteringApp.vue'],
-  'e2e/page-meta.spec.ts': [
-    'src/views/MeterPage.vue',
-    'src/views/ProgressPage.vue',
-    'src/views/AlteringPage.vue',
     'src/views/GuildChatPage.vue',
+    'src/views/AlteringPage.vue',
   ],
-  'e2e/tab-swipe.spec.ts': [
-    'src/views/MeterPage.vue',
+  'tests/e2e/progress.spec.ts': ['src/views/QuestsPage.vue', 'src/views/MeterPage.vue', 'src/views/ProgressPage.vue'],
+  'tests/e2e/quests.spec.ts': ['src/views/MeterPage.vue', 'src/views/QuestsPage.vue'],
+  'tests/e2e/shops.spec.ts': ['src/views/MeterPage.vue', 'src/views/BarterPage.vue', 'src/views/ItemsPage.vue'],
+  'tests/e2e/altering.spec.ts': [
     'src/views/ProgressPage.vue',
-    'src/views/AnalysisPage.vue',
-    'src/views/SettingsPage.vue',
-    'src/views/ViewerSettingsPage.vue',
+    'src/views/ItemsPage.vue',
+    'src/views/QuestsPage.vue',
+    'src/views/AlteringPage.vue',
   ],
-  'e2e/character.spec.ts': ['src/views/MeterPage.vue', 'src/views/CharacterPage.vue'],
-  'e2e/items.spec.ts': ['src/views/MeterPage.vue', 'src/views/ItemsPage.vue'],
-  'e2e/settings.spec.ts': ['src/views/MeterPage.vue', 'src/views/SettingsPage.vue'],
-  'e2e/about.spec.ts': ['src/views/MeterPage.vue', 'src/views/ViewerSettingsPage.vue', 'src/views/SettingsPage.vue'],
-  'e2e/viewer-host-settings.spec.ts': [
+  'tests/e2e/guild-chat.spec.ts': ['src/views/MeterPage.vue', 'src/views/GuildChatPage.vue'],
+  'tests/e2e/overlay.spec.ts': ['src/overlay/StageApp.vue'],
+  'tests/e2e/minimap.spec.ts': ['src/overlay/StageApp.vue'],
+  'tests/e2e/meter-overlay.spec.ts': ['src/overlay/StageApp.vue'],
+  'tests/e2e/altering-overlay.spec.ts': ['src/overlay/StageApp.vue'],
+  'tests/e2e/items.spec.ts': ['src/views/MeterPage.vue', 'src/views/ItemsPage.vue', 'src/views/BarterPage.vue'],
+  'tests/e2e/settings.spec.ts': [
+    'src/views/ProgressPage.vue',
     'src/views/MeterPage.vue',
-    'src/views/ViewerSettingsPage.vue',
-    'src/views/SettingsPage.vue',
+    'src/components/SettingsDialog.vue',
   ],
-  'e2e/viewer-settings.spec.ts': ['src/views/MeterPage.vue', 'src/views/ViewerSettingsPage.vue'],
-  'e2e/notify.spec.ts': ['src/views/MeterPage.vue', 'src/views/SettingsPage.vue', 'src/views/ViewerSettingsPage.vue'],
-  'e2e/push.spec.ts': ['src/views/SettingsPage.vue', 'src/views/ViewerSettingsPage.vue', 'src/lib/push.ts', 'public/sw.js'],
-  'e2e/zoom.spec.ts': ['src/views/MeterPage.vue', 'src/views/CharacterPage.vue'],
-  'e2e/smoothing.spec.ts': ['src/views/MeterPage.vue', 'src/views/ViewerSettingsPage.vue'],
-  'e2e/left-out.spec.ts': ['src/views/MeterPage.vue', 'src/views/AnalysisPage.vue'],
+  'tests/e2e/about.spec.ts': ['src/views/MeterPage.vue', 'src/components/SettingsDialog.vue'],
+  'tests/e2e/viewer-host-settings.spec.ts': ['src/views/MeterPage.vue', 'src/components/SettingsDialog.vue'],
+  'tests/e2e/viewer-settings.spec.ts': ['src/views/MeterPage.vue', 'src/components/SettingsDialog.vue'],
+  'tests/e2e/notify.spec.ts': ['src/views/MeterPage.vue', 'src/components/SettingsDialog.vue'],
+  'tests/e2e/push.spec.ts': ['src/components/SettingsDialog.vue', 'src/lib/push.ts', 'src/public/sw.js'],
+  'tests/e2e/zoom.spec.ts': ['src/views/MeterPage.vue', 'src/views/ItemsPage.vue'],
 }
 /** Changes to these reach every page, or the tests themselves: all specs run. UnoCSS makes one style sheet out of
  * every file's classes, but a class only adds its own rule, so a component's classes reach no other page; its
  * config (shortcuts, theme) reaches them all. */
 const ALL = [
   /^package(-lock)?\.json$/,
-  /^(vite|uno|playwright)\.config\.ts$/,
+  /^config\//,
   /^tsconfig.*\.json$/,
   /^index\.html$/,
-  /^public\//,
+  /^src\/public\//,
   /^src\/assets\//,
   // The browser fixtures load only in development and are absent from the production module graph.
   /^src\/dev\//,
-  /^e2e\/((lib|text|processing|warm-up)\.ts|fixtures\/|fonts\/)/,
+  /^src\/components\//,
+  /^tests\/e2e\/((lib|processing|warm-up)\.ts|fixtures\/|fonts\/)/,
   /^tools\/affected-e2e\.mjs$/,
   /^\.github\/workflows\//,
 ]
@@ -94,7 +79,7 @@ const changed = execFileSync('git', ['diff', '--name-only', `${base}...HEAD`], {
   .split('\n')
   .filter(Boolean)
 const specs = Object.keys(SPECS)
-const onDisk = execFileSync('git', ['ls-files', 'e2e/*.spec.ts'], { cwd: root, encoding: 'utf8' })
+const onDisk = execFileSync('git', ['ls-files', 'tests/e2e/*.spec.ts'], { cwd: root, encoding: 'utf8' })
   .split('\n')
   .filter(Boolean)
 const unlisted = onDisk.filter((f) => !specs.includes(f))
@@ -112,6 +97,7 @@ const graph = new Map()
 const rel = (id) => relative(root, id.replace(/\?.*$/, '').replace(/^\0/, '')).replaceAll('\\', '/')
 await build({
   root,
+  configFile: resolve(root, 'config/vite.config.ts'),
   logLevel: 'silent',
   build: { write: false, sourcemap: false },
   plugins: [

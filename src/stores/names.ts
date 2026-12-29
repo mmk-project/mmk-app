@@ -5,9 +5,10 @@ import { api, iconUrl, useIconsVersion } from '@/lib/backend'
 import { effectIcon as iconOfEffect } from '@/lib/effectIcon'
 import { setGameTerms } from '@/lib/gameTerms'
 import { t } from '@/lib/i18n'
-import { EXTRA_SKILL, type ActorView, type GameNames, type Standing } from '@/types'
+import { EXTRA_SKILL, type ActorView, type CombatantId, type GameNames, type Standing } from '@/types'
 
 const EMPTY: GameNames = {
+  inventoryCatalog: { entries: {}, categories: [] },
   skills: {},
   monsters: {},
   bossMonsters: [],
@@ -38,8 +39,6 @@ const EMPTY: GameNames = {
   npcs: {},
   placeSpots: {},
   barterShops: [],
-  equipment: {},
-  equipmentIcons: {},
   items: {},
   moneys: {},
   socketables: {},
@@ -68,7 +67,7 @@ export const useNamesStore = defineStore('names', () => {
   /** Item icons drawn in grey with no dye though dyeable (their colours are not known), by icon name. */
   const dyeUnknown = shallowRef(new Set<string>())
 
-  /** Icon URLs that did not load, kept from being asked for on every tile and page (`IconOrSlot`), but not for good:
+  /** Icon URLs that did not load, kept from being asked for on every tile and page, but not for good:
    * the client may have none, or the network may have dropped for a moment. One is asked for again after a wait that
    * doubles with each failure in a row (ICON_RETRY_MS, up to ICON_RETRY_MAX_MS); one that loads starts over. */
   const brokenIcons = shallowRef(new Set<string>())
@@ -128,7 +127,7 @@ export const useNamesStore = defineStore('names', () => {
   const actorName = (a: ActorView) =>
     a.name || companionName(a.companion) || petName(a) || monsterName(a.npc) || t('common.actorLabel', { id: a.id })
   /** A target hit (`ActorView.targets`): its monster's name, else its id with the word for one. */
-  const targetName = (id: number, kind: number | null | undefined) =>
+  const targetName = (id: CombatantId, kind: number | null | undefined) =>
     monsterName(kind) || t('common.actorLabel', { id })
   const zoneName = (key: number | null | undefined) => (key != null ? names.value.zones[key] || undefined : undefined)
   const skillName = (id: number) =>

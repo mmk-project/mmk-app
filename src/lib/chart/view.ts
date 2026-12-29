@@ -2,7 +2,6 @@
 // The analysis page's charts share one view (all of the fight, or a part zoomed into), so the hits and the skill uses
 // show the stretch zoomed into on the DPS chart. The meter's DPS chart keeps a second at a fixed width and follows the
 // fight (stores/chartView.ts): its view can be wider than the fight so far.
-import { watch } from 'vue'
 
 /** Seconds at the left and right edge. */
 export type TimeView = readonly [number, number]
@@ -85,19 +84,5 @@ export function timeAxis(v: TimeView | null, end: number, left: number, right: n
     T: (x: number) => a + ((x - left) / w) * span,
     /** Seconds per px. */
     perPx: span / w,
-  }
-}
-
-/** The view as a chart sees it while a gesture runs: what it last asked for shows at once, though the page passes it
- * back only when it next updates (a pinch asks many times in between). */
-export function useLocalView<V = TimeView>(get: () => V | null, set: (v: V | null) => void) {
-  let mine: { v: V | null } | null = null
-  watch(get, () => (mine = null))
-  return {
-    get: () => (mine ? mine.v : get()),
-    set(v: V | null) {
-      mine = { v }
-      set(v)
-    },
   }
 }

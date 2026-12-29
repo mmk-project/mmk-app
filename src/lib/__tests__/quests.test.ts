@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { questLog, questProgress } from '@/lib/quests'
+import { questLog } from '@/lib/quests'
 import type { ArbeitBoard, ArbeitRow, QuestRow } from '@/types'
 
 // Quests as the app works them out (src-tauri/src/rules.rs, where the rules are tested).
@@ -33,6 +33,7 @@ describe('questLog', () => {
     ])!
     expect(log.map((g) => g.key)).toEqual(['accepted', 'open', 'done'])
     expect(log[0]!.rows.map((r) => r.instance)).toEqual([3, 2])
+    expect(log[0]!.rows[0]!.source).toMatchObject({ instance: 3, kind: 'main' })
   })
 
   it('knows none told, and an empty log', () => {
@@ -64,7 +65,7 @@ describe('questLog', () => {
     expect(ids('open')).toEqual([3])
   })
 
-  it('counts the progress of its objectives', () => {
+  it('keeps the expiry flag and objective text and completion state', () => {
     const [g] = questLog([
       quest({
         expired: true,
@@ -82,7 +83,6 @@ describe('questLog', () => {
       ['乙', false],
       ['丙', false],
     ])
-    expect(questProgress(r)).toBe(0.5)
   })
 })
 
@@ -123,6 +123,9 @@ describe('arbeitLog by distance', () => {
     const order = g.flatMap((x) => x.rows.map((r) => r.quest))
     expect(order).toEqual([4, 3, 1, 2])
     expect(g[0]!.rows[1]!.far).toBe('約 50m')
+    expect(g[0]!.rows[1]!.distance).toBe(50)
+    expect(g[0]!.rows[1]!.source).toBe(rows[2])
+    expect(g[0]!.rows[2]!.distance).toBeUndefined()
     expect(g[0]!.rows[1]!.sub).not.toMatch(/\dm/)
     expect(g[0]!.rows[2]!.far).toBe('')
   })

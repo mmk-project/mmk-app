@@ -2,10 +2,10 @@
 import { defineStore } from 'pinia'
 import { ref, shallowRef, watch } from 'vue'
 import { api, listen, readOnly } from '@/lib/backend'
-import { setGameRegion, setLangPref } from '@/lib/i18n'
-import type { Config, Status } from '@/types'
+import { lang, setGameRegion, setLangPref } from '@/lib/i18n'
+import type { Config, Prefs, Status } from '@/types'
 import { report } from '@/lib/report'
-import { changed } from '@/lib/changed'
+import { settingsText } from '@/components/settingsText'
 
 /** The engine's status; only its state until the app first sends one, or when the app cannot be reached. */
 export type ShownStatus = Partial<Status> & Pick<Status, 'state'>
@@ -31,14 +31,22 @@ export const useAppStore = defineStore('app', () => {
 
   /** Save the settings of `next` that differ from `base`, the settings the form was filled from: only those are sent,
    * so what another page changed meanwhile stays. The app starts capture again when it has to. */
-  async function saveConfig(next: Config, base: Config | null) {
-    config.value = await api.setConfig(changed(base, next))
+  async function saveConfig(
+    next: Partial<Config>,
+    base: Config,
+    display?: Prefs,
+    prefs?: Partial<Prefs>,
+    risks: string[] = [],
+  ) {
+    const reply = await api.setConfig(next, base, display, prefs, risks)
+    config.value = await api.getConfig()
+    if (reply.outcome !== 'ok') throw settingsText(lang.value)[reply.outcome]
   }
 
   /** The app's language, kept at once (the settings page's form holds the rest until saved). */
   async function setLanguage(language: Config['language']) {
     if (!config.value || config.value.language === language) return
-    config.value = await api.setConfig({ language })
+    await saveConfig({ language }, config.value)
   }
 
   return { status, config, admin, saveConfig, setLanguage }

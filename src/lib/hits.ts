@@ -1,6 +1,5 @@
-// Why one hit did what it did: what was on its target and on whoever made it then, and what came just before
-// it. Plain functions of a fight's hit log (backend `fight_hits`).
-import type { EffectSpan, HitLog, HitView } from '@/types'
+// Plain functions of a fight's hit log (backend `fight_hits`).
+import type { CombatantId, EffectSpan, HitLog, HitView } from '@/types'
 
 /** A saved log uses final ids. Undo later handovers to match the roster at the cursor. */
 export function hitsAt(log: HitLog, at: number): HitLog {
@@ -17,11 +16,6 @@ export function hitsAt(log: HitLog, at: number): HitLog {
   }
   return { ...log, hits }
 }
-
-/** Seconds before a hit looked at. */
-export const BEFORE_SECS = 5
-/** Most of what came before a hit listed. */
-export const CHAIN_MOST = 12
 
 /** Effects of one name on someone at a hit (several put on by several, say). */
 export interface EffectAt {
@@ -49,7 +43,7 @@ export function stacksAt(e: EffectSpan, seq: number): number {
 
 /** Effects on `entity` when `hit` came (on before it, not yet off), one per name: ours first, then by stacks. All of
  * them, also the ones whose icon the game hides: that flag is about the icon only. */
-export function effectsAt(log: HitLog, entity: number, hit: HitView, mine: Set<number>, nameOf: (key: number) => string): EffectAt[] {
+export function effectsAt(log: HitLog, entity: CombatantId, hit: HitView, mine: ReadonlySet<CombatantId>, nameOf: (key: number) => string): EffectAt[] {
   const by = new Map<string, EffectAt>()
   for (const e of log.effects) {
     if (e.entity !== entity || (e.fromSeq >= hit.seq && !e.before) || (e.toSeq !== null && e.toSeq <= hit.seq)) continue
@@ -69,20 +63,6 @@ export function effectsAt(log: HitLog, entity: number, hit: HitView, mine: Set<n
     g.endedBy ||= endedBy
   }
   return [...by.values()].sort((a, b) => Number(b.mine) - Number(a.mine) || b.stacks - a.stacks || a.name.localeCompare(b.name))
-}
-
-/** One thing before a hit: a hit of `who` (on any target) or one of their skill uses. */
-export type ChainItem = { dt: number; hit: HitView; use?: undefined } | { dt: number; use: string; hit?: undefined }
-
-/** What `who` did within BEFORE_SECS before `hit`, latest last: hits and (from `uses`) skill uses. */
-export function chainBefore(log: HitLog, hit: HitView, uses: { t: number; name: string }[]): ChainItem[] {
-  const from = hit.t - BEFORE_SECS
-  const out: ChainItem[] = []
-  for (const h of log.hits) if (h.seq < hit.seq && h.t >= from && h.t <= hit.t) out.push({ dt: h.t - hit.t, hit: h })
-  for (const u of uses) if (u.t >= from && u.t <= hit.t) out.push({ dt: u.t - hit.t, use: u.name })
-  // Uses before the hits at the same time (a use comes first).
-  out.sort((a, b) => a.dt - b.dt || (a.use ? -1 : 0) - (b.use ? -1 : 0))
-  return out.slice(-CHAIN_MOST)
 }
 
 /** The biggest hit, or null with none. */
@@ -109,7 +89,7 @@ const ALIVE_AFTER = 0.3
  * stacks is put down to our last hit on the target before it (the game raises them right after the hit); those used
  * up are taken oldest first.
  */
-export function conversionsOf(log: HitLog, hit: HitView, mine: Set<number>): Conversion[] {
+export function conversionsOf(log: HitLog, hit: HitView, mine: ReadonlySet<CombatantId>): Conversion[] {
   const onTarget = log.hits.filter((h) => h.dst === hit.dst)
   const before = (seq: number) => {
     let last: HitView | null = null
@@ -166,7 +146,7 @@ export function conversionsOf(log: HitLog, hit: HitView, mine: Set<number>): Con
 }
 
 /** Every hit's conversions (by its `seq`), and for each hit that put on stacks used up later, where they went. */
-export function conversionMap(log: HitLog, mine: Set<number>) {
+export function conversionMap(log: HitLog, mine: ReadonlySet<CombatantId>) {
   const of = new Map<number, Conversion[]>()
   const into = new Map<number, { hit: HitView; key: number; stacks: number }[]>()
   if (!log.hasEffects) return { of, into }
