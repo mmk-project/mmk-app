@@ -428,6 +428,8 @@ it('isolates viewer preferences, refreshes unknown push status and only queries 
   const { DEFAULT_CONFIG } = await import('@/types')
   const here = new URL('https://pc/')
   vi.stubGlobal('location', here)
+  // VueUse checks whether this test's storage adapter is a native Storage instance.
+  vi.stubGlobal('Storage', class Storage {})
   vi.stubGlobal('localStorage', {
     getItem: (k: string) => (k === 'mmk.deviceId' ? 'device' : null),
     setItem: (name: string) => storageWrites.push(name),
