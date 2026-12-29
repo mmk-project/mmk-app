@@ -52,7 +52,11 @@ export function nameHue(name: string): number {
 /** Lines heard live joined onto those shown: ones already shown (by number) are left out. */
 export function join(shown: readonly ChatLine[], heard: readonly ChatLine[]): ChatLine[] {
   const have = new Set(shown.map((l) => l.id))
-  const add = heard.filter((l) => !have.has(l.id))
+  const add = heard.filter((l) => {
+    if (have.has(l.id)) return false
+    have.add(l.id)
+    return true
+  })
   return add.length ? [...shown, ...add] : (shown as ChatLine[])
 }
 

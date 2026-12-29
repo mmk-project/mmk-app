@@ -18,6 +18,7 @@ mod migrate;
 
 use crate::fs::Lock;
 use crate::msg::Msg;
+use mmk_meter::entity::OnDisk;
 use mmk_meter::record::{self, CODEC_VERSION, Out, RULES_VERSION};
 use mmk_meter::view::{self, FightSummary, MeterView, TimelineDetail, unix_now};
 use mmk_meter::{Fights, TICK};
@@ -27,7 +28,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -179,7 +180,7 @@ fn block(events: &[u8], count: u32, zlib: bool) -> Vec<u8> {
 }
 
 fn trailer(summary: &FightSummary, count: u32) -> Vec<u8> {
-    let json = serde_json::to_vec(summary).expect("summary");
+    let json = serde_json::to_vec(&OnDisk(summary)).expect("summary");
     let mut b = vec![];
     put_u32(&mut b, TRAILER);
     put_u32(&mut b, json.len() as u32);
@@ -426,15 +427,53 @@ enum Step {
     },
 }
 
+/// Scope is for the open history only. Never persist it or send an account key.
+#[derive(Clone, Serialize)]
+pub struct HistoryRow {
+    pub scope: String,
+    #[serde(flatten)]
+    pub summary: FightSummary,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct FightKey {
+    pub id: u32,
+    pub start: f64,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteReport {
+    pub removed: Vec<u32>,
+    pub failed: Vec<u32>,
+    pub index_saved: bool,
+}
+
+enum Removal {
+    Confirmed(Vec<FightKey>),
+    Expired(f64),
+    Discard(Vec<u32>),
+}
+
 /// Work for the writing thread, done in order. All of a fight's file work goes through it, so what is recorded is
 /// taken under `live` and reaches the disk after, with nothing locked (E21), in the order it was taken.
 enum Job {
     /// Start a fight's `.part` file with its header; it stays open for [`Job::Append`].
-    Open { part: PathBuf, header: Vec<u8> },
+    Open {
+        part: PathBuf,
+        header: Vec<u8>,
+    },
     /// Append a block of events to a `.part` file opened before (none if it could not be: logged then).
-    Append { part: PathBuf, block: Vec<u8> },
+    Append {
+        part: PathBuf,
+        block: Vec<u8>,
+    },
     /// Close a `.part` file and remove it: the fight is not kept.
-    Drop { part: PathBuf },
+    Drop {
+        part: PathBuf,
+    },
     /// Write a fight's file; then close and remove its `.part` file, if given.
     Write {
         meta: Meta,
@@ -450,11 +489,14 @@ enum Job {
         name: String,
         job: Option<u32>,
     },
+    Remove(Removal, mpsc::Sender<DeleteReport>),
     /// Tell when everything before is done.
     Barrier(mpsc::Sender<()>),
 }
 
 pub struct History {
+    pub scope: String,
+    retry_index: AtomicBool,
     dir: PathBuf,
     /// The service its fights are of (`Meta::region`).
     region: String,
@@ -462,7 +504,7 @@ pub struct History {
     keep_days: AtomicU32,
     /// The fight read last: a fight's view and its per-skill timeline are asked for one after the other.
     last: Lock<Option<(u32, Arc<Fight>)>>,
-    /// Fights deleted this run: a save of one still being written is dropped. Locked after `saved`.
+    /// Fights deleted or discarded this run. Locked after `saved`.
     deleted: Lock<HashSet<u32>>,
     /// Fights being recorded, by id.
     live: Lock<HashMap<u32, LiveRecord>>,
@@ -517,6 +559,8 @@ impl History {
         saved.sort_by(|a, b| a.summary.start.total_cmp(&b.summary.start));
         let (tx, rx) = mpsc::channel();
         let h = Arc::new(Self {
+            scope: crate::tracking::generation().to_string(),
+            retry_index: AtomicBool::new(false),
             index: crate::fs::Writer::new(dir.join(INDEX)),
             dir,
             region: region.into(),
@@ -547,6 +591,9 @@ impl History {
             h.keep_index(taken);
         }
         h.prune();
+        // No writes from this run can be pending before open returns. The first new
+        // fight may reuse a number freed by startup pruning (see next_id).
+        h.deleted.lock().clear();
         if h.saved.lock().iter().any(|s| s.rules != RULES_VERSION) {
             let h = h.clone();
             std::thread::spawn(move || h.recount());
@@ -681,9 +728,9 @@ impl History {
         self.saved.lock()
     }
 
-    pub fn set_keep_days(&self, days: u32) {
+    pub fn set_keep_days(&self, days: u32) -> DeleteReport {
         self.keep_days.store(days.max(1), Ordering::Relaxed);
-        self.prune();
+        self.prune()
     }
 
     fn send(&self, job: Job) {
@@ -807,7 +854,7 @@ impl History {
         drop(live);
         if !discarded.is_empty() {
             // Also what `save_current` saved of them meanwhile, written or still to be.
-            self.delete(&discarded);
+            self.queue_removal(Removal::Discard(discarded));
         }
     }
 
@@ -923,6 +970,9 @@ impl History {
                 parts.remove(&part);
                 crate::fs::remove("history", &part, false);
             }
+            Job::Remove(removal, tx) => {
+                let _ = tx.send(self.remove_where(removal));
+            }
             Job::Barrier(tx) => {
                 let _ = tx.send(());
             }
@@ -963,6 +1013,10 @@ impl History {
         count: u32,
         summary: FightSummary,
     ) -> Result<(), Msg> {
+        // The writer also runs removals, so a delayed save cannot recreate a deleted file.
+        if self.deleted.lock().contains(&summary.id) {
+            return Ok(());
+        }
         // Only who takes part in the fight is kept (the `.part` file has everyone known when it started).
         let trimmed = record::trim(snapshot, events)
             .map_err(|e| crate::log::warn(format_args!("history: fight {}: {e}", meta.id)));
@@ -972,12 +1026,6 @@ impl History {
         // `write_atomic` makes the folder.
         crate::fs::write_atomic(&self.dir.join(&file), &data).map_err(Msg::text)?;
         let mut saved = self.saved.lock();
-        if self.deleted.lock().contains(&summary.id) {
-            // Deleted while it was being written.
-            drop(saved);
-            crate::fs::remove("history", &self.dir.join(&file), false);
-            return Ok(());
-        }
         // A file it was saved in before, under another name: deleted once nothing is locked.
         let mut replaced = None;
         if let Some(i) = saved.iter().position(|s| s.summary.id == summary.id) {
@@ -1005,8 +1053,10 @@ impl History {
         if let Some(old) = replaced {
             crate::fs::remove("history", &old, false);
         }
-        let (n, b) = taken?;
-        self.index.write(n, b).map_err(Msg::text)
+        // The record itself is durable. An index error must not leave a .part that
+        // could be recovered after this fight was deleted.
+        self.keep_index(taken);
+        Ok(())
     }
 
     fn name(&self, id: u32, name: &str, job: Option<u32>) -> Result<(), Msg> {
@@ -1035,64 +1085,146 @@ impl History {
     fn take_index(&self, saved: &[Saved]) -> Result<(u64, Vec<u8>), Msg> {
         Ok((
             self.index.ticket(),
-            serde_json::to_vec(saved).map_err(Msg::text)?,
+            serde_json::to_vec(&OnDisk(saved)).map_err(Msg::text)?,
         ))
     }
 
     /// Write what [`History::take_index`] took, with nothing locked; a failure is logged.
-    fn keep_index(&self, taken: Result<(u64, Vec<u8>), Msg>) {
-        if let Err(e) = taken.and_then(|(n, b)| self.index.write(n, b).map_err(Msg::text)) {
+    fn keep_index(&self, taken: Result<(u64, Vec<u8>), Msg>) -> bool {
+        let result = taken.and_then(|(n, b)| self.index.write(n, b).map_err(Msg::text));
+        self.retry_index.store(result.is_err(), Ordering::Relaxed);
+        if let Err(e) = result {
             crate::log::warn(format_args!("history: index: {e}"));
+            return false;
         }
+        true
     }
 
-    /// Drop fights older than the days kept.
-    fn prune(&self) {
+    pub fn index_saved(&self) -> bool {
+        !self.retry_index.load(Ordering::Relaxed)
+    }
+
+    /// Called at first profile identification, after waiting for queued writes.
+    /// A cancelled save can have a tombstone even if removal failed, so keep listed fights.
+    pub fn forget_removed(&self, fights: &mut Fights) {
+        let saved = self.saved.lock();
+        let deleted = self.deleted.lock();
+        let ids: Vec<_> = fights
+            .done
+            .iter()
+            .map(|f| f.id)
+            .filter(|id| deleted.contains(id) && !saved.iter().any(|s| s.summary.id == *id))
+            .collect();
+        fights.forget(&ids);
+    }
+
+    fn queue_removal(&self, removal: Removal) -> mpsc::Receiver<DeleteReport> {
+        let (tx, rx) = mpsc::channel();
+        self.send(Job::Remove(removal, tx));
+        rx
+    }
+
+    /// Enqueue while the caller still owns the profile. Wait only after releasing it.
+    pub fn delete_confirmed(&self, keys: Vec<FightKey>) -> mpsc::Receiver<DeleteReport> {
+        self.queue_removal(Removal::Confirmed(keys))
+    }
+
+    fn prune(&self) -> DeleteReport {
         let cutoff = unix_now() - self.keep_days.load(Ordering::Relaxed) as f64 * 86_400.0;
-        self.remove_where(|s| s.start < cutoff);
+        self.queue_removal(Removal::Expired(cutoff))
+            .recv()
+            .unwrap_or(DeleteReport {
+                removed: vec![],
+                failed: vec![],
+                index_saved: false,
+            })
     }
 
-    /// Delete the saved fights `doomed` picks; how many were.
-    fn remove_where(&self, doomed: impl Fn(&FightSummary) -> bool) -> usize {
-        let mut saved = self.saved.lock();
-        // Deleted once nothing is locked: no longer listed, nothing reads them.
-        let mut gone = vec![];
-        saved.retain(|s| {
-            let doomed = doomed(&s.summary);
-            if doomed {
-                gone.push(self.dir.join(&s.file));
+    /// Only the history writer removes files. Snapshot under the lock, do I/O unlocked, then
+    /// publish just the successes. Reads and capture can continue while the disk is busy.
+    fn remove_where(&self, removal: Removal) -> DeleteReport {
+        let mut report = DeleteReport {
+            removed: vec![],
+            failed: vec![],
+            index_saved: self.index_saved(),
+        };
+        let live = self.live.lock().keys().copied().collect::<HashSet<_>>();
+        let mut files = vec![];
+        let saved = self.saved.lock();
+        match &removal {
+            Removal::Confirmed(keys) => {
+                let by_id: HashMap<_, _> = saved.iter().map(|s| (s.summary.id, s)).collect();
+                let mut seen = HashSet::new();
+                for key in keys {
+                    if !seen.insert(key.id) {
+                        continue;
+                    }
+                    if let Some(s) = by_id.get(&key.id)
+                        && s.summary.start == key.start
+                        && !s.summary.current
+                        && !live.contains(&key.id)
+                    {
+                        files.push((key.id, self.dir.join(&s.file)));
+                    } else {
+                        report.failed.push(key.id);
+                    }
+                }
             }
-            !doomed
-        });
-        if gone.is_empty() {
-            return 0;
+            Removal::Expired(cutoff) => {
+                for s in saved
+                    .iter()
+                    .filter(|s| s.summary.start < *cutoff && !live.contains(&s.summary.id))
+                {
+                    files.push((s.summary.id, self.dir.join(&s.file)));
+                }
+            }
+            Removal::Discard(ids) => {
+                // Discard also cancels a save that has not arrived yet.
+                self.deleted.lock().extend(ids);
+                for s in saved.iter().filter(|s| ids.contains(&s.summary.id)) {
+                    files.push((s.summary.id, self.dir.join(&s.file)));
+                }
+            }
         }
-        let mut last = self.last.lock();
-        if last
-            .as_ref()
-            .is_some_and(|(id, _)| !saved.iter().any(|s| s.summary.id == *id))
-        {
-            *last = None;
-        }
-        drop(last);
-        let taken = self.take_index(&saved);
         drop(saved);
-        for f in &gone {
-            crate::fs::remove("history", f, false);
+        for (id, path) in files {
+            // A pending recovery file can bring the fight back. Leave both for recovery.
+            if matches!(path.with_extension(PART).try_exists(), Ok(false))
+                && crate::fs::remove("history", &path, false)
+            {
+                report.removed.push(id);
+            } else {
+                report.failed.push(id);
+            }
         }
-        self.keep_index(taken);
-        gone.len()
+        if !report.removed.is_empty() {
+            let removed: HashSet<_> = report.removed.iter().copied().collect();
+            let mut saved = self.saved.lock();
+            saved.retain(|s| !removed.contains(&s.summary.id));
+            self.deleted.lock().extend(&removed);
+            let mut last = self.last.lock();
+            if last.as_ref().is_some_and(|(id, _)| removed.contains(id)) {
+                *last = None;
+            }
+        }
+        if !report.removed.is_empty()
+            || (!report.index_saved
+                && matches!(removal, Removal::Confirmed(ref keys) if keys.is_empty()))
+        {
+            let taken = self.take_index(&self.saved.lock());
+            report.index_saved = self.keep_index(taken);
+        }
+        report
     }
 
-    /// Delete saved fights by id; how many were.
-    pub fn delete(&self, ids: &[u32]) -> usize {
-        {
-            // Under `saved`: a save being written either is listed already (and removed below) or
-            // sees this when it gets there.
-            let _saved = self.saved.lock();
-            self.deleted.lock().extend(ids);
-        }
-        self.remove_where(|s| ids.contains(&s.id))
+    pub fn rows(&self, live: Vec<FightSummary>) -> Vec<HistoryRow> {
+        self.summaries(live)
+            .into_iter()
+            .map(|summary| HistoryRow {
+                scope: self.scope.clone(),
+                summary,
+            })
+            .collect()
     }
 
     /// Saved fights not among `live` (this run's), then `live`, oldest first.
@@ -1148,6 +1280,11 @@ impl History {
             detail: view::timeline_detail(&e, &e.current, TICK),
             hits: e.current.hits.take().unwrap_or_default(),
         });
+        // A slow read can finish after removal invalidated this cache.
+        let saved = self.saved.lock();
+        if !saved.iter().any(|s| s.summary.id == id) {
+            return None;
+        }
         *self.last.lock() = Some((id, fight.clone()));
         Some(fight)
     }
@@ -1183,7 +1320,7 @@ impl History {
 
     /// A saved fight's numbers as plain JSON.
     pub fn export(&self, id: u32) -> Option<Vec<u8>> {
-        serde_json::to_vec(&*self.read(id)?).ok()
+        serde_json::to_vec(&OnDisk(&*self.read(id)?)).ok()
     }
 
     /// The folder the record files are in.
@@ -1371,6 +1508,39 @@ mod tests {
     }
 
     #[test]
+    fn combat_ids_stay_numeric_in_records_index_and_exports_only() {
+        let tmp = temp_dir();
+        let dir = tmp.path();
+        let h = History::open(dir.into(), 30, "tw", &crate::fs::Found::default());
+        let mut tr = tracker(&h);
+        let id = 1000000000000000004;
+        feed(
+            &h,
+            &mut tr,
+            &[
+                (t(0), Msg::Player(id, "player", None)),
+                (t(0), dmg(id, 10)),
+                (t(500_000), dmg(id, 20)),
+                (t(60_000_000), dmg(id, 5)),
+            ],
+        );
+        h.wait();
+        let record = std::fs::read(h.path(1).unwrap()).unwrap();
+        let number = format!(r#""topActor":{id}"#);
+        assert!(record.windows(number.len()).any(|w| w == number.as_bytes()));
+        let index: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(INDEX)).unwrap()).unwrap();
+        assert_eq!(index[0]["summary"]["topActor"], id);
+        let export: serde_json::Value = serde_json::from_slice(&h.export(1).unwrap()).unwrap();
+        assert_eq!(export["view"]["actors"][0]["id"], id);
+        assert_eq!(export["detail"]["actors"][0]["id"], id);
+        let rows = serde_json::to_value(h.rows(vec![])).unwrap();
+        assert_eq!(rows[0]["topActor"], id.to_string());
+        let loaded = serde_json::to_value(h.load(1, 1., 6)).unwrap();
+        assert_eq!(loaded["actors"][0]["id"], id.to_string());
+    }
+
+    #[test]
     fn saved_fights_come_back() {
         let tmp = temp_dir();
         let dir = tmp.path().to_path_buf();
@@ -1430,7 +1600,14 @@ mod tests {
             .unwrap();
         assert!(!old.exists(), "{:?}", files(&dir));
         assert!(dir.join(file_name(meta.start, 1)).exists());
-        assert_eq!(again.delete(&[1]), 1);
+        assert_eq!(
+            again
+                .queue_removal(Removal::Discard(vec![1]))
+                .recv()
+                .unwrap()
+                .removed,
+            [1]
+        );
         assert!(again.load(1, 1.0, view::TIMELINE_ACTORS).is_none());
         // The index says so too (not only the file being gone).
         let index: Vec<Saved> =
@@ -1917,8 +2094,175 @@ mod tests {
         );
         // What is tracked live is left as it was.
         assert_eq!(tracker.fights.current.id, live_id);
-        r.forget(&[1]);
+        r.forget(&dir, &[1]);
         assert!(r.view(9, &dir.join("none.mmkr"), 0.0, 1.0, 6).is_err());
+    }
+
+    #[test]
+    fn delete_report_startup_prune_allows_a_new_fight_with_the_same_number() {
+        let tmp = temp_dir();
+        let open = || History::open(tmp.path().into(), 7, "tw", &Default::default());
+        let old = open();
+        let mut tr = tracker(&old);
+        let start = t(0) - 10. * 86_400.;
+        feed(
+            &old,
+            &mut tr,
+            &[(start, dmg(1, 10)), (start + 1., dmg(1, 20))],
+        );
+        tr.finish().save(&old);
+        old.wait();
+        let expired = old.path(1).unwrap();
+        drop(old);
+        let current = open();
+        assert!(!expired.exists());
+        assert_eq!(current.next_id(), 1);
+        let mut tr = tracker(&current);
+        let now = t(0);
+        feed(
+            &current,
+            &mut tr,
+            &[(now, dmg(1, 30)), (now + 1., dmg(1, 40))],
+        );
+        tr.finish().save(&current);
+        current.wait();
+        assert!(current.path(1).is_some_and(|p| p.is_file()));
+        drop(current);
+        let reopened = open();
+        let rows = reopened.summaries(vec![]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].id, rows[0].start, rows[0].total), (1, now, 70));
+    }
+
+    #[test]
+    fn delete_report_waits_for_saves_and_only_forgets_removed_files() {
+        let tmp = temp_dir();
+        let h = History::open(tmp.path().into(), 30, "tw", &Default::default());
+        let mut tr = tracker(&h);
+        tr.fights.number_from(102);
+        let start = t(0);
+        feed(
+            &h,
+            &mut tr,
+            &[(start, dmg(1, 10)), (start + 1., dmg(1, 20))],
+        );
+        tr.finish().save(&h);
+        h.wait();
+        let first = FightKey { id: 102, start };
+        let mut second = FightKey {
+            id: 123,
+            start: start + 2.,
+        };
+        tr.fights.number_from(123);
+        feed(
+            &h,
+            &mut tr,
+            &[(second.start, dmg(1, 5)), (second.start + 1., dmg(1, 8))],
+        );
+        tr.finish().save(&h);
+        h.wait();
+        let path = h.path(123).unwrap();
+        assert!(h.load(123, 1., 1).is_some());
+        let backup = path.with_extension("backup");
+        std::fs::rename(&path, &backup).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let report = h.delete_confirmed(vec![first, second]).recv().unwrap();
+        assert_eq!(report.removed, [102]);
+        assert_eq!(report.failed, [123]);
+        assert!(report.index_saved);
+        assert!(h.load(123, 1., 1).is_some());
+        assert!(h.path(102).is_none());
+        let indexed: Vec<Saved> =
+            serde_json::from_slice(&std::fs::read(tmp.path().join(INDEX)).unwrap()).unwrap();
+        assert_eq!(indexed.len(), 1);
+        assert_eq!(indexed[0].summary.id, 123);
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(backup, &path).unwrap();
+        second.start += 1.;
+        assert_eq!(
+            h.delete_confirmed(vec![second]).recv().unwrap().failed,
+            [123]
+        );
+        assert!(path.is_file());
+        second.start -= 1.;
+        assert_eq!(
+            h.delete_confirmed(vec![second]).recv().unwrap().removed,
+            [123]
+        );
+        assert!(!path.exists());
+        assert!(h.load(123, 1., 1).is_none());
+    }
+
+    #[test]
+    fn delete_report_queued_write_and_index_only_retry() {
+        let tmp = temp_dir();
+        let h = History::open(tmp.path().into(), 30, "tw", &Default::default());
+        let mut tr = tracker(&h);
+        let start = t(0);
+        feed(
+            &h,
+            &mut tr,
+            &[(start, dmg(1, 10)), (start + 1., dmg(1, 20))],
+        );
+        // Hold publication until the deletion has definitely joined the queue.
+        let busy = h.hold();
+        tr.finish().save(&h);
+        let deleting = h.delete_confirmed(vec![FightKey { id: 1, start }]);
+        assert!(matches!(
+            deleting.try_recv(),
+            Err(mpsc::TryRecvError::Empty)
+        ));
+        drop(busy);
+        let report = deleting.recv().unwrap();
+        assert_eq!(report.removed, [1]);
+        assert!(h.path(1).is_none());
+        let stale = start - 10. * 86400.;
+        feed(
+            &h,
+            &mut tr,
+            &[(stale, dmg(1, 10)), (stale + 1., dmg(1, 20))],
+        );
+        tr.finish().save(&h);
+        h.wait();
+        let index = tmp.path().join(INDEX);
+        std::fs::remove_file(&index).unwrap();
+        std::fs::create_dir(&index).unwrap();
+        let report = h.set_keep_days(7);
+        assert_eq!(report.removed, [2]);
+        assert!(!report.index_saved);
+        assert!(h.summaries(vec![]).is_empty());
+        std::fs::remove_dir(&index).unwrap();
+        let retry = h.delete_confirmed(vec![]).recv().unwrap();
+        assert!(retry.index_saved && retry.removed.is_empty() && retry.failed.is_empty());
+        assert_eq!(std::fs::read(&index).unwrap(), b"[]");
+    }
+
+    #[test]
+    fn delete_report_index_failure_during_queued_save_cannot_restore_a_deleted_fight() {
+        let tmp = temp_dir();
+        let h = History::open(tmp.path().into(), 30, "tw", &Default::default());
+        let mut tr = tracker(&h);
+        let index = tmp.path().join(INDEX);
+        std::fs::create_dir(&index).unwrap();
+        let start = t(0);
+        feed(
+            &h,
+            &mut tr,
+            &[(start, dmg(1, 10)), (start + 1., dmg(1, 20))],
+        );
+        tr.finish().save(&h);
+        let report = h
+            .delete_confirmed(vec![FightKey { id: 1, start }])
+            .recv()
+            .unwrap();
+        assert_eq!(report.removed, [1]);
+        assert!(!report.index_saved);
+        assert!(files_with(tmp.path(), ".mmkr.part").is_empty());
+        std::fs::remove_dir(&index).unwrap();
+        assert!(h.delete_confirmed(vec![]).recv().unwrap().index_saved);
+        drop(h);
+        let reopened = History::open(tmp.path().into(), 30, "tw", &Default::default());
+        assert!(reopened.summaries(vec![]).is_empty());
     }
 
     #[test]
@@ -1929,7 +2273,13 @@ mod tests {
         let mut tracker = tracker(&h);
         // Deleted before its save, still on its way, gets there (as when it is written after).
         feed(&h, &mut tracker, &[(t(0), dmg(1, 10)), (t(1), dmg(1, 10))]);
-        assert_eq!(h.delete(&[1]), 0);
+        assert!(
+            h.queue_removal(Removal::Discard(vec![1]))
+                .recv()
+                .unwrap()
+                .removed
+                .is_empty()
+        );
         feed(&h, &mut tracker, &[(t(60_000_000), dmg(1, 10))]);
         h.wait();
         assert!(h.summaries(vec![]).is_empty());

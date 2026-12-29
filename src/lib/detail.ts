@@ -1,12 +1,7 @@
 // The live fight's per-skill detail is fetched again as it grows; after the first time, only from the
 // last point on (`fight_detail` with `from`, meter/src/view.rs `cut_detail`), and joined
 // onto what was fetched before.
-import type { HealthPoint, MeterView, TimelineDetail } from '@/types'
-
-/** The last displayed frame may still be ahead of a seek until the next reply arrives. */
-export function bossHealth(points: readonly HealthPoint[] | undefined, bosses: ReadonlySet<number>, at = Infinity) {
-  return points?.filter((p) => p.t <= at && p.kind != null && bosses.has(p.kind)) ?? []
-}
+import type { CombatantId, HealthPoint, MeterView, TimelineDetail } from '@/types'
 
 /** Include the count even if a heal leaves the last reading unchanged. A target may also be renamed. */
 export function detailStamp(v: MeterView, at?: number, range?: [number, number] | null): string {
@@ -16,7 +11,7 @@ export function detailStamp(v: MeterView, at?: number, range?: [number, number] 
 }
 
 /** The last observation at or before this time, in wire order for equal timestamps. */
-export function healthAt(points: readonly HealthPoint[], target: number, at: number): HealthPoint | undefined {
+export function healthAt(points: readonly HealthPoint[], target: CombatantId, at: number): HealthPoint | undefined {
   for (let i = points.length - 1; i >= 0; i--) {
     const p = points[i]!
     if (p.target === target && p.t <= at) return p
@@ -38,7 +33,7 @@ export function detailFrom(d: TimelineDetail | null): number | undefined {
 }
 
 /** The actors `d` has: the next fetch sends the others whole (those new among the shown, or back). */
-export function detailActors(d: TimelineDetail | null): number[] | undefined {
+export function detailActors(d: TimelineDetail | null): CombatantId[] | undefined {
   return d?.actors.map((a) => a.id)
 }
 
@@ -70,7 +65,12 @@ export function joinDetail(old: TimelineDetail | null, u: TimelineDetail): Timel
       skills.push({ ...rest, points: kept.concat(s.points) })
     }
     const kinds = prev?.kinds && a.kinds ? prev.kinds.filter(p => p[0] < from).concat(a.kinds) : a.kinds
-    actors.push({ ...a, skills, kinds })
+    // A new skill correction can move the data boundary. Splice exact times
+    // at the same instant as the sparse statistics buckets.
+    const samples = a.samples || prev?.samples
+      ? [...(prev?.samples ?? []).filter(([t]) => t < from * u.step), ...(a.samples ?? [])]
+      : undefined
+    actors.push({ ...a, skills, kinds, samples })
   }
   const { from: _, ...rest } = u
   return { ...rest, actors }

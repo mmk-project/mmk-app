@@ -428,6 +428,8 @@ message GameData {
   repeated uint32 debuffs = 67;
   // Available processing slots by AlterStation, restricted to open levels.
   map<uint32, ProcessingSlots> processing_slots = 68;
+  // Released inventory filters and labels. Since 3.4.
+  InventoryCatalog inventory_catalog = 69;
 }
 
 message ProcessingSlots {
@@ -660,6 +662,8 @@ message BarterProduct {
   // (`MoneyStock.money`; 0: not money).
   uint32 price_key = 13;
   uint32 price_money = 14;
+  // InventoryCatalog key of what is sold, when known.
+  string reward_id = 15;
 }
 
 enum BarterScope {
@@ -981,6 +985,7 @@ message Event {
     AimChange aim_change = 30;
     TargetStatus target_status = 31;
     AlteringChange altering_change = 32;
+    AttackTarget attack_target = 33;
   }
 }
 
@@ -1272,11 +1277,37 @@ message AimChange {
   optional uint64 target = 2;
 }
 
-// Live-only appearance snapshot. Leaving view invalidates the HP and status of this instance.
+// The local character's confirmed hostile target, for the live card only. An absent target clears the card.
+message AttackTarget {
+  optional uint64 target = 1;
+  // Monster table key and name, when known for this instance.
+  optional uint32 npc = 2;
+  optional string name = 3;
+  // Nonzero for a confirmed target. A new instance has a new identifier even if it reuses the entity id.
+  uint64 instance = 4;
+}
+
+// Live-only appearance snapshot, departure, or marker for one entity.
+// Leaving view invalidates the HP and status of this instance.
 message TargetStatus {
   uint64 entity = 1;
   repeated Effect effects = 2;
   bool gone = 3;
+  // The next event in this batch is a TargetHealth, Effect or EffectEnd for a departed instance
+  // of entity, or an Effect or EffectEnd superseded by a complete effect snapshot for entity.
+  // This marker carries no effects and gone is false.
+  bool past_update_follows = 4;
+  // Forget this entity's live HP and effects and withdraw its confirmation. Raw selection,
+  // historical health and other entities are preserved. This marker carries no effects.
+  bool identity_lost = 5;
+  // A nonzero value marks only the immediately following TargetHealth for this entity
+  // in the same batch. Only the indicated field belongs to the live instance.
+  enum HealthPart {
+    FULL = 0;
+    CURRENT_ONLY = 1;
+    MAXIMUM_ONLY = 2;
+  }
+  HealthPart health_part = 6;
 }
 
 // Health observed directly. Missing values are distinct from a measured zero.
@@ -1714,6 +1745,8 @@ enum AlterStation {
 // whether one falls in the cycle now). One an account bought shows on every character. Since contract 1.15.
 message BarterRecords {
   repeated BarterPurchase purchases = 1;
+  double observed_at = 2;
+  bool complete = 3;
 }
 
 // What the character holds: items by kind (a key tells the kind; the stacks of one kind are added up), and money.
@@ -1726,6 +1759,58 @@ message InventoryRecords {
   repeated SocketableStock socketables = 3;
   // Every piece of equipment the character holds, worn or not (one entry per piece). Since contract 1.21.
   repeated HeldEquipment equipment = 4;
+  // Complete observations by place and kind. Legacy records have none.
+  repeated InventorySlice slices = 5;
+}
+
+// Stable IDs use the table namespace and key, since different tables reuse keys.
+message InventoryCatalog {
+  repeated InventoryCategory categories = 1;
+  map<string, InventoryEntry> entries = 2;
+}
+
+message InventoryCategory {
+  string id = 1;
+  string name = 2;
+  string parent = 3;
+  bool hide_when_empty = 4;
+}
+
+message InventoryEntry {
+  string name = 1;
+  string icon = 2;
+  IconKind icon_kind = 3;
+  Rarity rarity = 4;
+  repeated string categories = 5;
+  bool material = 6;
+  // Guaranteed and selectable rewards only. Random contents are omitted.
+  repeated BoxContent contents = 7;
+  // Whether this type may be placed in shared storage. An instance can further restrict it.
+  optional bool transferable = 8;
+}
+
+message BoxContent {
+  string id = 1;
+  uint32 count = 2;
+  bool choice = 3;
+}
+
+message InventorySlice {
+  ItemPlace place = 1;
+  string kind = 2;
+  double observed_at = 3;
+  bool complete = 4;
+  repeated StockLot lots = 5;
+}
+
+message StockLot {
+  string id = 1;
+  optional uint64 instance = 2;
+  uint32 count = 3;
+  bool equipped = 4;
+  optional bool transferable = 5;
+  uint32 enhance = 6;
+  repeated GearEffect effects = 7;
 }
 
 // One piece of equipment held. Since contract 1.21.

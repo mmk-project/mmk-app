@@ -1,0 +1,10 @@
+.settings {
+  width: min(768px, calc(100vw - 2rem));
+  height: min(48rem, calc(100dvh - 2rem));
+}
+@media (max-width: 550px) {
+  .settings {
+    width: calc(100vw - 16px);
+    height: calc(100dvh - 16px);
+  }
+}

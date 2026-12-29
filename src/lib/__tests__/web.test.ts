@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { Receiver, type Tail } from '@/lib/tail'
 
 // The page as a viewer opens it: over https (no upgrade to try), no key in the address.
 vi.stubGlobal('location', { search: '', protocol: 'https:', href: 'https://pc/', pathname: '/', hash: '' })
@@ -10,6 +11,7 @@ class FakeSource {
   static CLOSED = 2
   static last: FakeSource
   readyState = 1
+  close(){this.readyState=FakeSource.CLOSED}
   private handlers = new Map<string, ((e: unknown) => void)[]>()
   constructor(url: string) {
     FakeSource.last = this
@@ -31,7 +33,7 @@ const answers: Record<string, unknown> = {
   icons_ready: true,
   progress: { characters: [] },
   fights: [],
-  character: { name: 'Mira' },
+  character: { id: '81604378624', zone: 7 },
   problems: [],
 }
 const asked: string[] = []
@@ -51,15 +53,100 @@ const { createWeb } = await import('@/lib/web')
 const { problems, report, watchProblems } = await import('@/lib/report')
 
 describe('a viewer whose connection comes back', () => {
+  it('revokes authority on disconnect and keeps newer status while the old reply is pending', async () => {
+    const web = await createWeb()
+    const states: unknown[] = []
+    const roles: boolean[] = []
+    let done = false
+    await web.listen('status', s => states.push(s))
+    await web.listen<boolean>('web-role', role => roles.push(role))
+    await web.listen('history', () => { done = true })
+    const initial = answers.status
+    const admin = answers.web_role
+    let finish!: (value: unknown) => void
+    answers.status = new Promise(resolve => { finish = resolve })
+    answers.web_role = true
+    const start = asked.length
+    try {
+      const source = FakeSource.last
+      source.emit('error')
+      expect(roles).toEqual([false])
+      source.emit('open')
+      await vi.waitFor(() => expect(asked.slice(start)).toContain('status'))
+      expect(roles).toEqual([false, true])
+      source.emit('status', {state:'live'})
+      finish({state:'idle'})
+      await vi.waitFor(() => expect(done).toBe(true))
+      expect(states).toEqual([{state:'live'}])
+    } finally {
+      answers.status = initial
+      answers.web_role = admin
+    }
+  })
+  it('refreshes the live meter even when history changes during the reconnect request', async () => {
+    const web = await createWeb()
+    const histories: unknown[] = []
+    const views: unknown[] = []
+    await web.listen('history', (h) => histories.push(h))
+    await web.listen('meter', (v) => views.push(v))
+    const original = answers.fights
+    const live = { id: 82, total: 321 }
+    const latest = [{ id: 82, current: true }]
+    let release!: (rows: unknown[]) => void
+    answers.fights = new Promise((resolve) => { release = resolve })
+    answers.fight = live
+    const start = asked.length
+    try {
+      const source = FakeSource.last
+      source.emit('error')
+      source.emit('open')
+      await vi.waitFor(() => expect(asked.slice(start)).toContain('fights'))
+      source.emit('history', latest)
+      release([{ id: 81, current: true }])
+      await vi.waitFor(() => expect(views).toEqual([live]))
+      expect(histories).toEqual([latest])
+      expect(fetch).toHaveBeenLastCalledWith('/api/fight', expect.objectContaining({ body: '{"id":0}' }))
+    } finally {
+      answers.fights = original
+      delete answers.fight
+    }
+  })
+  it('does not overwrite an inventory event that arrives during the reconnect request', async () => {
+    const web = await createWeb()
+    const progress: unknown[] = []
+    let done = false
+    await web.listen('progress', (p) => progress.push(p))
+    await web.listen('history', () => {
+      done = true
+    })
+    let release!: (p: unknown) => void
+    const before = answers.progress
+    answers.progress = new Promise((resolve) => {
+      release = resolve
+    })
+    const start = asked.length
+    try {
+      const s = FakeSource.last
+      s.emit('error')
+      s.emit('open')
+      await vi.waitFor(() => expect(asked.slice(start)).toContain('progress'))
+      s.emit('progress', { generation: '1', characters: [] })
+      release({ generation: '1', characters: [{ id: 'previous' }] })
+      await vi.waitFor(() => expect(done).toBe(true))
+      expect(progress).toEqual([{ generation: '1', characters: [] }])
+    } finally {
+      answers.progress = before
+    }
+  })
   it('reads names, icons and characters again: MMK may follow the other service now', async () => {
     const web = await createWeb()
     const got: string[] = []
-    for (const name of ['names', 'icons', 'progress', 'history']) await web.listen(name, () => got.push(name))
+    for (const name of ['barter', 'names', 'icons', 'progress', 'history']) await web.listen(name, () => got.push(name))
     const s = FakeSource.last
     s.emit('error')
     s.emit('open')
     await vi.waitFor(() => expect(got).toContain('history'))
-    expect(got).toEqual(['names', 'icons', 'progress', 'history'])
+    expect(got).toEqual(['barter', 'names', 'icons', 'progress', 'history'])
     expect(asked).toEqual(expect.arrayContaining(['icons_ready', 'progress', 'fights']))
   })
 
@@ -74,7 +161,7 @@ describe('a viewer whose connection comes back', () => {
     await vi.waitFor(() => expect(got.map((g) => g[0])).toContain('history'))
     expect(got).toEqual(
       expect.arrayContaining([
-        ['character', { name: 'Mira' }],
+        ['character', { id: '81604378624', zone: 7 }],
         ['config', null],
         ['guild-chat-missed', null],
       ]),
@@ -177,14 +264,340 @@ describe('the key', () => {
   })
 })
 
-it('target11 restores the live target even before a fight starts on reconnect', async () => {
+it('restores a new target instance or a clear on reconnect before a fight starts', async () => {
   const web = await createWeb()
-  const meter = vi.fn()
-  await web.listen('meter', meter)
+  const receiver = new Receiver()
+  await web.listen<Tail>('meter', (v) => receiver.take(v))
+  const live = {
+    id: 0, start: 0, duration: 0, total: 0, hits: 0, crits: 0, dps: 0, actorCount: 0, step: 1,
+    timeline: [], hitTimeline: [], actors: [], zone: null, breaks: [], breaksLeftOut: 0, stream: 1,
+  }
+  const target = { id: 42, instance: '1', npc: null, name: null, current: null, maximum: null, effects: [] }
   answers.fights = []
-  answers.fight = { target: { id: 42 } }
-  FakeSource.last.emit('error')
-  FakeSource.last.emit('open')
-  await vi.waitFor(() => expect(meter).toHaveBeenCalledWith(answers.fight))
-  delete answers.fight
+  const source = FakeSource.last
+  source.emit('meter', { ...live, seq: 1, target })
+  expect(receiver.latest?.target).toEqual(target)
+  const reconnect = async (snapshot: Tail) => {
+    answers.fight = snapshot
+    source.emit('error')
+    source.emit('open')
+    await vi.waitFor(() => expect(receiver.latest?.seq).toBe(snapshot.seq))
+    expect(fetch).toHaveBeenLastCalledWith('/api/fight', expect.objectContaining({ body: '{"id":0}' }))
+  }
+  try {
+    await reconnect({ ...live, seq: 2, target: { ...target, instance: '2' } })
+    expect(receiver.latest?.target?.instance).toBe('2')
+    await reconnect({ ...live, seq: 3 })
+    expect(receiver.latest?.target).toBeUndefined()
+  } finally {
+    delete answers.fight
+  }
+})
+
+it('does not save a rejected arrival key and keeps using the last working connection', async () => {
+  const storageWrites: string[] = []
+  const previous = location
+  vi.stubGlobal('location', new URL('https://pc/#k=bad'))
+  vi.stubGlobal('history', { replaceState: vi.fn() })
+  const save = vi.spyOn(localStorage, 'setItem').mockImplementation((k) => storageWrites.push(k))
+  try {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }))
+    const web = await createWeb()
+    expect(history.replaceState).toHaveBeenCalledOnce()
+    expect(storageWrites).toHaveLength(0)
+    await web.invoke('status')
+    expect(requests.at(-1)).toEqual({ url: '/api/status', key: 'key' })
+  } finally {
+    save.mockRestore()
+    vi.stubGlobal('location', previous)
+  }
+})
+
+it('uses a new arrival key only after opening the session and removing the fragment', async () => {
+  const previous = location
+  vi.stubGlobal('location', new URL('https://pc/#k=fresh'))
+  const clear = vi.fn()
+  vi.stubGlobal('history', { replaceState: clear })
+  const save = vi.spyOn(localStorage, 'setItem')
+  try {
+    vi.mocked(fetch).mockImplementationOnce(async (url, init) => {
+      expect(url).toBe('/api/session')
+      expect(init?.headers).toHaveProperty('x-mmk-key', 'fresh')
+      expect(clear).toHaveBeenCalledOnce()
+      expect(save).not.toHaveBeenCalled()
+      return new Response(null, { status: 204 })
+    })
+    const web = await createWeb()
+    expect(save).toHaveBeenCalledExactlyOnceWith('mmk.webKey', 'fresh')
+    await web.invoke('web_role')
+    expect(requests.at(-1)?.key).toBe('fresh')
+  } finally {
+    save.mockRestore()
+    vi.stubGlobal('location', previous)
+  }
+})
+
+it('rechecks the role on an active viewer and denies late requests after revocation', async () => {
+  const web = await createWeb()
+  const roles: boolean[] = []
+  await web.listen<boolean>('web-role', (role) => roles.push(role))
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }))
+  await expect(web.invoke('get_config')).rejects.toThrow()
+  expect(roles).toEqual([false])
+})
+
+it('adopts a verified key in place, reconnects the event stream and re-reads the new subscription', async () => {
+  const before = location
+  vi.stubGlobal('location', new URL('https://pc/'))
+  const save = vi.spyOn(localStorage, 'setItem')
+  try {
+    const web = await createWeb()
+    const roles: boolean[] = []
+    await web.listen<boolean>('web-role', (v) => roles.push(v))
+    const old = FakeSource.last
+    const { parseLink } = await import('@/lib/scanLink')
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json(false))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    expect(await web.switchLink!(parseLink('https://pc/#k=fresh')!,false)).toBe(true)
+    expect(old.readyState).toBe(FakeSource.CLOSED)
+    expect(FakeSource.last).not.toBe(old)
+    expect(roles).toEqual([false])
+    expect(save).toHaveBeenCalledExactlyOnceWith('mmk.webKey', 'fresh')
+    await web.invoke('push_status', { id: 'device' })
+    expect(requests.at(-1)).toEqual({ url: '/api/push_status', key: 'fresh' })
+  } finally {
+    vi.stubGlobal('location', before)
+    save.mockRestore()
+  }
+})
+
+it('discards an old role response after the server has revoked access', async () => {
+  const web = await createWeb()
+  let finish!: (result: boolean) => void
+  const slow = new Promise<boolean>((resolve) => {
+    finish = resolve
+  })
+  vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: () => slow } as Response)
+  const earlier = web.invoke('web_role')
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }))
+  await expect(web.invoke('get_config')).rejects.toThrow()
+  finish(true)
+  await expect(earlier).rejects.toThrow()
+})
+
+it('does not leave with an old key after a delayed HTTPS reachability check', async () => {
+  const before = location
+  const replace = vi.fn()
+  vi.stubGlobal('location', { protocol: 'http:', href: 'http://pc/', pathname: '/', search: '', hash: '', replace })
+  const secure = window.isSecureContext
+  Object.assign(window, { isSecureContext: false })
+  try {
+    let finish!: (r: Response) => void
+    const pending = new Promise<Response>((resolve) => { finish = resolve })
+    const origin = `https://viewer.${crypto.randomUUID()}.ts.net:16800`
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(Response.json(origin))
+      .mockImplementationOnce(() => pending)
+    const web = await createWeb()
+    await vi.waitFor(() => expect(fetch).toHaveBeenLastCalledWith(origin + '/', expect.anything()))
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }))
+    await expect(web.invoke('get_config')).rejects.toThrow()
+    finish(new Response())
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(replace).not.toHaveBeenCalled()
+  } finally {
+    vi.stubGlobal('location', before)
+    Object.assign(window, { isSecureContext: secure })
+  }
+})
+
+it('isolates viewer preferences, refreshes unknown push status and only queries the original operation after reauthorization', async () => {
+  const { createPinia, setActivePinia } = await import('pinia')
+  const { nextTick, ref } = await import('vue')
+  const { useBackend } = await import('@/lib/backend')
+  const storageWrites: string[] = []
+  const pushReads: unknown[] = []
+  const subscriptionChanges: string[] = []
+  const activated: string[] = []
+  let unknownPush = false
+  let admin = false
+  const requests: Record<string, unknown>[] = []
+  let waiting = true
+  const { DEFAULT_CONFIG } = await import('@/types')
+  const here = new URL('https://pc/')
+  vi.stubGlobal('location', here)
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => (k === 'mmk.deviceId' ? 'device' : null),
+    setItem: (name: string) => storageWrites.push(name),
+  })
+  const granted = vi.fn().mockResolvedValueOnce('denied')
+  const notifications = { permission: 'default', requestPermission: granted }
+  granted.mockImplementation(async () => (notifications.permission = 'granted'))
+  vi.stubGlobal('Notification', notifications)
+  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  vi.stubGlobal('window', {
+    localStorage,
+    isSecureContext: true,
+    PushManager: {},
+    Notification: notifications,
+    addEventListener: () => {},
+    dispatchEvent: () => true,
+  })
+  let hereSubscribed = false
+  let hostSubscribed = false
+  let hostAuth = 'test'
+  let trials = 0
+  const sub = {
+    toJSON: () => ({ endpoint: 'https://push.invalid', keys: { p256dh: 'test', auth: 'test' } }),
+    unsubscribe: async () => {
+      subscriptionChanges.push('browser-off')
+      hereSubscribed = false
+      return true
+    },
+  }
+  const registration = {
+    pushManager: {
+      getSubscription: async () => (hereSubscribed ? sub : null),
+      subscribe: async () => {
+        subscriptionChanges.push('browser-on')
+        hereSubscribed = true
+        return sub
+      },
+    },
+  }
+  vi.stubGlobal('navigator', {
+    userAgent: 'Mobile',
+    wakeLock: {},
+    serviceWorker: {
+      register: async () => registration,
+      getRegistration: async () => registration,
+      ready: Promise.resolve(registration),
+    },
+  })
+  vi.doMock('@/lib/sidenav', () => ({ useSideNav: () => ({ saved: ref('icon') }) }))
+  vi.doMock('@/stores/chartView', () => ({ useChartViewStore: () => ({ reset: vi.fn() }) }))
+  useBackend({
+    readOnly: true,
+    icon: () => '',
+    listen: async () => () => {},
+    switchLink: async (link, requireAdmin) => {
+      expect(requireAdmin).toBe(link.key === 'recovered')
+      activated.push(link.key)
+      hostSubscribed = false
+      if (link.key === 'recovered') useAppStore().admin = admin = true
+      return true
+    },
+    async invoke(cmd, args) {
+      if (cmd === 'get_config') return DEFAULT_CONFIG as never
+      if (cmd === 'set_config') {
+        const request = args!.request as Record<string, unknown>
+        requests.push(request)
+        if (request.operation === 'apply') throw Error('lost')
+        if (request.id && waiting) return { outcome: 'unknown', next: 'r1' } as never
+        return { outcome: 'ok', next: 'r1' } as never
+      }
+      if (cmd === 'push_test') {
+        trials++
+        return undefined as never
+      }
+      if (cmd === 'region_info') return {} as never
+      if (cmd === 'web_role') return admin as never
+      if (cmd === 'push_status') {
+        pushReads.push(args)
+        if (unknownPush) throw Error('temporary status error')
+        const { subscriptionFingerprint } = await import('@/lib/pushState')
+        const saved = sub.toJSON()
+        saved.keys.auth = hostAuth
+        return {
+          devices: hostSubscribed ? 1 : 0,
+          subscribed: hostSubscribed,
+          fingerprint: hostSubscribed ? await subscriptionFingerprint(saved) : null,
+        } as never
+      }
+      if (cmd === 'push_key') return 'AA' as never
+      if (cmd === 'push_subscribe') {
+        subscriptionChanges.push('host-on')
+        hostSubscribed = true
+        return undefined as never
+      }
+      if (cmd === 'push_unsubscribe') {
+        subscriptionChanges.push('host-off')
+        hostSubscribed = false
+        return undefined as never
+      }
+      throw Error(cmd)
+    },
+  })
+  setActivePinia(createPinia())
+  const { useAppStore } = await import('@/stores/app')
+  const { usePrefsStore } = await import('@/stores/prefs')
+  const { hostSettings } = await import('@/components/settingsOperations')
+  const { viewerSettings } = await import('@/components/viewerSettings')
+  const owner = viewerSettings(hostSettings(useAppStore(), usePrefsStore()))
+  const submit = (changes: Record<string, string | boolean>) =>
+    owner.operations.submit('apply', { target: 'viewer', changes })
+  await owner.refresh()
+  const link = 'https://pc/#k=next'
+  expect(await submit({ push: true, link, ask: false })).toBe('failed')
+  expect(storageWrites).toHaveLength(0)
+  expect(subscriptionChanges).toHaveLength(0)
+  expect(granted).not.toHaveBeenCalled()
+  expect(await submit({ push: true })).toBe('failed')
+  expect(subscriptionChanges).toHaveLength(0)
+  expect(activated).toHaveLength(0)
+  expect(await submit({ push: true })).toBe('ok')
+  expect(activated).toHaveLength(0)
+  expect(owner.settings.viewer.push).toBe(true)
+  expect(await owner.viewerAction('test-push')).toBe(true)
+  hostAuth = 'old'
+  const reopened = viewerSettings(hostSettings(useAppStore(), usePrefsStore()))
+  await reopened.refresh()
+  expect(reopened.settings.viewer.push).toBe(false)
+  expect(await reopened.viewerAction('test-push')).toBe(false)
+  expect(trials).toBe(1)
+  expect(await submit({ link })).toBe('ok')
+  expect(activated).toEqual(['next'])
+  expect(owner.settings.viewer.push).toBe(false)
+  expect(subscriptionChanges).toEqual(['browser-on', 'host-on'])
+  expect(hereSubscribed).toBe(true)
+  unknownPush = true
+  expect(await submit({ link: 'https://pc/#k=refresh' })).toBe('ok')
+  expect.soft(owner.settings.viewer.push).toBe('unknown')
+  expect.soft(owner.caps.value.push).toBe('unknown')
+  unknownPush = false
+  await owner.operations.refreshPush()
+  expect(owner.settings.viewer.push).toBe(false)
+  expect(activated).toEqual(['next', 'refresh'])
+  expect(subscriptionChanges).toEqual(['browser-on', 'host-on'])
+  expect(await submit({ ask: false, daily: false, hideMembership: true })).toBe('ok')
+  await nextTick()
+  expect(storageWrites).toEqual(
+    expect.arrayContaining(['mmk.askAwake', 'mmk.notify.prefs', 'mmk.hideMembershipMissions']),
+  )
+  useAppStore().admin = admin = true
+  await owner.refresh()
+  const { createDraft } = await import('@/components/settingsDraft')
+  const draft = createDraft('host', owner.settings.host)
+  draft.set('tray', !draft.value.tray)
+  const batch = draft.batch()!
+  expect(await owner.operations.submit('apply', batch)).toBe('unknown')
+  owner.operations.recovery.host = { batch, draft, status: 'unknown' }
+  useAppStore().admin = admin = false
+  expect(await submit({ link: 'https://other.invalid/#k=external' })).toBe('failed')
+  expect(await submit({ link: 'https://pc/#k=recovered' })).toBe('ok')
+  expect(requests.map((r) => r.operation)).toEqual(['query', 'apply', 'query'])
+  expect(requests[2]).toEqual({ operation: 'query', id: requests[1]!.id, version: requests[1]!.version })
+  expect(owner.operations.recovery.host?.status).toBe('unknown')
+  expect(owner.operations.recovery.host?.draft).not.toBe(draft)
+  expect(owner.operations.recovery.host?.draft.count).toBe(0)
+  expect(await owner.operations.submit('apply', batch)).toBe('unknown')
+  expect(requests).toHaveLength(3)
+  waiting = false
+  await owner.refresh()
+  expect(requests[3]).toEqual(requests[2])
+  expect(owner.operations.recovery.host).toBeUndefined()
+  expect(activated).toEqual(['next', 'refresh', 'recovered'])
+  for (const args of pushReads) expect(args).toStrictEqual({ id: expect.any(String) })
 })

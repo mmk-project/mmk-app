@@ -222,6 +222,16 @@ pub fn extract_icons(
             .filter(|n| !n.is_empty())
             .map(|n| (wire::IconKind::Field, n.as_str())),
     );
+    // Section icons share the existing field cache with the two hunting ground activities.
+    if !game.dimension_hole_icon.is_empty() || !game.summon_circle_icon.is_empty() {
+        names.push((wire::IconKind::Field, "location"));
+    }
+    if !game.raid_groups.is_empty() {
+        names.push((wire::IconKind::Field, "raid"));
+    }
+    if !game.abyss_groups.is_empty() {
+        names.push((wire::IconKind::Field, "abyss"));
+    }
     for s in &game.barter_shops {
         names.push((wire::IconKind::Npc, s.npc_icon.as_str()));
         names.extend(
@@ -242,12 +252,6 @@ pub fn extract_icons(
             .values()
             .map(|n| (wire::IconKind::Facility, n.as_str())),
     );
-    // The character page: what is worn, held and in the wallet.
-    names.extend(
-        game.equipment_icons
-            .values()
-            .map(|n| (wire::IconKind::Item, n.as_str())),
-    );
     names.extend(
         game.items
             .values()
@@ -259,6 +263,18 @@ pub fn extract_icons(
             .values()
             .map(|x| (socketable_icon_kind(x), x.icon.as_str())),
     );
+    if let Some(c) = &game.inventory_catalog {
+        names.extend(c.entries.values().filter(|x| !x.icon.is_empty()).map(|x| {
+            (
+                if x.icon_kind() == wire::IconKind::Rune {
+                    wire::IconKind::Rune
+                } else {
+                    wire::IconKind::Item
+                },
+                x.icon.as_str(),
+            )
+        }));
+    }
     names.sort_unstable();
     names.dedup();
     let key = fingerprint(("layers-1", game.service, &game.icons_version, &names));
@@ -405,11 +421,97 @@ fn write_icons(
     Ok(n)
 }
 
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryCategory {
+    pub id: String,
+    pub name: String,
+    pub parent: String,
+    pub hide_when_empty: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct BoxContent {
+    pub id: String,
+    pub count: u32,
+    pub choice: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryEntry {
+    pub name: String,
+    pub icon: String,
+    pub rune: bool,
+    pub rarity: Rarity,
+    pub categories: Vec<String>,
+    pub material: bool,
+    pub transferable: Option<bool>,
+    pub contents: Vec<BoxContent>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryCatalog {
+    pub categories: Vec<InventoryCategory>,
+    pub entries: HashMap<String, InventoryEntry>,
+}
+
+impl From<&wire::InventoryCatalog> for InventoryCatalog {
+    fn from(c: &wire::InventoryCatalog) -> Self {
+        Self {
+            categories: c
+                .categories
+                .iter()
+                .map(|x| InventoryCategory {
+                    id: x.id.clone(),
+                    name: x.name.clone(),
+                    parent: x.parent.clone(),
+                    hide_when_empty: x.hide_when_empty,
+                })
+                .collect(),
+            entries: c
+                .entries
+                .iter()
+                .map(|(id, v)| {
+                    (
+                        id.clone(),
+                        InventoryEntry {
+                            name: v.name.clone(),
+                            icon: v.icon.clone(),
+                            rune: v.icon_kind() == wire::IconKind::Rune,
+                            rarity: v.rarity().into(),
+                            categories: v.categories.clone(),
+                            material: v.material,
+                            transferable: v.transferable,
+                            contents: v
+                                .contents
+                                .iter()
+                                .map(|x| BoxContent {
+                                    id: x.id.clone(),
+                                    count: x.count,
+                                    choice: x.choice,
+                                })
+                                .collect(),
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+
 /// Names as the UI reads them (`game_names`).
 #[derive(Default, Debug, Clone, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct GameNames {
+    pub inventory_catalog: InventoryCatalog,
     pub skills: HashMap<u32, String>,
     pub monsters: HashMap<u32, String>,
     pub boss_monsters: Vec<u32>,
@@ -487,10 +589,6 @@ pub struct GameNames {
     pub quest_words: HashMap<(wire::QuestWordKind, String), String>,
     /// The side quests' categories (`Epic`, `Guide`, …), by `QuestState.name`.
     pub quest_categories: HashMap<String, String>,
-    /// Equipment names by item key.
-    pub equipment: HashMap<u32, String>,
-    /// Equipment icons (`IconKind::Item`) by item key; missing: none read.
-    pub equipment_icons: HashMap<u32, String>,
     /// Every consumable (`ItemStockState.key`): its name and icon.
     pub items: HashMap<u32, ItemLabel>,
     /// The moneys (`MoneyStockState.money`): name and icon.
@@ -499,7 +597,7 @@ pub struct GameNames {
     pub ui_terms: HashMap<String, String>,
     /// How each item is made (`GameData.recipes`), by the item's key: the ways to make it (missing: not made).
     pub recipes: HashMap<u32, Vec<Recipe>>,
-    /// Gems and runes (`Gear.socketKeys`, `Gear.runeKey`, `SocketableStock.key`) by key.
+    /// Gems and runes (`SocketableStock.key`) by key.
     pub socketables: HashMap<u32, Socketable>,
     /// The kinds of game data whose entries' start times (when they open) were not all read, by kind
     /// (`GameData.unread_start_rows`: `raid_schedule`, `shop_product`, …): how many. An official build left those
@@ -745,6 +843,7 @@ pub enum BarterScope {
 #[cfg_attr(test, derive(ts_rs::TS, serde::Deserialize))]
 #[serde(rename_all = "camelCase")]
 pub struct BarterProduct {
+    pub reward_id: String,
     /// As in `BarterPurchaseState.product`.
     pub key: u32,
     /// What is got (empty: name not known) and how many.
@@ -1106,8 +1205,11 @@ impl From<&wire::GameData> for GameNames {
             place_spots: shipped_places(g),
             buff_icons: m(&g.buff_icons),
             rune_icons: m(&g.rune_icons),
-            equipment: m(&g.equipment),
-            equipment_icons: m(&g.equipment_icons),
+            inventory_catalog: g
+                .inventory_catalog
+                .as_ref()
+                .map(InventoryCatalog::from)
+                .unwrap_or_default(),
             items: g
                 .items
                 .iter()
@@ -1142,6 +1244,7 @@ impl From<&wire::GameData> for GameNames {
                         .products
                         .iter()
                         .map(|p| BarterProduct {
+                            reward_id: p.reward_id.clone(),
                             key: p.key,
                             item: p.item.clone(),
                             amount: p.amount,
@@ -1355,6 +1458,7 @@ pub(crate) fn load_game(
         }
         let game = Arc::new(Game::from(g));
         let _ = slot.set(game.clone());
+        crate::confirm_purchases(&app);
         web::emit(&app, "names", ());
         crate::overlay::data_ready(&app, "names");
         // A one-off copy per client update.
@@ -1633,7 +1737,7 @@ mod tests {
         use std::time::{Duration, Instant};
 
         const COLOUR: u32 = 0xff37_2128;
-        let private = || crate::sysstat::Sampler::new().sample().app_mb;
+        let private = || crate::sysstat::app_mb().expect("read MMK private memory");
         struct Probe<'a> {
             core: &'a Core,
             scans: Cell<usize>,
@@ -1651,7 +1755,7 @@ mod tests {
                     request::Kind::FinishIcons(_) => {
                         eprintln!(
                             "before finish {:.2} MiB",
-                            crate::sysstat::Sampler::new().sample().app_mb
+                            crate::sysstat::app_mb().expect("read MMK private memory")
                         );
                     }
                     _ => {}
@@ -1798,9 +1902,60 @@ mod tests {
     fn icon_game() -> wire::GameData {
         wire::GameData {
             icons_version: "v1".into(),
-            equipment_icons: [(1, "hat".into()), (2, "plain".into())].into(),
+            inventory_catalog: Some(wire::InventoryCatalog {
+                entries: [("equipment:1", "Hat", "hat"), ("item:2", "Plain", "plain")]
+                    .into_iter()
+                    .map(|(id, name, icon)| {
+                        (
+                            id.into(),
+                            wire::InventoryEntry {
+                                name: name.into(),
+                                icon: icon.into(),
+                                icon_kind: wire::IconKind::Item as i32,
+                                ..Default::default()
+                            },
+                        )
+                    })
+                    .collect(),
+                ..Default::default()
+            }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn inventory_catalog_supplies_equipment_labels_and_icons() {
+        let game = icon_game();
+        let names = serde_json::to_value(GameNames::from(&game)).unwrap();
+        let hat = &names["inventoryCatalog"]["entries"]["equipment:1"];
+        assert_eq!(hat["name"], "Hat");
+        assert_eq!(hat["icon"], "hat");
+        assert!(names.get("equipment").is_none());
+        assert!(names.get("equipmentIcons").is_none());
+    }
+
+    #[test]
+    fn progress_group_icons_are_cached_once_alongside_the_activity_icons() {
+        let source = IconSource::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut game = wire::GameData {
+            icons_version: "v1".into(),
+            dimension_hole_icon: "hole".into(),
+            ..Default::default()
+        };
+        game.raid_groups.entry(1).or_default();
+        game.abyss_groups.entry(2).or_default();
+        assert_eq!(extract_icons(&source, &game, dir.path()), Ok(4));
+        for name in ["location", "raid", "abyss", "hole"] {
+            assert!(
+                icon_dir(dir.path())
+                    .join(format!("field/{name}.png"))
+                    .is_file()
+            );
+        }
+        source.calls.take();
+        assert_eq!(extract_icons(&source, &game, dir.path()), Ok(0));
+        assert!(source.calls.take().is_empty());
     }
 
     #[test]

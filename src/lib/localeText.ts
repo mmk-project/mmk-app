@@ -1,6 +1,6 @@
 // The locale tables and how a text is put together from one (`{name}` values, `{n|one|other}` plurals), with nothing
 // of the running UI (no Vue, no storage): lib/i18n.ts builds `t()` on it, and the e2e tests read the same texts by key
-// (e2e/text.ts) so that a reworded text does not break a test.
+// (tests/e2e/text.ts) so that a reworded text does not break a test.
 import en from '@/locales/en'
 import ja from '@/locales/ja'
 import zhTW, { type Key } from '@/locales/zh-TW'
@@ -17,9 +17,6 @@ export const LANGS: { value: Lang; text: string }[] = [
   { value: 'ja', text: '日本語' },
   { value: 'en', text: 'English' },
 ]
-
-/** The native name of a language (LANGS). */
-export const nativeName = (l: Lang): string => LANGS.find((x) => x.value === l)!.text
 
 /** The names of the `{name}` and `{n|one|other}` in a text. */
 type Names<S extends string> = S extends `${string}{${infer P}}${infer R}`

@@ -1,12 +1,4 @@
-// Small pieces shared by pages: going back, the Esc key, and images that fail to load.
 import { onKeyStroke } from '@vueuse/core'
-import { useRouter } from 'vue-router'
-
-/** Back to where we came from, or to the meter when opened straight from a link. */
-export function useBack() {
-  const router = useRouter()
-  return () => (window.history.state?.back ? router.back() : router.push({ name: 'meter' }))
-}
 
 /** Call `cb` on Esc while the component lives; not while a menu, list or dialog is open (Esc closes that).
  * Open ones are found by the attribute Reka UI (as of 2.12, DismissableLayer) puts on each open layer:

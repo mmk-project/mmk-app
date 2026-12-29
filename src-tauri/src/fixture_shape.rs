@@ -1,4 +1,4 @@
-//! The e2e test data (e2e/fixtures/<id>.json, made by e2e_fixtures.rs) still has the shape the app sends now: each part
+//! The e2e test data (tests/e2e/fixtures/<id>.json, made by e2e_fixtures.rs) still has the shape the app sends now: each part
 //! is read back into the app's own types and written again, and must come out the same. A field renamed, added,
 //! dropped or retyped since the data was made fails here, instead of the UI tests passing on the old shape.
 use std::path::PathBuf;
@@ -69,7 +69,7 @@ struct Hits {
 
 #[test]
 fn e2e_fixtures_have_the_shape_the_app_sends() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../e2e/fixtures");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/e2e/fixtures");
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|e| e.unwrap().path())

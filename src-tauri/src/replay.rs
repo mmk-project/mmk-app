@@ -25,11 +25,16 @@ pub struct ReplayFrame {
     /// Seconds from the fight's first hit to the last change of its numbers. What follows, while the fight
     /// waits to be over, is left out: it shows nothing new (skill uses after the last hit aside).
     pub end: f64,
+    /// Time of the next recorded update, used for event-paced playback.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub next_at: Option<f64>,
 }
 
 /// A fight in play: tracked up to `pos` of its events.
 struct Play {
     id: u32,
+    path: std::path::PathBuf,
     fights: Fights,
     events: Vec<wire::Event>,
     /// Earliest cursor at which the entire prefix is available, in delivery order.
@@ -128,6 +133,7 @@ impl Play {
         fights.keep_hits();
         Ok(Play {
             id,
+            path: path.to_owned(),
             fights,
             events,
             times,
@@ -186,7 +192,7 @@ impl Replays {
         let i = plays
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.id == id && p.at() <= at)
+            .filter(|(_, p)| p.id == id && p.path == path && p.at() <= at)
             .max_by(|a, b| a.1.at().total_cmp(&b.1.at()))
             .map(|(i, _)| i);
         let mut play = match i {
@@ -216,6 +222,7 @@ impl Replays {
             view: view::meter_view(&p.fights, &p.fights.current, step, chart),
             at: at.clamp(0.0, p.end()),
             end: p.end(),
+            next_at: p.times.get(p.pos).map(|t| (t - p.t0).min(p.end())),
         })
     }
 
@@ -234,8 +241,10 @@ impl Replays {
     }
 
     /// Forget fights `ids` (deleted).
-    pub fn forget(&self, ids: &[u32]) {
-        self.plays.lock().retain(|p| !ids.contains(&p.id));
+    pub fn forget(&self, dir: &Path, ids: &[u32]) {
+        self.plays
+            .lock()
+            .retain(|p| p.path.parent() != Some(dir) || !ids.contains(&p.id));
     }
 }
 

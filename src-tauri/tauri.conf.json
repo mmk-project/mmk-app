@@ -4,7 +4,7 @@
   "mainBinaryName": "MMK",
   "identifier": "net.lightouch.mmk",
   "build": {
-    "frontendDist": "../dist",
+    "frontendDist": "../target/dist",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "npm run dev:ui",
     "beforeBuildCommand": "npm run build:ui"

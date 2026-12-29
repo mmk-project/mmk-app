@@ -1,8 +1,10 @@
-//! Exact combat windows. Only the sparse totals and best intervals cross the UI boundary.
+//! Exact combat windows. Sparse damage samples retain sub-tick timing for the UI.
+use crate::entity::CombatantId;
 use crate::fight::{DOUBLE, POWERFUL, RAPID};
 use crate::view::{ActorSeries, Role, SkillSeries, TimelineDetail, step_ticks};
 use crate::{Hit, TICK};
 use serde::{Deserialize, Serialize};
+use serde_with::{As, Same};
 use std::collections::HashMap;
 
 /// (start in seconds, damage). The duration is min(10, selected seconds).
@@ -17,6 +19,8 @@ pub struct Selection {
     pub to: f64,
     pub best: Best,
     /// Source id, best alone, best with its pets (when present).
+    #[serde(with = "As::<Vec<(CombatantId, Same, Same)>>")]
+    #[cfg_attr(feature = "ts", ts(as = "Vec<(CombatantId, Best, Best)>"))]
     pub by_actor: Vec<(u64, Best, Best)>,
     /// Only needed for a proper subset. Whole selections reuse the chart data.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -49,6 +53,14 @@ fn best_window(hits: &[Timed<'_>], from: f64, to: f64) -> Best {
         }
     }
     best
+}
+
+fn sample(&(time, hit): &Timed<'_>) -> (f64, u64, u8) {
+    let flags = u8::from(hit.crit)
+        | (u8::from(hit.flags & RAPID != 0) << 1)
+        | (u8::from(hit.flags & POWERFUL != 0) << 2)
+        | (u8::from(hit.flags & DOUBLE != 0) << 3);
+    (time, hit.amount, flags)
 }
 
 fn series(id: u64, player: bool, hits: &[Timed<'_>], ticks: u32) -> ActorSeries {
@@ -86,6 +98,7 @@ fn series(id: u64, player: bool, hits: &[Timed<'_>], ticks: u32) -> ActorSeries 
     skills.sort_by_key(|s| (std::cmp::Reverse(s.total), s.id));
     ActorSeries {
         id,
+        samples: hits.iter().map(sample).collect(),
         kinds,
         skills,
         actor: None,
@@ -115,16 +128,26 @@ impl TimelineDetail {
             .iter()
             .filter_map(|h| {
                 let t = (h.t - start).max(0.);
-                (from < to
-                    && sources.contains_key(&h.src)
-                    && t >= from
-                    && (t < to || (to == duration && t == to)))
-                    .then_some((t, h))
+                sources.contains_key(&h.src).then_some((t, h))
             })
             .collect();
         side.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         for &p in &side {
             sources.get_mut(&p.1.src).unwrap().push(p);
+        }
+        // Reuse the sorted hit list. The chart stays complete when only the
+        // ranking is filtered to a selected interval.
+        for actor in &mut self.actors {
+            actor.samples = sources[&actor.id].iter().map(sample).collect();
+        }
+        if partial {
+            let inside = |&(t, _): &Timed<'_>| {
+                from < to && t >= from && (t < to || (to == duration && t == to))
+            };
+            side.retain(inside);
+            for own in sources.values_mut() {
+                own.retain(inside);
+            }
         }
         let mut actors = partial.then(Vec::new);
         let mut by_actor = Vec::with_capacity(self.actors.len());

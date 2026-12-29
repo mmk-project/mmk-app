@@ -3,9 +3,9 @@
 <p align="center"><strong>Only the Windows PC game client is supported.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/mmk-project/mmk-app/releases/latest"><strong>Download for Windows</strong></a> · <a href="GUIDE.md">User guide</a>
+  <a href="https://github.com/mmk-project/mmk-app/releases/latest"><strong>Download for Windows</strong></a> · <a href="docs/GUIDE.md">User guide</a>
   <br>
-  <strong>English</strong> · <a href="README.zh-TW.md">正體中文</a> · <a href="README.ja.md">日本語</a>
+  <strong>English</strong> · <a href="docs/README.zh-TW.md">正體中文</a> · <a href="docs/README.ja.md">日本語</a>
 </p>
 
 ![Selecting a DPS spike in MMK, then opening Hit analysis to inspect a critical hit and its bonuses](.github/screenshots/demo.en.gif)
@@ -34,13 +34,13 @@
 
 **User guide**
 
-- [Installation and controls](GUIDE.md#start) · [FAQ](GUIDE.md#help)
-- [Remote view](GUIDE.md#remote) · [Home screen and push notifications](GUIDE.md#home-screen)
+- [Installation and controls](docs/GUIDE.md#start) · [FAQ](docs/GUIDE.md#help)
+- [Remote view](docs/GUIDE.md#remote) · [Home screen and push notifications](docs/GUIDE.md#home-screen)
 
-> **Push notifications on mobile devices require HTTPS.** We recommend enabling and using [Tailscale HTTPS](GUIDE.md#tailscale). Avoid exposing remote view to the public internet.
+> **Push notifications on mobile devices require HTTPS.** We recommend enabling and using [Tailscale HTTPS](docs/GUIDE.md#tailscale). Avoid exposing remote view to the public internet.
 
 ---
 
 Unofficial companion. Captures packets passively without reading game memory.
 
-[Report an issue](https://github.com/mmk-project/mmk-app/issues) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE)
+[Report an issue](https://github.com/mmk-project/mmk-app/issues) · [Contribute](docs/CONTRIBUTING.md) · [UI design guidelines](docs/CONTRIBUTING.md#ui-design-guidelines) · [MIT](LICENSE)

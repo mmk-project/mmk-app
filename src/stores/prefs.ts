@@ -6,7 +6,6 @@ import { api, readOnly } from '@/lib/backend'
 import { units } from '@/lib/format'
 import { lang } from '@/lib/i18n'
 import { usePersisted } from '@/lib/persisted'
-import { MIN_SMOOTH } from '@/lib/series'
 import { DEFAULT_PREFS, type Prefs } from '@/types'
 
 /** Our own characters marked by hand; the oldest go past this many. */
@@ -14,9 +13,9 @@ const MAX_SELF = 8
 
 export const usePrefsStore = defineStore('prefs', () => {
   const showPets = usePersisted('mmk.showPets', DEFAULT_PREFS.showPets)
-  /** Chart line averaging window, seconds; at least MIN_SMOOTH. */
-  const smoothSecs = usePersisted('mmk.smoothSecs', DEFAULT_PREFS.smoothSecs)
-  if (!(smoothSecs.value >= MIN_SMOOTH)) smoothSecs.value = DEFAULT_PREFS.smoothSecs
+  const frameCount = (n: number) => Number.isInteger(n) && n >= 1 && n <= 100 ? n : DEFAULT_PREFS.smoothFrames
+  const smoothFrames = usePersisted('mmk.smoothFrames', DEFAULT_PREFS.smoothFrames)
+  smoothFrames.value = frameCount(smoothFrames.value)
   /** Names marked as our own characters by hand (in addition to the one detected). */
   const selfNames = usePersisted<string[]>('mmk.selfNames', [...DEFAULT_PREFS.selfNames])
   // Empty until chosen: then the language's (萬／億 in 正體中文 and 日本語, K／M／B in English).
@@ -33,30 +32,26 @@ export const usePrefsStore = defineStore('prefs', () => {
   const hideSmall = usePersisted('mmk.hideSmall', DEFAULT_PREFS.hideSmall)
   /** Daily and weekly missions: those needing a membership the account lacks left out. */
   const hideMembershipMissions = usePersisted('mmk.hideMembershipMissions', DEFAULT_PREFS.hideMembershipMissions)
-  /** The character page: wallet moneys not shown (a money not listed is shown). */
-  const hiddenMoneys = usePersisted<number[]>('mmk.hiddenMoneys', [...DEFAULT_PREFS.hiddenMoneys])
 
   /** This device only: summary cards for our own character instead of our whole side. */
   const personal = usePersisted('mmk.personalCards', false)
 
   const prefs = (): Prefs => ({
     showPets: showPets.value,
-    smoothSecs: smoothSecs.value,
+    smoothFrames: smoothFrames.value,
     units: units.value,
     selfNames: selfNames.value,
     foldPets: foldPets.value,
     hideSmall: hideSmall.value,
     hideMembershipMissions: hideMembershipMissions.value,
-    hiddenMoneys: hiddenMoneys.value,
   })
   function applyPrefs(p: Prefs) {
     showPets.value = p.showPets
-    smoothSecs.value = Math.max(MIN_SMOOTH, p.smoothSecs)
+    smoothFrames.value = frameCount(p.smoothFrames)
     selfNames.value = p.selfNames
     foldPets.value = p.foldPets
     hideSmall.value = p.hideSmall
     hideMembershipMissions.value = p.hideMembershipMissions
-    hiddenMoneys.value = p.hiddenMoneys
     // A change of units is a choice; carrying the language's own along is not.
     const next = p.units === 'en' ? 'en' : 'cjk'
     if (chosen() || next !== units.value) storedUnits.value = next
@@ -64,8 +59,18 @@ export const usePrefsStore = defineStore('prefs', () => {
   }
   /** Change some preferences; a viewer's changes stay on that device. */
   async function setPrefs(p: Partial<Prefs>) {
-    applyPrefs({ ...prefs(), ...p })
-    if (!readOnly()) await api.setPrefs(prefs())
+    const before = prefs()
+    applyPrefs({ ...before, ...p })
+    if (readOnly()) return
+    if (!Object.keys(p).length) {
+      await api.setPrefs(before)
+      return
+    }
+    const reply = await api.setConfig({}, undefined, before, p)
+    if (reply.outcome !== 'ok') {
+      const current = await api.getPrefs()
+      if (current) applyPrefs(current)
+    }
   }
 
   /** Mark or unmark a character as our own. */
@@ -79,12 +84,11 @@ export const usePrefsStore = defineStore('prefs', () => {
 
   return {
     showPets,
-    smoothSecs,
+    smoothFrames,
     selfNames,
     foldPets,
     hideSmall,
     hideMembershipMissions,
-    hiddenMoneys,
     units,
     personal,
     prefs,

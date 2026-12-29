@@ -4,13 +4,12 @@
 //! - Npcap runs in immediate mode with a kernel BPF filter on the server source port, so only
 //!   the packets we decode are copied to user space, the moment they arrive.
 //! - Decoding happens on the capture thread (no queues); only messages we use are decompressed.
-//! - The UI gets an event only when numbers changed, so idle costs nothing; with `throttle` on,
-//!   at most every `EMIT_MIN`, so a burst of hits is coalesced into one repaint.
+//! - Combat updates follow the configured host cadence. Idle fights send no new frames.
 
 use crate::mmk_core::{self, Core, Requests};
 use crate::msg::Msg;
 use crate::pcap::{self as pcapfile, LINKTYPE_ETHERNET};
-use mmk_meter::view::{meter_view, summaries, unix_now};
+use mmk_meter::view::{summaries, unix_now};
 use mmk_proto::Message;
 use mmk_proto::wire::{self, request};
 use parking_lot::Mutex;
@@ -27,12 +26,51 @@ use tauri::{AppHandle, Manager};
 
 use crate::history::History;
 use crate::profile::Store;
-use crate::sysstat::{Sampler, Usage};
+use crate::sysstat::Usage;
 use crate::tracker::{News, Tracker};
 
-/// Minimum spacing of meter events (10 Hz). Each is a snapshot of the fight (mostly the end of its
-/// timelines, see `web`), so this bounds the work and garbage of the UI as well as how often it repaints.
-const EMIT_MIN: Duration = Duration::from_millis(100);
+// The native monitor is authoritative for desktop and remote screens alike.
+const DISPLAY_RATE: u32 = u32::MAX;
+pub(crate) fn display_hz() -> u32 {
+    use windows_sys::Win32::Graphics::Gdi::{
+        DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW,
+    };
+    let mut mode = DEVMODEW::default();
+    mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+    // SAFETY: null selects the host's primary display. The output buffer is a
+    // DEVMODEW with the size set and no extra driver-specific data.
+    let ok = unsafe { EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut mode) };
+    if ok != 0 && mode.dmDisplayFrequency > 1 {
+        mode.dmDisplayFrequency
+    } else {
+        60
+    }
+}
+
+fn emit_interval(rate: u32, monitor: u32) -> Duration {
+    match rate {
+        0 => Duration::ZERO,
+        DISPLAY_RATE => Duration::from_secs_f64(1.0 / monitor as f64),
+        hz => Duration::from_secs_f64(1.0 / hz as f64),
+    }
+}
+#[cfg(test)]
+#[test]
+fn cadence_matches_host_and_fifo() {
+    for hz in [10, 15, 30, 60] {
+        assert_eq!(
+            emit_interval(hz, 144),
+            Duration::from_secs_f64(1.0 / hz as f64)
+        );
+    }
+    assert_eq!(
+        emit_interval(DISPLAY_RATE, 144),
+        Duration::from_secs_f64(1.0 / 144.)
+    );
+    assert_eq!(emit_interval(0, 144), Duration::ZERO);
+    assert!(display_hz() > 1);
+}
+
 const STATUS_EVERY: Duration = Duration::from_secs(1);
 
 /// Finished fights kept in memory; older ones are read back from disk (`History`) when asked for.
@@ -42,7 +80,11 @@ const KEEP_IN_MEMORY: usize = 4;
 #[derive(Clone, Debug)]
 pub enum Source {
     /// A network adapter; the raw packets are also saved as a .pcap while the settings say so ([`recording_of`]).
-    Live { device: String, description: String },
+    Live {
+        device: String,
+        description: String,
+        manual: bool,
+    },
     /// A recording played at `speed` times its pace, as if live (`MMK_REPLAY`, for measuring and
     /// testing; the `replay_enabled` setting). A folder plays its recordings one after
     /// another, waiting at most `MAX_GAP_SECS` between them.
@@ -112,6 +154,10 @@ pub(crate) fn set_warning(warnings: &mut Vec<Warn>, kind: WarnKind, detail: Opti
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
+    /// Refresh rate of the host display.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub display_hz: Option<u32>,
     pub state: State,
     pub source: Msg,
     pub error: Option<Msg>,
@@ -144,18 +190,30 @@ pub struct Status {
     pub usage: Usage,
 }
 
+impl Status {
+    /// Usage belongs to the app, across captures and while waiting for a game.
+    fn reset(&mut self, state: State, source: Msg) {
+        *self = Self {
+            state,
+            source,
+            usage: self.usage,
+            display_hz: self.display_hz,
+            ..Default::default()
+        };
+    }
+}
+
 pub struct Engine {
     pub tracker: Arc<Mutex<Tracker>>,
     /// The profiles, and the one in use: its fights saved to disk (each when it closes and when capture stops), world,
     /// missions and guild lines. Locked after the tracker.
     store: Arc<Mutex<Store>>,
-    /// Space meter events at least `EMIT_MIN` apart; read on every event, so it applies at once.
-    pub throttle: Arc<AtomicBool>,
-    /// Chart resolution, ms per timeline entry.
-    pub step_ms: Arc<AtomicU32>,
+    rate_hz: Arc<AtomicU32>,
     /// How many of the top actors the live chart draws (Config::chart_actors).
     pub chart_actors: Arc<AtomicU32>,
     running: Mutex<Option<(Arc<AtomicBool>, JoinHandle<()>)>>,
+    /// The settings actually used by the latest capture, independent of unsaved form changes.
+    starts: CaptureStarts,
     pub status: Arc<Mutex<Status>>,
     /// Who-is-who kept from the last run, until the core has it.
     resume: Arc<Mutex<Option<wire::Resume>>>,
@@ -423,15 +481,17 @@ fn resume_of(root: &Path, region: &str, found: &crate::fs::Found) -> Option<wire
 }
 
 /// Drop the fights older than `days` from `history` (deleting their files, writing its index) on a thread of its own:
-/// [`Engine::apply`] runs on the main thread (saving the settings), which must not wait for the disk, and with
-/// nothing locked.
-fn prune_fights(history: Arc<History>, days: u32) {
+/// [`Engine::apply`] hands back the running job without waiting on the history or holding the profile lock.
+fn prune_fights(
+    history: Arc<History>,
+    days: u32,
+) -> Option<JoinHandle<crate::history::DeleteReport>> {
     let spawned = std::thread::Builder::new()
         .name("mmk-prune".into())
         .spawn(move || history.set_keep_days(days));
-    if let Err(e) = spawned {
-        crate::log::warn(format_args!("history: no thread to drop old fights: {e}"));
-    }
+    spawned
+        .map_err(|e| crate::log::warn(format_args!("history: no thread to drop old fights: {e}")))
+        .ok()
 }
 
 /// [`save_world`] in the profile in use: the store is locked only to know where, not while the disk writes. Live,
@@ -461,18 +521,17 @@ fn save_world(path: &std::path::Path, w: &wire::Resume) {
     }
 }
 
-fn chart(step_ms: &AtomicU32, actors: &AtomicU32) -> (f64, usize) {
-    (
-        step_ms.load(Ordering::Relaxed) as f64 / 1000.0,
-        actors.load(Ordering::Relaxed) as usize,
-    )
+// Base damage records stay on the meter's native grid. UI frames are sampled
+// independently from cumulative damage, including intervals shorter than TICK.
+fn chart(actors: &AtomicU32) -> (f64, usize) {
+    (mmk_meter::TICK, actors.load(Ordering::Relaxed) as usize)
 }
 
 impl Engine {
     /// Take the settings that apply while running (at start, and when they are saved); `default_captures`: the data
     /// folder's `captures` ([`recording_of`]). The capture running follows a recording asked otherwise
     /// ([`Recorder::follow`]) without starting again.
-    pub fn apply(&self, c: &crate::config::Config, default_captures: &Path) {
+    pub fn configure(&self, c: &crate::config::Config, default_captures: &Path) {
         self.recording.lock().set(recording_of(c, default_captures));
         crate::watchdog::set_deadlock_detection(c.detects_deadlocks());
         crate::log::set_stderr(c.logs_to_stderr());
@@ -481,12 +540,31 @@ impl Engine {
             tracker.fights.idle = c.idle_secs;
             tracker.fights.record_fields = c.record_fields;
         }
-        self.throttle.store(c.throttle_ui, Ordering::Relaxed);
-        self.step_ms
-            .store(crate::config::step_ms(c.chart_step), Ordering::Relaxed);
+        self.rate_hz
+            .store(c.update_rate.hz(DISPLAY_RATE), Ordering::Relaxed);
         self.chart_actors.store(c.chart_actors, Ordering::Relaxed);
+    }
+
+    /// Only a retention change needs a new pruning job. The command worker collects the report.
+    pub fn apply(
+        &self,
+        c: &crate::config::Config,
+        default_captures: &Path,
+    ) -> Option<JoinHandle<crate::history::DeleteReport>> {
+        self.configure(c, default_captures);
         let history = self.store.lock().set_keep_days(c.history_days);
-        prune_fights(history, c.history_days);
+        prune_fights(history, c.history_days)
+    }
+
+    pub fn live_port(&self) -> Option<u16> {
+        self.starts.active.lock().as_ref().map(|(port, _)| *port)
+    }
+
+    pub fn follows(&self, c: &crate::config::Config) -> bool {
+        self.starts.follows(c)
+    }
+    pub fn observe_start(&self, c: &crate::config::Config) -> tokio::sync::oneshot::Receiver<bool> {
+        self.starts.observe(c)
     }
 
     /// The fights of the profile in use.
@@ -501,7 +579,7 @@ impl Engine {
 
     /// The chart's resolution (seconds a point) and how many actors it draws.
     pub fn chart(&self) -> (f64, usize) {
-        chart(&self.step_ms, &self.chart_actors)
+        chart(&self.chart_actors)
     }
 
     pub fn new(idle: f64, store: Store) -> Self {
@@ -519,10 +597,10 @@ impl Engine {
             store: Arc::new(Mutex::new(store)),
             resume: Arc::new(Mutex::new(resume)),
             tracker: Arc::new(Mutex::new(tracker)),
-            throttle: Arc::new(AtomicBool::new(true)),
-            step_ms: Arc::new(AtomicU32::new(1000)),
+            rate_hz: Arc::new(AtomicU32::new(10)),
             chart_actors: Arc::new(AtomicU32::new(mmk_meter::view::TIMELINE_ACTORS as u32)),
             running: Mutex::new(None),
+            starts: Default::default(),
             status: Arc::new(Mutex::new(Status {
                 state: State::Idle,
                 ..Default::default()
@@ -534,7 +612,8 @@ impl Engine {
     /// Start with the saved settings, including recording preferences.
     pub fn with_settings(store: Store, c: &crate::config::Config, default_captures: &Path) -> Self {
         let engine = Self::new(c.idle_secs, store);
-        engine.apply(c, default_captures);
+        // History::open already pruned this profile using its saved retention.
+        engine.configure(c, default_captures);
         engine
     }
 
@@ -590,11 +669,7 @@ impl Engine {
     pub fn wait_for_game(&self, app: &AppHandle, note: Msg) {
         self.stop();
         let mut s = self.status.lock();
-        *s = Status {
-            state: State::Waiting,
-            source: note,
-            ..Default::default()
-        };
+        s.reset(State::Waiting, note);
         crate::web::emit(app, "status", s.clone());
     }
 
@@ -610,14 +685,27 @@ impl Engine {
             }
             self.save_current();
         }
+        let startup = match &source {
+            Source::Live { device, manual, .. } => {
+                Some(self.starts.begin(port, manual.then(|| device.clone())))
+            }
+            Source::Replay { path, speed } => {
+                self.starts.active.lock().take();
+                crate::dev::take_startup(path, *speed).map(|tx| CaptureAttempt {
+                    settings: None,
+                    ack: Some(tx),
+                    active: self.starts.active.clone(),
+                })
+            }
+        };
         let stop = Arc::new(AtomicBool::new(false));
         let ctx = Ctx {
+            startup: Mutex::new(startup),
             app,
             stop: stop.clone(),
             tracker: self.tracker.clone(),
             store: self.store.clone(),
-            throttle: self.throttle.clone(),
-            step_ms: self.step_ms.clone(),
+            rate_hz: self.rate_hz.clone(),
             chart_actors: self.chart_actors.clone(),
             status: self.status.clone(),
             port,
@@ -633,13 +721,67 @@ impl Engine {
     }
 }
 
+type CaptureSettings = (u16, Option<String>);
+type StartAck = tokio::sync::oneshot::Sender<bool>;
+#[derive(Default)]
+struct CaptureStarts {
+    active: Arc<Mutex<Option<CaptureSettings>>>,
+    requested: Mutex<Option<(CaptureSettings, StartAck)>>,
+}
+
+impl CaptureStarts {
+    fn settings(c: &crate::Config) -> CaptureSettings {
+        (c.port, c.device.clone().filter(|_| c.device_manual))
+    }
+    fn follows(&self, c: &crate::Config) -> bool {
+        self.active.lock().as_ref() == Some(&Self::settings(c))
+    }
+    fn observe(&self, c: &crate::Config) -> tokio::sync::oneshot::Receiver<bool> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        *self.requested.lock() = Some((Self::settings(c), tx));
+        rx
+    }
+    // A start queued by the game watcher may run first. Only an attempt
+    // with the requested settings can acknowledge the settings command.
+    fn begin(&self, port: u16, nic: Option<String>) -> CaptureAttempt {
+        self.active.lock().take();
+        let settings = (port, nic);
+        let ack = self
+            .requested
+            .lock()
+            .take_if(|(wanted, _)| *wanted == settings)
+            .map(|(_, tx)| tx);
+        CaptureAttempt {
+            settings: Some(settings),
+            ack,
+            active: self.active.clone(),
+        }
+    }
+}
+
+struct CaptureAttempt {
+    settings: Option<CaptureSettings>,
+    ack: Option<StartAck>,
+    active: Arc<Mutex<Option<CaptureSettings>>>,
+}
+impl CaptureAttempt {
+    fn finish(self, started: bool) {
+        if started {
+            *self.active.lock() = self.settings;
+        }
+        if let Some(ack) = self.ack {
+            let _ = ack.send(started);
+        }
+    }
+}
+
 struct Ctx {
+    startup: Mutex<Option<CaptureAttempt>>,
     app: AppHandle,
     stop: Arc<AtomicBool>,
     tracker: Arc<Mutex<Tracker>>,
     store: Arc<Mutex<Store>>,
-    throttle: Arc<AtomicBool>,
-    step_ms: Arc<AtomicU32>,
+    rate_hz: Arc<AtomicU32>,
     chart_actors: Arc<AtomicU32>,
     status: Arc<Mutex<Status>>,
     port: u16,
@@ -877,6 +1019,9 @@ impl Ctx {
     /// Say what the recording did ([`Recorder::follow`]): what failed, in the log; the status bar's warning as
     /// [`warning_after`] says (a recording that failed before is not this one's trouble).
     fn set_error(&self, e: Msg) {
+        if let Some(attempt) = self.startup.lock().take() {
+            attempt.finish(false)
+        }
         crate::log::error(format_args!("capture: {e}"));
         let mut s = self.status.lock();
         s.state = State::Error;
@@ -894,14 +1039,7 @@ impl Ctx {
         let Some(dec) = mmk_core::get() else {
             return self.set_error(mmk_core::missing());
         };
-        {
-            let mut s = self.status.lock();
-            *s = Status {
-                state: State::Live,
-                source: name.clone(),
-                ..Default::default()
-            };
-        }
+        self.status.lock().reset(State::Live, name.clone());
         crate::log::info(format_args!("capture: start on {name}"));
         let _watchdog = crate::watchdog::start(
             self.heartbeat.clone(),
@@ -988,11 +1126,31 @@ impl Ctx {
             Ok(rx)
         });
         match started {
-            Ok(rx) => self.count(dec, &mut src, &rx, source_warning),
+            Ok(rx) => {
+                // Both Tracker::connect and the actual device start succeeded.
+                if let Some(attempt) = self.startup.lock().take() {
+                    attempt.finish(true)
+                }
+                self.count(dec, &mut src, &rx, source_warning)
+            }
             Err(e) => self.set_error(Msg::text(e)),
         }
         // `count` also ends by an early return: the loop is not running, whichever way it ended.
         self.heartbeat.pause();
+        // Clear even unselected entities across captures. A final batch may have cleared the
+        // card already without reaching the next throttled update.
+        let cleared = {
+            let mut tracker = self.tracker.lock();
+            tracker.clear_login();
+            tracker.reset_live_targets()
+        };
+        if cleared || crate::web::meter_wanted() {
+            let tracker = self.tracker.lock();
+            let (step, actors) = chart(&self.chart_actors);
+            let view = tracker.display(&tracker.fights.current, step, actors);
+            drop(tracker);
+            crate::web::emit_meter(&self.app, view);
+        }
         if device.is_some()
             && let Err(e) = dec.ask(request::Kind::StopCapture(wire::StopCapture {}))
         {
@@ -1014,10 +1172,10 @@ impl Ctx {
         rx: &Receiver<wire::Events>,
         source_warning: Option<String>,
     ) {
-        let mut sampler = Sampler::new();
         let mut dirty = false;
         let mut history_dirty = true;
-        let mut last_emit = Instant::now() - EMIT_MIN;
+        let mut last_emit = Instant::now() - Duration::from_secs(1);
+        let mut monitor = display_hz();
         let mut last_status = Instant::now();
         // The kinds the core last said look moved (`Status.drifted_kinds`).
         let mut drifted: Vec<wire::DriftedKind> = vec![];
@@ -1061,18 +1219,37 @@ impl Ctx {
                     Err(e) => return self.set_error(e),
                 }
             }
+            let interval = emit_interval(self.rate_hz.load(Ordering::Relaxed), monitor);
+            let wait = if (dirty || history_dirty)
+                && !interval.is_zero()
+                && (crate::web::meter_wanted()
+                    || history_dirty
+                    || crate::overlay::meter_wanted(&self.app))
+            {
+                interval
+                    .saturating_sub(last_emit.elapsed())
+                    .min(Duration::from_millis(50))
+            } else {
+                Duration::from_millis(50)
+            };
             let mut got: Vec<wire::Events> = match (&*src, stopping) {
-                (Packets::Live(_), false) => match rx.recv_timeout(Duration::from_millis(50)) {
+                (Packets::Live(_), false) => match rx.recv_timeout(wait) {
                     Ok(b) => vec![b],
                     Err(RecvTimeoutError::Timeout) => vec![],
                     Err(RecvTimeoutError::Disconnected) => return,
                 },
                 _ => vec![],
             };
-            got.extend(rx.try_iter());
+            // In FIFO mode never fold a pending live update into its successor.
+            if !interval.is_zero() || stopping {
+                got.extend(rx.try_iter());
+            } else if got.is_empty() {
+                got.extend(rx.try_iter().take(1));
+            }
             let mut news = Default::default();
             // Live, a fight over closes when the idle time is up, not only when the next hit comes.
             let now = matches!(&*src, Packets::Live(_)).then(unix_now);
+            let previous_generation = self.store.lock().generation;
             let mut applied =
                 crate::tracker::apply_at(&self.tracker, got, &mut news, now, |tracker| {
                     crate::profile::told(&mut self.store.lock(), tracker)
@@ -1086,6 +1263,9 @@ impl Ctx {
                 let tracker = self.tracker.lock();
                 self.store.lock().due(&tracker)
             };
+            if self.store.lock().generation != previous_generation {
+                crate::web::emit(&self.app, "barter", crate::get_barter(self.app.state()));
+            }
             if let Some(history) = due {
                 history.wait();
             }
@@ -1185,7 +1365,7 @@ impl Ctx {
                     .change(progress_problem.as_ref(), trouble.as_ref());
                 progress_problem = trouble;
                 crate::overlay::progress(&self.app, &p);
-                crate::web::emit(&self.app, "progress", p);
+                crate::emit_progress(&self.app, p);
             }
             if let Some(ts) = applied.last_t {
                 let c = applied.change;
@@ -1217,14 +1397,11 @@ impl Ctx {
             // waits until then. Saved fights played again are asked for by each viewer, not sent from here.
             let show =
                 dirty && (crate::web::meter_wanted() || crate::overlay::meter_wanted(&self.app));
-            if (show || history_dirty)
-                && (!self.throttle.load(Ordering::Relaxed) || last_emit.elapsed() >= EMIT_MIN)
-            {
+            if (show || history_dirty) && last_emit.elapsed() >= interval {
                 let tracker = self.tracker.lock();
-                let (step, actors) = chart(&self.step_ms, &self.chart_actors);
-                let v = show
-                    .then(|| meter_view(&tracker.fights, &tracker.fights.current, step, actors));
-                let hist = history_dirty.then(|| history.summaries(summaries(&tracker.fights)));
+                let (step, actors) = chart(&self.chart_actors);
+                let v = show.then(|| tracker.display(&tracker.fights.current, step, actors));
+                let hist = history_dirty.then(|| history.rows(summaries(&tracker.fights)));
                 drop(tracker);
                 if let Some(v) = v {
                     crate::web::emit_meter(&self.app, v);
@@ -1238,7 +1415,6 @@ impl Ctx {
             }
             if last_status.elapsed() >= STATUS_EVERY {
                 last_status = Instant::now();
-                let usage = sampler.sample();
                 let (in_combat, fight, idle, received) = {
                     let mut tracker = self.tracker.lock();
                     history.release_saved_hits(&mut tracker.fights);
@@ -1257,6 +1433,8 @@ impl Ctx {
                         crate::log::info(format_args!("fight: over (no hits for {idle} s)"));
                     }
                 }
+                monitor = display_hz();
+                s.display_hz = Some(monitor);
                 s.in_combat = in_combat;
                 s.received = received;
                 s.packets = core.packets;
@@ -1286,7 +1464,6 @@ impl Ctx {
                     0.0
                 };
                 s.latency_max_ms = lat_max;
-                s.usage = usage;
                 let store = self.store.lock();
                 s.profile = store.info();
                 s.unidentified = !store.identified() && core.flows > 0;
@@ -1317,17 +1494,6 @@ impl Ctx {
             }
         }
         self.heartbeat.pause();
-        // A stopped capture cannot confirm a live selection. Leave the fight itself intact.
-        let cleared = self.tracker.lock().fights.event(&wire::Event {
-            kind: Some(wire::event::Kind::AimChange(wire::AimChange::default())),
-        });
-        if cleared.updated {
-            let tracker = self.tracker.lock();
-            let (step, actors) = chart(&self.step_ms, &self.chart_actors);
-            let view = meter_view(&tracker.fights, &tracker.fights.current, step, actors);
-            drop(tracker);
-            crate::web::emit_meter(&self.app, view);
-        }
         let mut s = self.status.lock();
         s.state = State::Idle;
         s.in_combat = false;
@@ -1380,7 +1546,54 @@ fn in_combat(current: &mmk_meter::Fight, idle: f64, now: f64) -> bool {
 }
 
 #[cfg(test)]
+mod usage_tests;
+
+#[cfg(test)]
 mod tests {
+    #[test]
+    fn command_once_replay_reports_start_or_failure_without_marking_live_capture() {
+        use super::{CaptureAttempt, CaptureStarts};
+        let starts = CaptureStarts::default();
+        for result in [false, true] {
+            let (tx, mut rx) = tokio::sync::oneshot::channel();
+            let attempt = CaptureAttempt {
+                settings: None,
+                ack: Some(tx),
+                active: starts.active.clone(),
+            };
+            assert!(rx.try_recv().is_err());
+            attempt.finish(result);
+            assert_eq!(rx.try_recv(), Ok(result));
+            assert!(starts.active.lock().is_none());
+        }
+    }
+
+    #[test]
+    fn settings_recovery_capture_requires_actual_start_for_this_request() {
+        use super::CaptureStarts;
+        let starts = CaptureStarts::default();
+        let config = crate::Config {
+            port: 16001,
+            ..Default::default()
+        };
+        let mut ack = starts.observe(&config);
+        // A queued request has no result yet. A different start cannot acknowledge it.
+        starts.begin(16000, None).finish(true);
+        assert!(ack.try_recv().is_err());
+        let attempt = starts.begin(16001, None);
+        assert!(!starts.follows(&config));
+        assert!(ack.try_recv().is_err());
+        attempt.finish(false);
+        assert_eq!(ack.try_recv(), Ok(false));
+        assert!(!starts.follows(&config));
+        let mut ack = starts.observe(&config);
+        let attempt = starts.begin(16001, None);
+        assert!(ack.try_recv().is_err());
+        attempt.finish(true);
+        assert_eq!(ack.try_recv(), Ok(true));
+        assert!(starts.follows(&config));
+    }
+
     use mmk_proto::{Message, wire};
     use std::time::{Duration, SystemTime};
 

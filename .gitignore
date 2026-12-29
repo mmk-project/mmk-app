@@ -13,7 +13,7 @@
 /src/dev/names.json
 /src/dev/icons/
 
-# Playwright (e2e/)
+# Legacy Playwright output (new runs write under target/)
 /playwright-report
 /test-results
 /*.zip

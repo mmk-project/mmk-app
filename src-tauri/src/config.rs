@@ -11,6 +11,37 @@ pub const GAME_PORT: u16 = 16000;
 /// The game's executable: capture runs while it does.
 pub const GAME_EXE: &str = "MabinogiMobile.exe";
 
+/// The host owns the cadence for every viewer. Zero Hz means ordered, unthrottled delivery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub enum UpdateRate {
+    #[default]
+    #[serde(rename = "10")]
+    Hz10,
+    #[serde(rename = "15")]
+    Hz15,
+    #[serde(rename = "30")]
+    Hz30,
+    #[serde(rename = "60")]
+    Hz60,
+    #[serde(rename = "display")]
+    Display,
+    #[serde(rename = "unlimited")]
+    Unlimited,
+}
+impl UpdateRate {
+    pub fn hz(self, display_hz: u32) -> u32 {
+        match self {
+            Self::Hz10 => 10,
+            Self::Hz15 => 15,
+            Self::Hz30 => 30,
+            Self::Hz60 => 60,
+            Self::Display => display_hz,
+            Self::Unlimited => 0,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -25,10 +56,8 @@ pub struct Config {
     pub device_manual: bool,
     pub port: u16,
     pub idle_secs: f64,
-    /// Update the UI at most 10 times a second (`engine::EMIT_MIN`).
-    pub throttle_ui: bool,
-    /// Chart resolution, seconds per point (0.1–1).
-    pub chart_step: f64,
+    #[cfg_attr(test, ts(inline))]
+    pub update_rate: UpdateRate,
     /// How many actors the live chart draws (have timelines), besides our own character.
     pub chart_actors: u32,
     /// Let the WebView draw with the GPU: smoother, but its GPU process takes some 100 MB more. Read at
@@ -96,8 +125,12 @@ pub struct Config {
 /// same (any viewer may change them).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct BarterTrack {
+    pub targets: std::collections::BTreeMap<u32, crate::tracking::PurchaseGoal>,
+    pub favorites: Vec<String>,
+    pub custom: std::collections::BTreeMap<String, u32>,
+    pub revision: String,
     /// Products followed, by key.
     pub tracked: Vec<u32>,
     /// The shops' order, by key; shops not listed go after.
@@ -111,6 +144,10 @@ pub struct BarterTrack {
 impl Default for BarterTrack {
     fn default() -> Self {
         Self {
+            targets: Default::default(),
+            favorites: vec![],
+            custom: Default::default(),
+            revision: "0".into(),
             tracked: vec![],
             order: vec![],
             by_area: true,
@@ -125,7 +162,7 @@ impl Default for BarterTrack {
 #[serde(rename_all = "camelCase")]
 pub struct Prefs {
     pub show_pets: bool,
-    pub smooth_secs: f64,
+    pub smooth_frames: u8,
     /// cjk or en.
     #[cfg_attr(test, ts(type = "'cjk' | 'en'"))]
     pub units: String,
@@ -137,21 +174,18 @@ pub struct Prefs {
     pub hide_small: bool,
     /// Daily and weekly missions: those needing a membership the account lacks are left out.
     pub hide_membership_missions: bool,
-    /// The character page: moneys of the wallet not shown (`MoneyStockState.money`); one not listed is shown.
-    pub hidden_moneys: Vec<u32>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
         Self {
             show_pets: true,
-            smooth_secs: 1.0,
+            smooth_frames: 2,
             units: "cjk".into(),
             self_names: vec![],
             fold_pets: true,
             hide_small: true,
             hide_membership_missions: false,
-            hidden_moneys: vec![],
         }
     }
 }
@@ -225,8 +259,7 @@ impl Default for Config {
             device_manual: false,
             port: GAME_PORT,
             idle_secs: 20.0,
-            throttle_ui: true,
-            chart_step: 1.0,
+            update_rate: UpdateRate::default(),
             chart_actors: mmk_meter::view::TIMELINE_ACTORS as u32,
             gpu_acceleration: false,
             history_days: 30,
@@ -255,10 +288,6 @@ impl Default for Config {
     }
 }
 
-pub(crate) fn step_ms(step: f64) -> u32 {
-    (step.clamp(0.1, 1.0) * 1000.0).round() as u32
-}
-
 impl Config {
     /// Every number within the range the settings page allows; a recordings folder that is not an absolute path left out.
     pub(crate) fn clamped(mut self) -> Self {
@@ -271,11 +300,6 @@ impl Config {
             self.idle_secs.clamp(1.0, 600.0)
         } else {
             20.0
-        };
-        self.chart_step = if self.chart_step.is_finite() {
-            self.chart_step.clamp(0.1, 1.0)
-        } else {
-            1.0
         };
         self.chart_actors = self
             .chart_actors
@@ -328,6 +352,35 @@ impl Config {
         Ok(next.clamped())
     }
 
+    /// Form writes reject values that loading an old file would silently clamp.
+    /// Nested notification leaves have independent baselines, too.
+    pub fn checked_changes(
+        &self,
+        base: &Fields,
+        changes: &Fields,
+        remote: bool,
+    ) -> Result<Self, Msg> {
+        let merged = merge(&object(self), base, changes)?;
+        let next = self.with_changes(&merged, remote)?;
+        let normalized = object(&next);
+        if !matches_fields(&normalized, &merged)
+            || !next.overlay.valid_changes(&self.overlay)
+            || (changes.contains_key("idleSecs") && next.idle_secs.fract() != 0.)
+            || (changes.contains_key("chartActors") && next.chart_actors > 32)
+            || (next.notify.barter.lead_mins != self.notify.barter.lead_mins)
+            || next
+                .notify
+                .summon_characters
+                .iter()
+                .any(|id| id.parse::<u64>().is_err())
+            || (next.device_manual && next.device.as_deref().is_none_or(str::is_empty))
+            || (changes.contains_key("webKey") || changes.contains_key("webAdminKey"))
+        {
+            return Err(invalid());
+        }
+        Ok(next)
+    }
+
     /// Whether capture has to start again for `next` to take effect ([`Setting::restarts_capture`]).
     pub(crate) fn restarts_capture(&self, next: &Config) -> bool {
         let (a, b) = (
@@ -343,6 +396,8 @@ impl Config {
     /// What a viewer is shown: nothing about this PC's adapters, nor the keys.
     pub(crate) fn for_viewer(mut self) -> Self {
         (self.device, self.device_description) = (None, None);
+        self.device_manual = false;
+        self.capture_dir.clear();
         (self.web_key, self.web_admin_key) = (String::new(), String::new());
         self
     }
@@ -440,13 +495,40 @@ const ALL_FLAGS: [EnvFlag; 5] = [
     LOG_STDERR,
 ];
 
+// Convert only the retired display fields when reading files. Commands accept
+// the current schema exclusively. Preserve unrecognised preference fields.
+fn read_settings<T: DeserializeOwned>(what: &str, bytes: &[u8]) -> serde_json::Result<T> {
+    let mut value: serde_json::Value = serde_json::from_slice(bytes)?;
+    if let Some(fields) = value.as_object_mut() {
+        if what == "config"
+            && !fields.contains_key("updateRate")
+            && let Some(old) = fields.get("throttleUi").and_then(|v| v.as_bool())
+        {
+            fields.insert(
+                "updateRate".into(),
+                if old { "10" } else { "unlimited" }.into(),
+            );
+        }
+        if what == "prefs"
+            && !fields.contains_key("smoothFrames")
+            && let Some(seconds) = fields.get("smoothSecs").and_then(|v| v.as_f64())
+        {
+            fields.insert(
+                "smoothFrames".into(),
+                ((seconds * 10.).round().clamp(1., 100.) as u8).into(),
+            );
+        }
+    }
+    serde_json::from_value(value)
+}
+
 /// The settings needed before the app exists (the WebView's switches, the log on stderr), from `config.json` as it is
 /// then (the defaults when it is missing or does not read; the app's own loading of it, which sets a bad file aside,
 /// comes later).
 pub(crate) fn early() -> Config {
     crate::rebuild::app_dir()
         .and_then(|d| std::fs::read(d.join("config.json")).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
+        .and_then(|b| read_settings("config", &b).ok())
         .unwrap_or_default()
 }
 
@@ -508,10 +590,9 @@ pub const SETTINGS: &[Setting] = &[
     s("deviceManual", false, true),
     s("port", true, true),
     s("idleSecs", true, false),
-    s("throttleUi", true, false),
-    s("chartStep", true, false),
+    s("updateRate", true, false),
     s("chartActors", true, false),
-    s("gpuAcceleration", true, false),
+    s("gpuAcceleration", false, false),
     s("historyDays", true, false),
     s("recordFields", true, false),
     s("saveCaptures", false, false),
@@ -540,27 +621,341 @@ fn setting(key: &str) -> Option<&'static Setting> {
     SETTINGS.iter().find(|s| s.key == key)
 }
 
+pub type Fields = serde_json::Map<String, serde_json::Value>;
+fn invalid() -> Msg {
+    Msg::with("err.config.badValue", &[("e", &"")])
+}
+
+fn object<T: Serialize>(v: &T) -> Fields {
+    serde_json::from_value(serde_json::to_value(v).expect("serializable settings"))
+        .expect("settings object")
+}
+
+// JS serializes 1.0 as 1. Keys and all other values must match exactly.
+fn same(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    a == b || (a.is_number() && a.as_f64() == b.as_f64())
+}
+
+fn matches_fields(current: &Fields, expected: &Fields) -> bool {
+    expected.iter().all(|(k, v)| {
+        current
+            .get(k)
+            .is_some_and(|now| match (now.as_object(), v.as_object()) {
+                (Some(a), Some(b)) => matches_fields(a, b),
+                _ => same(now, v),
+            })
+    })
+}
+
+fn merge(current: &Fields, base: &Fields, changes: &Fields) -> Result<Fields, Msg> {
+    if base.len() != changes.len() {
+        return Err(invalid());
+    }
+    let mut merged = Fields::new();
+    for (name, next) in changes {
+        let now = current.get(name).ok_or_else(invalid)?;
+        let before = base.get(name).ok_or_else(invalid)?;
+        let value = if let Some(all) = now.as_object() {
+            let mut full = all.clone();
+            let patch = next.as_object().ok_or_else(invalid)?;
+            if patch.is_empty() {
+                return Err(invalid());
+            }
+            full.extend(merge(all, before.as_object().ok_or_else(invalid)?, patch)?);
+            full.into()
+        } else {
+            if !same(now, before) {
+                return Err(invalid());
+            }
+            next.clone()
+        };
+        merged.insert(name.clone(), value);
+    }
+    Ok(merged)
+}
+
+impl Prefs {
+    pub fn checked_changes(&self, base: &Fields, changes: &Fields) -> Result<Self, Msg> {
+        let mut all = object(self);
+        all.extend(merge(&all, base, changes)?);
+        let next: Self = serde_json::from_value(all.into()).map_err(|_| invalid())?;
+        if !matches!(next.units.as_str(), "en" | "cjk") || !(1..=100).contains(&next.smooth_frames)
+        {
+            return Err(invalid());
+        }
+        Ok(next)
+    }
+}
+
+#[derive(Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum Operation {
+    Apply,
+    Save,
+    Query,
+    Restart,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SettingsRequest {
+    pub operation: Operation,
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub base: Fields,
+    #[serde(default)]
+    pub changes: Fields,
+    #[serde(default)]
+    pub prefs_base: Fields,
+    #[serde(default)]
+    pub prefs: Fields,
+    #[serde(default)]
+    pub confirmed: bool,
+    #[serde(default)]
+    pub risks: Vec<String>,
+    #[serde(default)]
+    pub attempt: String,
+}
+
+/// Only metadata about work already submitted is durable. Never store values, paths or credentials.
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct OperationRecord {
+    pub id: String,
+    pub version: String,
+    pub target: String,
+    pub fields: Vec<String>,
+    pub applied: bool,
+    pub rejected: bool,
+    pub config: String,
+    pub prefs: String,
+    pub cleanup: String,
+    pub restart: String,
+    pub restart_kind: String,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsReply {
+    #[cfg_attr(test, ts(type = "'ok' | 'failed' | 'partial' | 'unknown'"))]
+    pub outcome: &'static str,
+    pub record: Option<OperationRecord>,
+    pub next: String,
+    pub ended: bool,
+    pub trusted: bool,
+    pub automatic: &'static str,
+    pub active: &'static str,
+    pub live_port: Option<u16>,
+}
+
+pub fn affected(changes: &Fields, prefs: &Fields) -> Vec<String> {
+    fn names(path: &str, fields: &Fields, out: &mut Vec<String>) {
+        for (key, value) in fields {
+            let name = format!("{path}{key}");
+            match value.as_object() {
+                Some(nested) => names(&format!("{name}."), nested, out),
+                None => out.push(name),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    names("", changes, &mut out);
+    names("prefs.", prefs, &mut out);
+    out
+}
+
+/// No capture thread was launched when adapter detection found no traffic.
+/// The user can correct the saved port immediately in that case.
+pub enum Restart {
+    Started,
+    Failed,
+    Pending,
+    NoLaunch,
+}
+impl From<bool> for Restart {
+    fn from(ok: bool) -> Self {
+        if ok { Self::Started } else { Self::Failed }
+    }
+}
+impl Restart {
+    pub fn status(self) -> &'static str {
+        match self {
+            Self::Started => "ok",
+            Self::Failed => "failed",
+            Self::Pending => "unknown",
+            Self::NoLaunch => "notStarted",
+        }
+    }
+}
+
+impl OperationRecord {
+    pub fn outcome(&self) -> &'static str {
+        if self.rejected {
+            return "failed";
+        }
+        if !self.applied || self.config == "unknown" || self.prefs == "unknown" {
+            return "unknown";
+        }
+        if self.config == "failed" || self.prefs == "failed" {
+            return "partial";
+        }
+        if self.cleanup == "unknown" || self.restart == "unknown" {
+            return "unknown";
+        }
+        if self.cleanup == "failed"
+            || matches!(self.restart.as_str(), "needed" | "failed" | "notStarted")
+        {
+            return "partial";
+        }
+        "ok"
+    }
+    pub fn saved(&self) -> bool {
+        self.applied
+            && [&self.config, &self.prefs]
+                .into_iter()
+                .all(|s| s.is_empty() || s == "ok")
+    }
+    pub fn ended(&self) -> bool {
+        self.rejected
+            || self.saved() && self.restart == "notStarted"
+            || self.saved()
+                && matches!(self.cleanup.as_str(), "failed" | "unknown")
+                && !matches!(self.restart.as_str(), "needed" | "failed")
+    }
+}
+
+/// One last receipt per operation and authority. A ticket is consumed before application.
+/// An old request can never become new again, even after a subsequent receipt or a restart.
+pub struct OperationLog {
+    path: PathBuf,
+    pub readable: bool,
+    pub next: String,
+    pub record: Option<OperationRecord>,
+    // Absent in a new process. The values are used only to compare against the live files.
+    pub expected: Option<(Fields, Fields)>,
+}
+
+impl OperationLog {
+    pub fn open(path: PathBuf) -> Self {
+        let (record, readable) = match crate::fs::read_file(&path) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(r) => (Some(r), true),
+                Err(_) => (None, false),
+            },
+            Err(e) => (None, e.kind() == std::io::ErrorKind::NotFound),
+        };
+        Self {
+            path,
+            readable,
+            record,
+            next: crate::web::new_key(),
+            expected: None,
+        }
+    }
+
+    pub fn begin(&mut self, record: OperationRecord) -> bool {
+        if !self.readable
+            || record.version != self.next
+            || record.id.len() != 32
+            || !record.id.bytes().all(|b| b.is_ascii_hexdigit())
+            || !self.write(&record)
+        {
+            return false;
+        }
+        self.next = crate::web::new_key();
+        self.expected = None;
+        self.record = Some(record);
+        true
+    }
+    // Capture can complete after the command returns. Only its own pending
+    // receipt may be settled, never a newer request or another authority.
+    pub fn finish_capture(&mut self, id: &str, version: &str, result: Restart) {
+        if let Some(r) = &self.record
+            && r.id == id
+            && r.version == version
+            && r.restart_kind == "capture"
+            && r.restart == "unknown"
+        {
+            let mut settled = r.clone();
+            settled.restart = result.status().into();
+            self.finish(settled)
+        }
+    }
+
+    pub fn finish(&mut self, record: OperationRecord) {
+        if !self.write(&record) {
+            crate::log::warn(format_args!("settings: could not checkpoint result"));
+        }
+        self.record = Some(record);
+    }
+    pub fn write(&self, record: &OperationRecord) -> bool {
+        let bytes = serde_json::to_vec(record).expect("operation result");
+        crate::fs::write_atomic(&self.path, &bytes).is_ok()
+    }
+    pub fn current(&self, config: &Config, prefs: &Prefs) -> bool {
+        self.expected.as_ref().is_some_and(|(c, p)| {
+            // Whole-file reservations are independent. When only one save failed,
+            // later edits to an already saved file cannot orphan that reservation.
+            if let Some(record) = &self.record
+                && (record.config == "failed" || record.prefs == "failed")
+            {
+                return (record.config != "failed" || matches_fields(&object(config), c))
+                    && (record.prefs != "failed" || matches_fields(&object(prefs), p));
+            }
+            matches_fields(&object(config), c) && matches_fields(&object(prefs), p)
+        })
+    }
+}
+
 /// A JSON file MMK keeps ([`crate::fs::load_json`]) and what it holds now.
 pub struct KeptFile<T> {
     /// Names it in the log.
     what: &'static str,
     value: Mutex<T>,
+    /// Existing unmanaged preferences stay on disk, outside the command and event schemas.
+    disk_only: Fields,
     /// It was there but could not be opened at start: not written over this run.
     unreadable: bool,
+    pub trusted: bool,
+    /// A failed whole-file save remains owned by its original settings operation.
+    reserved: Mutex<Option<String>>,
     /// Its writes: an older value is never left on disk after a newer one, and no lock is held while writing.
     file: crate::fs::Writer,
+    #[cfg(test)]
+    writes: std::sync::atomic::AtomicUsize,
 }
 
 impl<T: Serialize + DeserializeOwned + Default> KeptFile<T> {
     /// What `path` holds; `T`'s default when nothing could be read (logged; a file of another shape is set aside).
     pub fn load(path: PathBuf, what: &'static str, found: &crate::fs::Found) -> Self {
-        let kept = crate::fs::load_json::<T>(what, &path, found);
+        let mut disk_only = Fields::new();
+        let kept = crate::fs::load_with(what, &path, found, |bytes| {
+            let typed: T = read_settings(what, bytes)?;
+            if what == "prefs"
+                && let Some(mut fields) = serde_json::from_slice::<Option<Fields>>(bytes)?
+            {
+                let managed = serde_json::to_value(&typed)?;
+                fields.retain(|key, _| key != "smoothSecs" && managed.get(key).is_none());
+                disk_only = fields;
+            }
+            Ok::<_, serde_json::Error>(typed)
+        });
         let unreadable = !kept.writable();
         Self {
             what,
+            trusted: matches!(kept, crate::fs::Kept::Read(_) | crate::fs::Kept::Missing),
+            reserved: Mutex::default(),
             value: Mutex::new(kept.or_default()),
+            disk_only,
             unreadable,
             file: crate::fs::Writer::new(path),
+            #[cfg(test)]
+            writes: Default::default(),
         }
     }
 
@@ -581,6 +976,24 @@ impl<T: Serialize + DeserializeOwned + Default> KeptFile<T> {
     /// Write what it holds now. Refused (and logged) when the file could not be opened at start. Saves at once leave
     /// the value taken last on disk ([`crate::fs::Writer`]).
     pub fn save(&self) -> Result<(), Msg> {
+        self.save_for(None)
+    }
+
+    pub fn reserved(&self) -> bool {
+        self.reserved.lock().is_some()
+    }
+
+    // Called with the value locked, before publishing an applied change.
+    pub fn reserve(&self, version: &str) {
+        *self.reserved.lock() = Some(version.to_owned())
+    }
+
+    #[cfg(test)]
+    pub fn writes(&self) -> usize {
+        self.writes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn save_for(&self, version: Option<&str>) -> Result<(), Msg> {
         if self.unreadable {
             crate::log::warn(format_args!(
                 "{}: {} could not be opened at start; not written over",
@@ -591,11 +1004,22 @@ impl<T: Serialize + DeserializeOwned + Default> KeptFile<T> {
         }
         let (n, bytes) = {
             let v = self.value.lock();
-            (
-                self.file.ticket(),
-                serde_json::to_vec_pretty(&*v).map_err(Msg::text)?,
-            )
+            if self.reserved.lock().as_deref() != version {
+                return Err(Msg::key("err.config.unreadable"));
+            }
+            let bytes = if self.disk_only.is_empty() {
+                serde_json::to_vec_pretty(&*v)
+            } else {
+                let mut stored = self.disk_only.clone();
+                let mut managed = serde_json::to_value(&*v).map_err(Msg::text)?;
+                stored.append(managed.as_object_mut().ok_or_else(invalid)?);
+                serde_json::to_vec_pretty(&stored)
+            };
+            (self.file.ticket(), bytes.map_err(Msg::text)?)
         };
+        #[cfg(test)]
+        self.writes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.file.write(n, bytes).map_err(|e| {
             crate::log::warn(format_args!(
                 "{}: {}: {e}",
@@ -603,7 +1027,50 @@ impl<T: Serialize + DeserializeOwned + Default> KeptFile<T> {
                 self.path().display()
             ));
             Msg::text(e)
-        })
+        })?;
+        if version.is_some() {
+            *self.reserved.lock() = None;
+        }
+        Ok(())
+    }
+}
+
+impl KeptFile<Config> {
+    /// The caller serializes this with settings. Publish only a key already saved.
+    /// A pending settings save owns the entire file and may not be completed here.
+    pub fn rotate_key(&self, admin: bool) -> Option<Config> {
+        let key = crate::web::new_key();
+        let (ticket, bytes) = {
+            let current = self.lock();
+            let mut candidate = current.clone();
+            if !self.trusted
+                || self.reserved()
+                || !candidate.web_enabled
+                || (admin && !candidate.web_admin)
+            {
+                return None;
+            }
+            if admin {
+                candidate.web_admin_key = key.clone()
+            } else {
+                candidate.web_key = key.clone()
+            }
+            let bytes = serde_json::to_vec_pretty(&candidate).ok()?;
+            self.reserve("rotation");
+            (self.file.ticket(), bytes)
+        };
+        let saved = self.file.write(ticket, bytes).is_ok();
+        let mut live = self.lock();
+        *self.reserved.lock() = None;
+        if !saved {
+            return None;
+        }
+        if admin {
+            live.web_admin_key = key
+        } else {
+            live.web_key = key
+        }
+        Some(live.clone())
     }
 }
 
@@ -616,6 +1083,200 @@ mod remote_tests {
             panic!("not an object")
         };
         m
+    }
+
+    #[test]
+    fn settings_recovery_preserves_disk_only_preferences() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.json");
+        let mut disk = object(&Prefs::default());
+        disk.insert("hiddenMoneys".into(), json!([3, 7]));
+        disk.insert("extra".into(), json!({"raw": true}));
+        std::fs::write(&path, serde_json::to_vec(&disk).unwrap()).unwrap();
+        let prefs =
+            KeptFile::<Option<Prefs>>::load(path.clone(), "prefs", &crate::fs::Found::default());
+        let current = prefs.lock().clone().unwrap();
+        assert_eq!(object(&current), object(&Prefs::default()));
+        assert!(
+            current
+                .checked_changes(
+                    &changes(json!({"extra": null})),
+                    &changes(json!({"extra": false}))
+                )
+                .is_err()
+        );
+        let updated = current
+            .checked_changes(
+                &changes(json!({"hideMembershipMissions": false})),
+                &changes(json!({"hideMembershipMissions": true})),
+            )
+            .unwrap();
+        *prefs.lock() = Some(updated);
+        prefs.reserve("1");
+        prefs.save_for(Some("1")).unwrap();
+        disk.insert("hideMembershipMissions".into(), json!(true));
+        let saved: Fields = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved, disk);
+        assert!(!object(&*prefs.lock()).contains_key("extra"));
+    }
+
+    #[test]
+    fn settings_recovery_a_changed_unsaved_value_cannot_be_restored_by_saving() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let mut log = OperationLog::open(dir.path().join("receipt.json"));
+        let config = Config {
+            idle_secs: 44.,
+            ..Default::default()
+        };
+        let prefs = Prefs {
+            show_pets: false,
+            ..Default::default()
+        };
+        log.expected = Some((
+            changes(json!({"idleSecs":22})),
+            changes(json!({"showPets":false})),
+        ));
+        log.record = Some(OperationRecord {
+            applied: true,
+            config: "ok".into(),
+            prefs: "failed".into(),
+            ..Default::default()
+        });
+        assert!(
+            log.current(&config, &prefs),
+            "already-saved config must not block prefs"
+        );
+        assert!(
+            !log.current(&config, &Prefs::default()),
+            "do not write a stale preference"
+        );
+        log.record.as_mut().unwrap().config = "failed".into();
+        assert!(
+            !log.current(&config, &prefs),
+            "a changed pending config cannot be saved"
+        );
+    }
+
+    #[test]
+    fn summon_settings_keep_old_configs_and_round_trip_character_ids() {
+        let mut old = serde_json::to_value(Config::default()).unwrap();
+        let rules = old["notify"].as_object_mut().unwrap();
+        rules.remove("summonCircle");
+        rules.remove("summonCharacters");
+        let c: Config = serde_json::from_value(old).unwrap();
+        assert_eq!(c.notify, Config::default().notify);
+        let base = changes(serde_json::json!({"notify":{"summonCharacters":[]}}));
+        let selected =
+            changes(serde_json::json!({"notify":{"summonCharacters":["101","9007199254740993"]}}));
+        for remote in [false, true] {
+            let updated = c.checked_changes(&base, &selected, remote).unwrap();
+            assert_eq!(
+                updated.notify.summon_characters,
+                ["101", "9007199254740993"]
+            );
+            assert_eq!(
+                updated
+                    .checked_changes(&selected, &base, remote)
+                    .unwrap()
+                    .notify,
+                c.notify
+            );
+        }
+    }
+
+    #[test]
+    fn cadence_and_frame_preferences() {
+        let c = Config::default();
+        assert_eq!(c.update_rate, UpdateRate::Hz10);
+        assert_eq!(Prefs::default().smooth_frames, 2);
+        for rate in ["10", "15", "30", "60", "display", "unlimited", "11"] {
+            let patch = c.checked_changes(
+                &changes(serde_json::json!({"updateRate":"10"})),
+                &changes(serde_json::json!({"updateRate":rate})),
+                true,
+            );
+            assert_eq!(patch.is_ok(), rate != "11");
+        }
+        for n in [0., 1., 1.5, 100., 101.] {
+            let value = if n == 1. || n == 100. {
+                serde_json::json!(n as u8)
+            } else {
+                serde_json::json!(n)
+            };
+            let p = Prefs::default().checked_changes(
+                &changes(serde_json::json!({"smoothFrames":2})),
+                &changes(serde_json::json!({"smoothFrames":value})),
+            );
+            assert_eq!(p.is_ok(), n == 1. || n == 100.);
+        }
+        let mut old = object(&c);
+        old.remove("updateRate");
+        old.insert("throttleUi".into(), false.into());
+        old.insert("chartStep".into(), 0.5.into());
+        let migrated: Config = read_settings("config", &serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(migrated.update_rate, UpdateRate::Unlimited);
+        let mut p = object(&Prefs::default());
+        p.remove("smoothFrames");
+        p.insert("smoothSecs".into(), 3.into());
+        let migrated: Prefs = read_settings("prefs", &serde_json::to_vec(&p).unwrap()).unwrap();
+        assert_eq!(migrated.smooth_frames, 30);
+    }
+
+    #[test]
+    fn settings_recovery_checks_values_and_only_changed_fields() {
+        let mut c = Config {
+            idle_secs: 28.,
+            ..Default::default()
+        };
+        let check = |c: &Config, v| {
+            c.checked_changes(
+                &changes(serde_json::json!({"webPort": 16800})),
+                &changes(serde_json::json!({"webPort": v})),
+                false,
+            )
+        };
+        for port in [1023, 65536] {
+            assert!(check(&c, port).is_err());
+        }
+        for port in [1024, 65535] {
+            let next = check(&c, port).unwrap();
+            assert_eq!((next.web_port, next.idle_secs), (port as u16, 28.));
+        }
+        c.web_port = 16801;
+        assert!(check(&c, 1024).is_err());
+        let patch = |b, v| c.checked_changes(&changes(b), &changes(v), true);
+        let before = serde_json::json!({"notify":{"daily":{"channels":["app","remote"]},"quiet":{"on":false,"from":1380}}});
+        let next = patch(
+            before,
+            serde_json::json!({"notify":{"daily":{"channels":[]},"quiet":{"on":true,"from":1320}}}),
+        )
+        .unwrap();
+        assert!(next.notify.quiet.contains(22 * 60) && next.notify.quiet.contains(7 * 60));
+        assert!(!next.notify.quiet.contains(8 * 60));
+        assert_eq!(next.notify.daily.lead_mins, 60);
+        assert!(
+            patch(
+                serde_json::json!({"notify":{"daily":{"leadMins":60}}}),
+                serde_json::json!({"notify":{"daily":{"leadMins":99999}}})
+            )
+            .is_err()
+        );
+        assert!(
+            patch(
+                serde_json::json!({"idleSecs":28}),
+                serde_json::json!({"idleSecs":28.5})
+            )
+            .is_err()
+        );
+        assert!(
+            patch(
+                serde_json::json!({"gpuAcceleration":false}),
+                serde_json::json!({"gpuAcceleration":true})
+            )
+            .is_err()
+        );
     }
 
     #[test]

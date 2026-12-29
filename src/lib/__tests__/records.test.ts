@@ -27,6 +27,7 @@ const names = {
   },
   raids: {
     11: { group: 1, difficulty: '難度甲' },
+    13: { group: 1, difficulty: '難度甲' },
     12: { group: 1, difficulty: '難度乙' },
     21: { group: 2, difficulty: '難度乙' },
   },
@@ -47,22 +48,42 @@ const names = {
 }
 
 describe('raidRows', () => {
-  it('counts rewards over a group’s difficulties, with its extra ones, for groups the character has', () => {
+  it('shows each rewarded difficulty once and ignores historical clears', () => {
     const r = records({
       raidGroups: [
         { key: 1, extraRewards: 1, extraRewardIncrements: 0 },
         { key: 2, extraRewards: 0, extraRewardIncrements: 0 },
       ],
+      updated: 110,
       raids: [
-        { key: 11, clears: 4, rewardsTaken: 1 },
+        { key: 11, clears: 4, rewardsTaken: 2 },
+        { key: 13, clears: 1, rewardsTaken: 1 },
         { key: 12, clears: 2, rewardsTaken: 1 },
         { key: 21, clears: 1, rewardsTaken: 0 },
       ],
     })
     expect(raidRows(r, names, 0)).toEqual([
-      { key: 2, name: '乙', taken: 0, max: 1, icon: '' },
-      { key: 1, name: '甲', taken: 2, max: 2, icon: '' },
+      { key: 2, name: '乙', difficulties: [], icon: '' },
+      { key: 1, name: '甲', difficulties: ['難度甲', '難度乙'], icon: '' },
     ])
+  })
+
+  it('resets displayed difficulty at the schedule boundary or when weekly data is stale', () => {
+    const r = records({
+      updated: 150,
+      raidGroups: [{ key: 1, extraRewards: 0, extraRewardIncrements: 0 }],
+      raids: [{ key: 11, clears: 0, rewardsTaken: 1 }],
+    })
+    const rotations = {
+      ...names,
+      raidSchedules: [
+        { start: 100, end: 200, groups: [1] },
+        { start: 200, end: 300, groups: [1] },
+      ],
+    }
+    expect(raidRows(r, rotations, 199)[0]?.difficulties).toEqual(['難度甲'])
+    expect(raidRows(r, rotations, 199, true)[0]?.difficulties).toEqual([])
+    expect(raidRows(r, rotations, 200)[0]?.difficulties).toEqual([])
   })
 
   it('leaves out a group the rotation running now does not open', () => {
@@ -115,7 +136,11 @@ describe('abyssWeek', () => {
     // Past the weekly reset: the best stays, nothing of this week does.
     const stale = abyssWeek(r, names, 1500, true)!
     expect(stale.taken).toBe(0)
-    expect(stale.groups[0]).toMatchObject({ clearedThisWeek: false, week: null, best: { name: '難度乙', color: '#cc9933' } })
+    expect(stale.groups[0]).toMatchObject({
+      clearedThisWeek: false,
+      week: null,
+      best: { name: '難度乙', color: '#cc9933' },
+    })
   })
 })
 

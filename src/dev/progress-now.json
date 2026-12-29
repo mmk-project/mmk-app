@@ -1,6 +1,7 @@
 {
   "plain": {
     "at": 1800000000.0,
+    "trackRevision": "0",
     "characters": [
       {
         "id": "81604378624",
@@ -421,15 +422,36 @@
             "rows": [
               {
                 "key": 1001,
-                "left": 2
+                "left": 2,
+                "planned": {
+                  "times": 2,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               },
               {
                 "key": 1002,
-                "left": 0
+                "left": 0,
+                "planned": {
+                  "times": 0,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               },
               {
                 "key": 1003,
-                "left": 1
+                "left": 1,
+                "planned": {
+                  "times": 1,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               }
             ],
             "reset": 1800309600.0
@@ -439,7 +461,14 @@
             "rows": [
               {
                 "key": 1101,
-                "left": 5
+                "left": 5,
+                "planned": {
+                  "times": 5,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               }
             ],
             "reset": 1800309600.0
@@ -449,11 +478,25 @@
             "rows": [
               {
                 "key": 2001,
-                "left": 0
+                "left": 0,
+                "planned": {
+                  "times": 0,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               },
               {
                 "key": 2002,
-                "left": 3
+                "left": 3,
+                "planned": {
+                  "times": 3,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               }
             ],
             "reset": 1800050400.0
@@ -680,15 +723,36 @@
             "rows": [
               {
                 "key": 1001,
-                "left": 2
+                "left": null,
+                "planned": {
+                  "times": 2,
+                  "estimated": true,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               },
               {
                 "key": 1002,
-                "left": 2
+                "left": null,
+                "planned": {
+                  "times": 2,
+                  "estimated": true,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               },
               {
                 "key": 1003,
-                "left": 1
+                "left": 1,
+                "planned": {
+                  "times": 1,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               }
             ],
             "reset": 1800309600.0
@@ -698,7 +762,14 @@
             "rows": [
               {
                 "key": 1101,
-                "left": 5
+                "left": 5,
+                "planned": {
+                  "times": 5,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               }
             ],
             "reset": 1800309600.0
@@ -708,11 +779,25 @@
             "rows": [
               {
                 "key": 2001,
-                "left": 1
+                "left": null,
+                "planned": {
+                  "times": 1,
+                  "estimated": true,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               },
               {
                 "key": 2002,
-                "left": 3
+                "left": null,
+                "planned": {
+                  "times": 3,
+                  "estimated": true,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               }
             ],
             "reset": 1800050400.0
@@ -726,6 +811,7 @@
   },
   "sameName": {
     "at": 1800000000.0,
+    "trackRevision": "0",
     "characters": [
       {
         "id": "81604378624",
@@ -1146,15 +1232,36 @@
             "rows": [
               {
                 "key": 1001,
-                "left": 2
+                "left": 2,
+                "planned": {
+                  "times": 2,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               },
               {
                 "key": 1002,
-                "left": 0
+                "left": 0,
+                "planned": {
+                  "times": 0,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               },
               {
                 "key": 1003,
-                "left": 1
+                "left": 1,
+                "planned": {
+                  "times": 1,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               }
             ],
             "reset": 1800309600.0
@@ -1164,7 +1271,14 @@
             "rows": [
               {
                 "key": 1101,
-                "left": 5
+                "left": 5,
+                "planned": {
+                  "times": 5,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               }
             ],
             "reset": 1800309600.0
@@ -1174,11 +1288,25 @@
             "rows": [
               {
                 "key": 2001,
-                "left": 0
+                "left": 0,
+                "planned": {
+                  "times": 0,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               },
               {
                 "key": 2002,
-                "left": 3
+                "left": 3,
+                "planned": {
+                  "times": 3,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               }
             ],
             "reset": 1800050400.0
@@ -1604,15 +1732,36 @@
             "rows": [
               {
                 "key": 1001,
-                "left": 2
+                "left": 2,
+                "planned": {
+                  "times": 2,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               },
               {
                 "key": 1002,
-                "left": 0
+                "left": 0,
+                "planned": {
+                  "times": 0,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               },
               {
                 "key": 1003,
-                "left": 1
+                "left": 1,
+                "planned": {
+                  "times": 1,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               }
             ],
             "reset": 1800309600.0
@@ -1622,7 +1771,14 @@
             "rows": [
               {
                 "key": 1101,
-                "left": 5
+                "left": 5,
+                "planned": {
+                  "times": 5,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               }
             ],
             "reset": 1800309600.0
@@ -1632,11 +1788,25 @@
             "rows": [
               {
                 "key": 2001,
-                "left": 0
+                "left": 0,
+                "planned": {
+                  "times": 0,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               },
               {
                 "key": 2002,
-                "left": 3
+                "left": 3,
+                "planned": {
+                  "times": 3,
+                  "estimated": false,
+                  "pending": false,
+                  "done": false,
+                  "effectiveAt": null
+                }
               }
             ],
             "reset": 1800050400.0

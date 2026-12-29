@@ -42,6 +42,7 @@ pub struct Packed {
     pub tail_from: Option<usize>,
     /// In a tail, the actors sent whole; the others carry their timelines from `tail_from` on.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(with = "crate::entity::WholeActors")]
     pub whole_actors: Option<Vec<u64>>,
     /// Number of the update in its stream, from 1.
     pub seq: u64,

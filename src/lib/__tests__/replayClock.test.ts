@@ -1,4 +1,5 @@
 // A saved fight played again by one viewer: its own clock, speed, pause, jumps and end.
+import { nextTick, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useReplayClock } from '@/lib/replayClock'
 import type { MeterView, ReplayFrame } from '@/types'
@@ -35,6 +36,38 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers())
 
 describe('replay clock', () => {
+  it('waits for each recorded FIFO timestamp without polling during gaps', async () => {
+    const interval = ref(0)
+    const c = useReplayClock(async (id, at) => ({
+      ...await fetch(id, at), nextAt: [0.1, 0.125, 1.8].find(t => t > at),
+    }), (v) => shown.push(v), undefined, interval)
+    c.play(7)
+    await pass(1000)
+    expect(asked).toEqual([[7, 0], [7, 0.1], [7, 0.125]])
+    await pass(800)
+    expect(asked.at(-1)).toEqual([7, 1.8])
+    c.end()
+  })
+
+  it('supplies 5 and 10 frames per second without changing playback time or waking a paused replay', async () => {
+    const interval = ref(200)
+    const c = useReplayClock(fetch, v => shown.push(v), undefined, interval)
+    c.play(5, 2)
+    await pass(450)
+    expect(asked).toHaveLength(3)
+    interval.value = 100
+    await nextTick()
+    await pass(300)
+    expect(asked).toHaveLength(6)
+    expect(c.replay.value!.at).toBeCloseTo(1.5)
+    c.togglePlay()
+    interval.value = 200
+    await nextTick()
+    await pass(500)
+    expect(asked).toHaveLength(6)
+    c.end()
+  })
+
   it('drops a late frame when a paused replay seeks from nine seconds back to three', async () => {
     const c = clock()
     c.open(1)

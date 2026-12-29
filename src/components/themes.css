@@ -1,0 +1,75 @@
+:root[data-theme='warm'] {
+  color-scheme: light;
+  --colors-bg: #f4eee2;
+  --colors-panel: #fffdf6;
+  --colors-raised: #ede3d2;
+  --colors-hover: #e1d4bf;
+  --colors-line: #e6dccb;
+  --colors-line-strong: #c7bca9;
+  --colors-strong: #262119;
+  --colors-text: #393125;
+  --colors-chip: #50473b;
+  --colors-muted: #6b5e4d;
+  --colors-accent: #875900;
+  --colors-selected: #ffe59a;
+  --colors-selected-text: #704400;
+  --colors-focus: #865500;
+  --colors-switch: #926011;
+  --colors-thumb: #fffefa;
+  --colors-match-bg: #ffdd6d;
+  --colors-match-text: #452c00;
+  --colors-info: #536d77;
+  --colors-warn: #8b662f;
+  --colors-transfer: #215c81;
+  --colors-hit-target: #6a4097;
+  --colors-inventory-open: #ffedbb;
+  --colors-guaranteed: #12563e;
+  --colors-stock-trial: #17604d;
+  --colors-bad: #995449;
+  --colors-mask: #b6aa97;
+  --colors-refresh: #704400;
+  --risk-disabled: 0.75;
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --colors-bg: #0c0a09;
+  --colors-panel: #1c1917;
+  --colors-raised: #292524;
+  --colors-hover: #44403b;
+  --colors-line: #292524;
+  --colors-line-strong: #44403b;
+  --colors-strong: #f5f5f4;
+  --colors-text: #e7e5e4;
+  --colors-chip: #d6d3d1;
+  --colors-muted: #a6a09b;
+  --colors-accent: #fdc700;
+  --colors-selected: #503f19;
+  --colors-selected-text: #ffda70;
+  --colors-focus: #fdc700;
+  --colors-switch: #f8c633;
+  --colors-thumb: #0c0a09;
+  --colors-match-bg: #68521e;
+  --colors-match-text: #ffdf79;
+  --colors-info: #9bafb1;
+  --colors-warn: #c9aa73;
+  --colors-transfer: #a6d4ff;
+  --colors-hit-target: #dab2ff;
+  --colors-inventory-open: #373024;
+  --colors-guaranteed: #9ce9be;
+  --colors-stock-trial: #99e4ce;
+  --colors-bad: #cd8d7f;
+  --colors-mask: #1c1917;
+  --colors-refresh: #fdc700;
+  --risk-disabled: 0.5;
+}
+:root[data-theme] {
+  --colors-primary: #fdc700;
+  --colors-on-accent: #0c0a09;
+  --colors-grid: var(--colors-line);
+  --colors-knob: var(--colors-text);
+}
+
+/* The search field provides its own keyboard-accessible clear action. */
+.ctl-field input[type='search']::-webkit-search-cancel-button {
+  display: none;
+}

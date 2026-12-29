@@ -89,7 +89,3 @@ export async function watchProblems(
   ])
   await askStanding(ask)
 }
-
-export function dismissProblems() {
-  problems.value = []
-}

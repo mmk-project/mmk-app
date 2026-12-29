@@ -9,11 +9,12 @@ description = "Fights from the core's facts: splitting, per-actor and per-skill 
 mmk-proto = { path = "../proto" }
 prost = "0.14"
 serde = { version = "1", features = ["derive"] }
+serde_with = { version = "3", default-features = false, features = ["std"] }
 ts-rs = { version = "12", optional = true }
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }
-mmk-testkit = { path = "../testkit" }
+mmk-testkit = { path = "../tests/testkit" }
 # float_roundtrip: replay/feed.rs reads views back exactly as they were written.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 

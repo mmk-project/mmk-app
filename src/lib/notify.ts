@@ -2,18 +2,8 @@
 // notify.rs); here is what this device does with them, by its own choices (`DevicePrefs`, kept on the device and told
 // to the host, which never changes them), and the device's id the host knows it by.
 import { N, t, type Key } from '@/lib/i18n'
-import type { Channel, DevicePrefs, NoticeKind, Notification } from '@/types'
+import type { Channel, DevicePrefs, Notification } from '@/types'
 import { report } from '@/lib/report'
-
-/** The kinds, in the order the settings list them, with what each is called. */
-export const KINDS: { kind: NoticeKind; text: Key }[] = [
-  { kind: 'altering', text: N('common.processingEach') },
-  { kind: 'alteringAll', text: N('common.processingAll') },
-  { kind: 'daily', text: N('common.dailyMissionsUnfinished') },
-  { kind: 'weekly', text: N('common.weeklyMissionsUnfinished') },
-  { kind: 'barter', text: N('common.barterRestock') },
-  { kind: 'quest', text: N('common.questEndingSoon') },
-]
 
 /** What each channel is called (the settings' choices, and a notice's channels it could not be delivered on). */
 export const CHANNEL_NAMES: Record<Channel, Key> = {
@@ -69,14 +59,6 @@ export function upcomingAt(at: number, now: number): string {
   return new Date(now * 1000).toDateString() === d.toDateString() ? time : `${d.getMonth() + 1}/${d.getDate()} ${time}`
 }
 
-/** Minutes from midnight as a time field shows them (`23:00`). */
-export const clockOf = (m: number) => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`
-/** A time field's `HH:MM` as minutes from midnight; `fallback` for one cleared or not a time. */
-export function minutesOf(v: string, fallback: number): number {
-  const m = /^(\d{1,2}):(\d{2})/.exec(v)
-  return m ? (Number(m[1]) % 24) * 60 + (Number(m[2]) % 60) : fallback
-}
-
 const ID_KEY = 'mmk.deviceId'
 let id = ''
 /** This device's id, made once and kept: the host knows each device's language and choices by it. */
@@ -103,9 +85,3 @@ export function deviceId(): string {
 /** The browser's language, as a tag (the host reads it for a device whose language is `auto`). */
 export const browserTag = () =>
   typeof navigator === 'undefined' ? '' : navigator.languages?.[0] || navigator.language || ''
-
-/** `on` with `v` turned on or off, in the order of `order` (the order the rules keep their channels in), each once. */
-export function toggled<T>(order: readonly T[], on: readonly T[], v: T): T[] {
-  const had = on.includes(v)
-  return order.filter((x) => (x === v ? !had : on.includes(x)))
-}

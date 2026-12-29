@@ -5,15 +5,13 @@
 //! The window lets the mouse through to the game, except where the page says a panel takes it (`overlay_hits`): a panel
 //! being placed (`OverlayFrame::pinned` false: a handle to drag it by, a button to pin it), and what a pinned panel
 //! marks as clickable. Whether the mouse goes through is the whole window's (`set_ignore_cursor_events`), so a watcher
-//! (`watch`) looks where the cursor is every `CURSOR_EVERY` and sets it; with the settings' mouse hook on
-//! (`OverlayConfig::mouse_hook`), it is also set as each mouse event comes, before the system picks the window the
-//! event goes to (`hook`). A panel's place is kept against the
+//! (`watch`) checks the cursor every `CURSOR_EVERY`. A panel's place is kept against the
 //! game's drawing area (`OverlayFrame::rel_x`), which clips any overflow; the window follows the game's once a
 //! frame (`OverlayConfig::fps`), and what the panels show goes to the page at most once a frame. With no game window the window covers the main screen, for the notices.
 //!
 //! The window is there while the settings ask for a panel, or while a notice has something to show.
+use crate::App;
 use crate::notify::{Channel, Device, Notice, Sink, Undelivered};
-use crate::{App, save_config};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -33,7 +31,7 @@ pub(crate) fn data_ready(app: &AppHandle, event: &str) {
 }
 
 /// The panels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Widget {
     Notice,
@@ -79,7 +77,7 @@ pub struct OverlayFrame {
 impl Default for OverlayFrame {
     fn default() -> Self {
         Self {
-            pinned: false,
+            pinned: true,
             scale: 100,
             right: None,
             bottom: None,
@@ -92,7 +90,7 @@ impl Default for OverlayFrame {
 
 impl OverlayFrame {
     pub fn clamped(mut self) -> Self {
-        self.scale = self.scale.clamp(50, 300);
+        self.scale = self.scale.clamp(10, 300);
         if self.right.is_none() || self.bottom.is_none() {
             self.rel_x = self.rel_x.map(|v| v.clamp(0.0, 1.0));
             self.rel_y = self.rel_y.map(|v| v.clamp(0.0, 1.0));
@@ -137,6 +135,13 @@ impl Fps {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayConfig {
+    #[serde(default = "default_on")]
+    pub notice_on: bool,
+    #[serde(default = "opaque")]
+    pub notice_opacity: u32,
+    /// Hide game panels while another application has focus.
+    #[serde(default = "default_on")]
+    pub hide_in_background: bool,
     /// The panels' rate.
     pub fps: Fps,
     pub notice: OverlayFrame,
@@ -145,10 +150,13 @@ pub struct OverlayConfig {
     pub minimap: MinimapConfig,
     pub meter: MeterConfig,
     pub altering: AlteringConfig,
-    /// Let the mouse through or not by a low level mouse hook (`hook`), as each mouse event comes, so that a click made
-    /// at once on a panel is not lost to the game. Off unless asked (Miau 2026-12-11): what the game's anti-cheat makes
-    /// of a hook on every mouse event is unknown. Off, the cursor watcher alone sets it, every `CURSOR_EVERY`.
-    pub mouse_hook: bool,
+}
+
+fn default_on() -> bool {
+    true
+}
+fn opaque() -> u32 {
+    100
 }
 
 impl Default for OverlayConfig {
@@ -157,11 +165,13 @@ impl Default for OverlayConfig {
             // PM 2026-12-10: 30 until the game's frame rate is measured with each.
             fps: Fps::F30,
             notice: OverlayFrame::default(),
+            notice_on: true,
+            notice_opacity: 100,
+            hide_in_background: true,
             notice_secs: 8,
             minimap: MinimapConfig::default(),
             meter: MeterConfig::default(),
             altering: AlteringConfig::default(),
-            mouse_hook: false,
         }
     }
 }
@@ -169,37 +179,48 @@ impl Default for OverlayConfig {
 impl OverlayConfig {
     pub fn clamped(mut self) -> Self {
         self.notice = self.notice.clamped();
+        self.notice_opacity = self.notice_opacity.min(100);
+        self.minimap.background_opacity = self.minimap.background_opacity.min(100);
         self.notice_secs = self.notice_secs.min(300);
         self.minimap.frame = self.minimap.frame.clamped();
         self.minimap.radius = self.minimap.radius.clamp(10, 100);
         self.meter.frame = self.meter.frame.clamped();
         self.meter.rows = self.meter.rows.clamp(1, 10);
-        self.meter.opacity = self.meter.opacity.clamp(30, 100);
+        self.meter.opacity = self.meter.opacity.min(100);
         self.altering.frame = self.altering.frame.clamped();
         if !matches!(self.altering.columns, 1 | 2 | 3 | 6) {
             self.altering.columns = 1;
         }
-        self.altering.per_row = self.altering.per_row.max(1);
-        self.altering.gap = self.altering.gap.clamp(1, 3);
+        self.altering.per_row = self.altering.per_row.clamp(1, 10);
+        self.altering.gap = (self.altering.gap * 4.0).round().clamp(0.0, 12.0) / 4.0;
         self.altering.background_opacity = self.altering.background_opacity.min(100);
         self
     }
 
-    /// What the panels themselves set (where they are, whether they are pinned) is `now`'s, whatever a settings form
-    /// that was loaded earlier holds; the rest (the scale…) is this one's. Every panel there is, by `Widget::ALL`.
-    pub fn keep_placement_of(&mut self, now: &OverlayConfig) {
-        for w in Widget::ALL {
-            let (f, n) = (self.frame_mut(w), now.frame(w));
-            f.pinned = n.pinned;
-            (f.right, f.bottom) = (n.right, n.bottom);
-            (f.rel_x, f.rel_y, f.ref_h) = (n.rel_x, n.rel_y, n.ref_h);
-        }
+    // Only the settings batch may publish a complete pinned anchor. A scale edit
+    // alone must leave even a pre-existing unplaced panel where it was.
+    pub fn valid_changes(&self, before: &Self) -> bool {
+        Widget::ALL.into_iter().all(|w| {
+            let (f, old) = (self.frame(w), before.frame(w));
+            let moved = (f.pinned, f.right, f.bottom, f.rel_x, f.rel_y, f.ref_h)
+                != (
+                    old.pinned, old.right, old.bottom, old.rel_x, old.rel_y, old.ref_h,
+                );
+            (f.scale == old.scale || f.scale % 5 == 0)
+                && (!moved
+                    || (f.pinned
+                        && f.right.is_some()
+                        && f.bottom.is_some()
+                        && f.rel_x.is_some_and(f64::is_finite)
+                        && f.rel_y.is_some_and(f64::is_finite)
+                        && f.ref_h.is_some_and(|h| h > 0)))
+        })
     }
 
-    /// The panel is asked for by the settings (the notices' shows as a notice comes, so it always is).
+    /// The panel is enabled independently of the delivery channels.
     fn on(&self, w: Widget) -> bool {
         match w {
-            Widget::Notice => true,
+            Widget::Notice => self.notice_on,
             Widget::Minimap => self.minimap.on,
             Widget::Meter => self.meter.on,
             Widget::Altering => self.altering.on,
@@ -235,8 +256,8 @@ pub struct AlteringConfig {
     pub compact: bool,
     pub columns: u32,
     pub per_row: u32,
-    /// Compact item spacing in UnoCSS steps.
-    pub gap: u32,
+    /// Compact item spacing in UnoCSS steps. A quarter step is one pixel at 100%.
+    pub gap: f32,
     pub background_opacity: u32,
 }
 
@@ -248,7 +269,7 @@ impl Default for AlteringConfig {
             compact: false,
             columns: 1,
             per_row: 6,
-            gap: 2,
+            gap: 2.0,
             background_opacity: 0,
         }
     }
@@ -263,7 +284,7 @@ pub struct MeterConfig {
     pub frame: OverlayFrame,
     /// How many rows (the best ones).
     pub rows: u32,
-    /// How opaque the window is, percent.
+    /// Background opacity, percent.
     pub opacity: u32,
     /// Shown only while a fight is going on (the engine's `in_combat`).
     pub combat_only: bool,
@@ -286,6 +307,8 @@ impl Default for MeterConfig {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct MinimapConfig {
+    #[serde(default)]
+    pub background_opacity: u32,
     pub on: bool,
     pub frame: OverlayFrame,
     /// How far the map reaches from us, metres (the game's own minimap reaches about 28).
@@ -304,6 +327,7 @@ impl Default for MinimapConfig {
             on: false,
             frame: OverlayFrame::default(),
             radius: 28,
+            background_opacity: 0,
             party: true,
             chests: false,
             orbs: false,
@@ -423,6 +447,7 @@ impl Hits {
 #[derive(Default)]
 pub struct Overlay {
     slots: [Slot; Widget::ALL.len()],
+    editing: Mutex<Option<Placement>>,
     /// The settings ask for the ranking (read by the engine for every packet, so not behind the config lock).
     meter_on: AtomicBool,
     /// A notice is shown (or the notices' panel is being placed): the window must be there for it.
@@ -437,6 +462,7 @@ pub struct Overlay {
     taking: AtomicBool,
     /// The game is in front, and the window's height (pixels): what the page was last told (`stage` event).
     front: AtomicBool,
+    has_game_window: AtomicBool,
     height: AtomicU32,
     /// A fight is going on: what the page was last told.
     combat: AtomicBool,
@@ -445,7 +471,73 @@ pub struct Overlay {
     told_h: AtomicU32,
 }
 
+/// Never shared with the live settings or the settings writer.
+#[derive(Clone, Serialize)]
+pub struct Placement {
+    id: String,
+    widget: Widget,
+    preview: OverlayConfig,
+}
+
 impl Overlay {
+    fn placing(&self, widget: Widget) -> bool {
+        self.editing
+            .lock()
+            .as_ref()
+            .is_some_and(|e| e.widget == widget)
+    }
+
+    fn clear_hits(&self) {
+        let mut hits = self.hits.lock();
+        hits.hold = false;
+        hits.rects.clear();
+    }
+
+    fn begin(&self, edit: Placement) -> Option<Placement> {
+        let mut editing = self.editing.lock();
+        self.clear_hits();
+        editing.replace(edit)
+    }
+
+    // Pin transfers the anchor to the owner and revokes the handle in the
+    // same critical section. No late drag can replace the pinned anchor.
+    fn place(&self, id: &str, widget: Widget, frame: OverlayFrame) -> Option<Placement> {
+        let mut editing = self.editing.lock();
+        let edit = editing
+            .as_mut()
+            .filter(|e| e.id == id && e.widget == widget)?;
+        let current = edit.preview.frame_mut(widget);
+        *current = OverlayFrame {
+            scale: current.scale,
+            ..frame
+        };
+        if !current.pinned {
+            return None;
+        }
+        self.clear_hits();
+        editing.take()
+    }
+
+    fn finish(&self, id: Option<&str>) -> Option<Placement> {
+        let mut editing = self.editing.lock();
+        if editing.is_none() || (id.is_some() && editing.as_ref().map(|e| e.id.as_str()) != id) {
+            return None;
+        }
+        self.clear_hits();
+        editing.take()
+    }
+
+    fn set_hits(&self, id: Option<&str>, rects: Vec<[f64; 4]>, hold: bool) -> bool {
+        // Check under the same lock as finish: a late drag must never recapture the mouse.
+        let editing = self.editing.lock();
+        if editing.as_ref().map(|e| e.id.as_str()) != id || (hold && id.is_none()) {
+            return false;
+        }
+        let mut hits = self.hits.lock();
+        (hits.rects, hits.hold) = (rects, hold);
+        true
+    }
+
     fn of(&self, w: Widget) -> &Slot {
         &self.slots[w.index()]
     }
@@ -456,9 +548,10 @@ impl Overlay {
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct StageView {
-    /// The game is in front: the panels that show the game's view are shown (a notice is for the user wherever they are,
-    /// and a panel being placed is shown so it can be).
+    /// The game window is in front.
     pub front: bool,
+    /// A game client area is available, even when another window has focus.
+    pub has_game_window: bool,
     /// The window's height (pixels): the panels grow and shrink with it. The page's own height in css pixels is
     /// rounded, so it cannot tell this exactly.
     pub height: u32,
@@ -495,7 +588,8 @@ fn wanted(app: &AppHandle) -> bool {
         let o = &st.config.lock().overlay;
         o.minimap.on || o.meter.on || o.altering.on
     };
-    on || app.state::<Overlay>().notice_on.load(Ordering::SeqCst)
+    let stage = app.state::<Overlay>();
+    on || stage.notice_on.load(Ordering::SeqCst) || stage.editing.lock().is_some()
 }
 
 /// How the follower's rounds are timed: the cost of watching the game window, logged once a minute while it runs.
@@ -551,12 +645,16 @@ fn place(app: &AppHandle, win: &tauri::WebviewWindow, look: &crate::gamewin::Loo
     let st = app.state::<Overlay>();
     let view = StageView {
         front: look.shows_game(),
+        has_game_window: look.rect.is_some(),
         height: st.height.load(Ordering::SeqCst),
         combat,
         untracked,
     };
     let was = StageView {
         front: st.front.swap(view.front, Ordering::SeqCst),
+        has_game_window: st
+            .has_game_window
+            .swap(view.has_game_window, Ordering::SeqCst),
         height: st.told_h.swap(view.height, Ordering::SeqCst),
         combat: st.combat.swap(view.combat, Ordering::SeqCst),
         untracked: st.untracked.swap(view.untracked, Ordering::SeqCst),
@@ -568,10 +666,7 @@ fn place(app: &AppHandle, win: &tauri::WebviewWindow, look: &crate::gamewin::Loo
     }
 }
 
-/// Keep the window on the game window, and let the mouse through where no panel takes it; while the app runs. The
-/// cursor watcher here sets it through the window library. With the mouse hook in (`hook`), which sets the window's
-/// style as each mouse event comes, the watcher still keeps the library's record in step: the library writes the style
-/// from that record whenever it changes one of the window's.
+/// Follow the game window and let clicks pass through outside the interactive areas.
 fn watch(app: AppHandle) {
     let follower = app.clone();
     std::thread::spawn(move || {
@@ -620,147 +715,6 @@ fn watch(app: AppHandle) {
     });
 }
 
-/// The mouse let through or not as each mouse event comes. The cursor watcher alone looks every `CURSOR_EVERY` and asks
-/// the window library to set it on the main thread after that: a click within that time of the cursor coming onto a
-/// panel went to the game (1 in 10 clicks made at once, in the 12/10 measurement on the test machine). A low level mouse
-/// hook is called with each mouse event "about to be posted into a thread input queue" (Microsoft's documentation of
-/// `LowLevelMouseProc`). That the window the event goes to is picked after the hook returns, so that the style set in
-/// it holds for that same event, is inferred from this and not yet measured on Windows.
-///
-/// The hook is put in on the app's main thread, the one that runs the window's messages: the hook is called on the
-/// thread that put it in, and setting a window's style from its own thread does not wait on another thread. What it
-/// needs is kept in that thread's `ON`, since a hook's procedure is given nothing of its own.
-mod hook {
-    use super::Overlay;
-    use std::cell::RefCell;
-    use tauri::{AppHandle, Manager};
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CallNextHookEx, GWL_EXSTYLE, GetWindowLongPtrW, HC_ACTION, HHOOK, MSLLHOOKSTRUCT,
-        SetWindowLongPtrW, SetWindowsHookExW, UnhookWindowsHookEx, WH_MOUSE_LL, WS_EX_LAYERED,
-        WS_EX_TRANSPARENT,
-    };
-
-    /// The window's extended style `ex` with the mouse let through or not: the two bits the window library sets for it
-    /// (tao `WindowFlags::IGNORE_CURSOR_EVENT`), so that the hook and the library set the same thing.
-    pub(super) fn style(ex: u32, through: bool) -> u32 {
-        const BITS: u32 = WS_EX_TRANSPARENT | WS_EX_LAYERED;
-        if through { ex | BITS } else { ex & !BITS }
-    }
-
-    struct On {
-        app: AppHandle,
-        hwnd: HWND,
-        hook: HHOOK,
-    }
-
-    thread_local! {
-        /// The hook in and the window it sets, on the main thread (the only one that puts it in, takes it out, and is
-        /// called with it).
-        static ON: RefCell<Option<On>> = const { RefCell::new(None) };
-    }
-
-    /// Put the hook in for the window `hwnd` (once: a window made again only changes the window).
-    pub(super) fn start(app: &AppHandle, hwnd: isize) {
-        let a = app.clone();
-        if let Err(e) = app.run_on_main_thread(move || install(a, hwnd as HWND)) {
-            crate::log::warn(format_args!("overlay: mouse hook: {e}"));
-        }
-    }
-
-    /// Take the hook out (the window is gone).
-    pub(super) fn stop(app: &AppHandle) {
-        if let Err(e) = app.run_on_main_thread(remove) {
-            crate::log::warn(format_args!("overlay: mouse hook: {e}"));
-        }
-    }
-
-    fn install(app: AppHandle, hwnd: HWND) {
-        let had = ON.with(|on| on.borrow_mut().as_mut().map(|o| o.hwnd = hwnd).is_some());
-        if had {
-            return;
-        }
-        // SAFETY: `each` is a plain function for the whole run; no module handle is needed for a low level hook of
-        // this process's own code.
-        let hook = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(each), std::ptr::null_mut(), 0) };
-        if hook.is_null() {
-            crate::log::warn(format_args!(
-                "overlay: mouse hook: {} (the cursor watcher sets the mouse alone)",
-                std::io::Error::last_os_error()
-            ));
-            return;
-        }
-        crate::log::info(format_args!("overlay: mouse hook in"));
-        ON.with(|on| *on.borrow_mut() = Some(On { app, hwnd, hook }));
-    }
-
-    fn remove() {
-        // Taken out of `ON` before the call, so that no borrow is held across it.
-        let Some(o) = ON.with(|on| on.borrow_mut().take()) else {
-            return;
-        };
-        // SAFETY: a hook this thread put in and has not taken out.
-        if unsafe { UnhookWindowsHookEx(o.hook) } != 0 {
-            crate::log::info(format_args!("overlay: mouse hook out"));
-        } else {
-            crate::log::warn(format_args!(
-                "overlay: mouse hook: {}",
-                std::io::Error::last_os_error()
-            ));
-        }
-    }
-
-    unsafe extern "system" fn each(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-        if code == HC_ACTION as i32 {
-            // SAFETY: with HC_ACTION, `lparam` is the event's MSLLHOOKSTRUCT, alive for this call.
-            let m = unsafe { &*(lparam as *const MSLLHOOKSTRUCT) };
-            ON.with(|on| {
-                if let Some(o) = on.borrow().as_ref() {
-                    o.set((m.pt.x, m.pt.y));
-                }
-            });
-        }
-        // SAFETY: passes the event on unchanged.
-        unsafe { CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
-    }
-
-    impl On {
-        /// Let the mouse through or not for the cursor at `p`, if the window is not set so already.
-        fn set(&self, p: (i32, i32)) {
-            let takes = self.app.state::<Overlay>().hits.lock().takes(p);
-            // SAFETY: the window's own thread reads and writes its style; a window gone gives 0 and the write fails.
-            unsafe {
-                let ex = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) as u32;
-                let want = style(ex, !takes);
-                if want != ex {
-                    SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, want as isize);
-                }
-            }
-        }
-    }
-}
-
-/// The mouse hook is in for the window while the settings ask for it (`OverlayConfig::mouse_hook`), and out otherwise.
-fn set_hook(app: &AppHandle, win: &tauri::WebviewWindow) {
-    if !app.state::<App>().config.lock().overlay.mouse_hook {
-        hook::stop(app);
-        return;
-    }
-    match win.hwnd() {
-        Ok(h) => hook::start(app, h.0 as isize),
-        Err(e) => crate::log::warn(format_args!(
-            "overlay: no window handle for the mouse hook: {e}"
-        )),
-    }
-}
-
-fn save(app: &AppHandle) {
-    let st = app.state::<App>();
-    if let Err(e) = save_config(&st) {
-        crate::log::warn(format_args!("overlay: could not save the settings: {e}"));
-    }
-}
-
 /// Make the window, in another thread (a window made inside a command of the window's own can hang).
 fn open(app: &AppHandle) {
     let st = app.state::<Overlay>();
@@ -771,6 +725,7 @@ fn open(app: &AppHandle) {
     std::thread::spawn(move || {
         if let Err(e) = build(&app) {
             crate::log::warn(format_args!("overlay: window: {e}"));
+            interrupt(&app);
         }
         app.state::<Overlay>()
             .opening
@@ -811,18 +766,21 @@ fn build(app: &AppHandle) -> tauri::Result<()> {
         .visible(false)
         .additional_browser_args(&crate::browser_args(&base, gpu))
         .build()?;
+    app.state::<crate::sysstat::WebViews>().observe(&win);
     // Nothing takes the mouse until the page says what does.
     if let Err(e) = win.set_ignore_cursor_events(true) {
         crate::log::warn(format_args!("overlay: letting the mouse through: {e}"));
     }
     st.taking.store(false, Ordering::SeqCst);
-    set_hook(app, &win);
     place(app, &win, &crate::gamewin::look());
     let _ = win.show();
     let handle = app.clone();
     win.on_window_event(move |e| {
         if let WindowEvent::Destroyed = e {
-            hook::stop(&handle);
+            handle.state::<Overlay>().clear_hits();
+            if let Some(edit) = handle.state::<Overlay>().finish(None) {
+                notify_end(&handle, edit, false);
+            }
             let st = handle.state::<Overlay>();
             for s in &st.slots {
                 s.ready.store(false, Ordering::SeqCst);
@@ -914,6 +872,7 @@ pub fn progress(app: &AppHandle, p: &crate::progress::Progress) {
         .lock()
         .overlay
         .on(Widget::Altering)
+        || app.state::<Overlay>().placing(Widget::Altering)
     {
         feed(app, Widget::Altering, "progress", p);
     }
@@ -921,7 +880,9 @@ pub fn progress(app: &AppHandle, p: &crate::progress::Progress) {
 
 /// What the minimap shows now (map.rs), to its panel if it is on.
 pub fn minimap(app: &AppHandle, view: &crate::map::MapView) {
-    if app.state::<App>().config.lock().overlay.minimap.on {
+    if app.state::<App>().config.lock().overlay.minimap.on
+        || app.state::<Overlay>().placing(Widget::Minimap)
+    {
         feed(app, Widget::Minimap, "minimap", view);
     }
 }
@@ -997,13 +958,20 @@ pub fn ranking(
 
 /// The fight going on, to the ranking panel if it is on (once a frame at most: `feed`).
 pub fn meter(app: &AppHandle, v: &mmk_meter::view::MeterView) {
+    let preview_rows = app
+        .state::<Overlay>()
+        .editing
+        .lock()
+        .as_ref()
+        .filter(|p| p.widget == Widget::Meter)
+        .map(|p| p.preview.meter.rows);
     let (on, rows, pets, fold, own) = {
         let st = app.state::<App>();
         let p = st.prefs.lock().clone().unwrap_or_default();
         let c = st.config.lock();
         (
-            c.overlay.meter.on,
-            c.overlay.meter.rows as usize,
+            c.overlay.meter.on || preview_rows.is_some(),
+            preview_rows.unwrap_or(c.overlay.meter.rows) as usize,
             p.show_pets,
             p.fold_pets,
             p.self_names,
@@ -1034,7 +1002,10 @@ impl Sink for Notices {
         _devices: &HashMap<String, Device>,
         _targets: Option<&[String]>,
     ) -> Result<(), Undelivered> {
-        if n.quiet || !n.channels.contains(&Channel::Overlay) {
+        if n.quiet
+            || !n.channels.contains(&Channel::Overlay)
+            || !self.0.state::<App>().config.lock().overlay.notice_on
+        {
             return Ok(());
         }
         let json = serde_json::to_string(n).map_err(Undelivered::whole)?;
@@ -1049,11 +1020,14 @@ pub fn apply(app: &AppHandle) {
     if !st.watching.swap(true, Ordering::SeqCst) {
         watch(app.clone());
     }
-    let on = app.state::<App>().config.lock().overlay.meter.on;
+    let config = app.state::<App>().config.lock().overlay.clone();
+    if !config.notice_on {
+        st.notice_on.store(false, Ordering::SeqCst);
+    }
+    let on = config.meter.on || st.placing(Widget::Meter);
     st.meter_on.store(on, Ordering::Relaxed);
     match (app.get_webview_window(STAGE), wanted(app)) {
-        (Some(win), true) => {
-            set_hook(app, &win);
+        (Some(_), true) => {
             let _ = app.emit_to(STAGE, "overlay", ());
         }
         (Some(win), false) => {
@@ -1074,44 +1048,87 @@ pub fn overlay_take(app: AppHandle, widget: Widget) -> Vec<String> {
     std::mem::take(&mut *p)
 }
 
-/// What the page is told of the game when it starts (later: `stage` events).
+#[derive(Serialize)]
+pub struct StageSnapshot {
+    #[serde(flatten)]
+    view: StageView,
+    placement: Option<Placement>,
+}
+
+/// The active edit is included even if the stage opened after the edit began.
 #[tauri::command]
-pub fn overlay_stage(app: AppHandle) -> StageView {
+pub fn overlay_stage(app: AppHandle) -> StageSnapshot {
     let st = app.state::<Overlay>();
-    StageView {
+    let view = StageView {
         front: st.front.load(Ordering::SeqCst),
+        has_game_window: st.has_game_window.load(Ordering::SeqCst),
         height: st.told_h.load(Ordering::SeqCst),
         combat: st.combat.load(Ordering::SeqCst),
         untracked: app.state::<App>().engine.tracker.lock().fights.untracked(),
+    };
+    StageSnapshot {
+        view,
+        placement: st.editing.lock().clone(),
     }
 }
 
-/// Show the panel to place it: not pinned, with its handle.
-#[tauri::command]
-pub fn overlay_edit(app: AppHandle, widget: Widget) {
+fn notify_end(app: &AppHandle, edit: Placement, pinned: bool) {
+    let frame = pinned.then(|| edit.preview.frame(edit.widget));
+    let _ = app.emit_to(
+        crate::web::MAIN_WINDOW,
+        "overlay-placement",
+        (edit.id, frame),
+    );
+}
+
+pub fn interrupt(app: &AppHandle) {
+    if let Some(st) = app.try_state::<Overlay>()
+        && let Some(edit) = st.finish(None)
     {
-        let st = app.state::<App>();
-        let mut c = st.config.lock();
-        if !c.overlay.on(widget) {
+        notify_end(app, edit, false);
+        apply(app);
+    }
+}
+
+#[tauri::command]
+pub fn overlay_edit(app: AppHandle, widget: Widget, id: String, preview: Option<OverlayConfig>) {
+    let st = app.state::<Overlay>();
+    if id.is_empty() {
+        return;
+    }
+    let old = if let Some(mut preview) = preview {
+        if !preview.on(widget) {
+            let _ = app.emit_to(
+                crate::web::MAIN_WINDOW,
+                "overlay-placement",
+                (id, Option::<OverlayFrame>::None),
+            );
             return;
         }
-        c.overlay.frame_mut(widget).pinned = false;
+        if app.get_webview_window(crate::web::MAIN_WINDOW).is_none() {
+            return;
+        }
+        preview = preview.clamped();
+        preview.frame_mut(widget).pinned = false;
+        st.begin(Placement {
+            widget,
+            id,
+            preview,
+        })
+    } else {
+        st.finish(Some(&id))
+    };
+    if let Some(edit) = old {
+        notify_end(&app, edit, false);
     }
-    if widget == Widget::Notice {
-        app.state::<Overlay>()
-            .notice_on
-            .store(true, Ordering::SeqCst);
-    }
-    save(&app);
     apply(&app);
 }
 
-/// The panel was put here (dragged, or pinned where it is): `rel_x`/`rel_y` in the game's drawing area, which was
-/// `ref_h` pixels high.
 #[tauri::command]
 pub fn overlay_place(
     app: AppHandle,
     widget: Widget,
+    id: String,
     pinned: bool,
     rel_x: f64,
     rel_y: f64,
@@ -1119,59 +1136,30 @@ pub fn overlay_place(
     right: bool,
     bottom: bool,
 ) {
-    {
-        let st = app.state::<App>();
-        let mut c = st.config.lock();
-        let f = c.overlay.frame_mut(widget);
-        *f = OverlayFrame {
-            pinned,
-            right: Some(right),
-            bottom: Some(bottom),
-            rel_x: Some(rel_x),
-            rel_y: Some(rel_y),
-            ref_h: Some(ref_h.max(1)),
-            ..f.clone()
-        }
-        .clamped();
+    let st = app.state::<Overlay>();
+    let frame = OverlayFrame {
+        pinned,
+        right: Some(right),
+        bottom: Some(bottom),
+        rel_x: Some(rel_x),
+        rel_y: Some(rel_y),
+        ref_h: Some(ref_h.max(1)),
+        ..Default::default()
+    };
+    if let Some(edit) = st.place(&id, widget, frame) {
+        notify_end(&app, edit, true);
+        apply(&app);
     }
-    save(&app);
-    let _ = app.emit_to(STAGE, "overlay", ());
 }
 
-/// What of the page takes the mouse now (css pixels: x, y, width, height), and whether a panel is being dragged.
 #[tauri::command]
-pub fn overlay_hits(app: AppHandle, rects: Vec<[f64; 4]>, hold: bool) {
-    let st = app.state::<Overlay>();
-    let n = rects.len();
-    // Swapped under the lock, logged after it: the mouse hook waits on this lock with every mouse event.
-    let changed = {
-        let mut h = st.hits.lock();
-        let changed = h.rects.len() != n || h.hold != hold;
-        (h.rects, h.hold) = (rects, hold);
-        changed
-    };
-    // How many parts take the mouse, as it changes (not every move of a drag): to tell when the page said so.
-    if changed {
-        crate::log::info(format_args!(
-            "overlay: {n} part(s) take the mouse{}",
-            if hold { ", a panel is dragged" } else { "" }
-        ));
-    }
+pub fn overlay_hits(app: AppHandle, rects: Vec<[f64; 4]>, hold: bool, id: Option<String>) {
+    app.state::<Overlay>().set_hits(id.as_deref(), rects, hold);
 }
 
 /// A pinned notices' panel has nothing to show: the window goes if no other panel needs it.
 #[tauri::command]
 pub fn overlay_idle(app: AppHandle) {
-    if !app
-        .state::<App>()
-        .config
-        .lock()
-        .overlay
-        .frame(Widget::Notice)
-        .pinned
-    {
-        return;
-    }
     app.state::<Overlay>()
         .notice_on
         .store(false, Ordering::SeqCst);
@@ -1183,17 +1171,158 @@ mod tests {
     use super::*;
 
     #[test]
+    fn placement_is_transient_until_settings_apply() {
+        use crate::config::{Config, KeptFile, OperationLog, Prefs};
+        use serde_json::json;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        let found = crate::fs::Found::default();
+        let config = KeptFile::<Config>::load(path.join("config.json"), "config", &found);
+        let prefs = KeptFile::<Option<Prefs>>::load(path.join("prefs.json"), "prefs", &found);
+        let mut log = OperationLog::open(path.join("local.json"));
+        let stage = Overlay::default();
+        let saved = config.lock().overlay.clone();
+        let mut preview = saved.clone();
+        preview.notice.scale = 10;
+        preview.notice_opacity = 0;
+        let anchor = OverlayFrame {
+            pinned: true,
+            scale: 10,
+            right: Some(true),
+            bottom: Some(false),
+            rel_x: Some(-0.03),
+            rel_y: Some(0.1),
+            ref_h: Some(840),
+        };
+        let mut fixed = None;
+        for id in ["cancel", "interrupt", "pin"] {
+            stage.begin(Placement {
+                id: id.into(),
+                widget: Widget::Notice,
+                preview: preview.clone(),
+            });
+            assert!(stage.set_hits(Some(id), vec![[0., 0., 100., 100.]], true));
+            assert!(stage.hits.lock().takes((700, 800)));
+            assert!(
+                stage
+                    .place(
+                        id,
+                        Widget::Notice,
+                        OverlayFrame {
+                            pinned: false,
+                            ..anchor.clone()
+                        }
+                    )
+                    .is_none()
+            );
+            assert!(stage.finish(Some("stale")).is_none());
+            let edit = if id == "pin" {
+                let edit = stage.place(id, Widget::Notice, anchor.clone()).unwrap();
+                fixed = Some(edit.preview.notice.clone());
+                assert!(
+                    stage
+                        .place(id, Widget::Notice, OverlayFrame::default())
+                        .is_none()
+                );
+                edit
+            } else {
+                stage.finish((id != "interrupt").then_some(id)).unwrap()
+            };
+            assert_eq!(edit.preview.notice.rel_x, Some(-0.03));
+            assert!(!stage.set_hits(Some(id), vec![[0., 0., 100., 100.]], true));
+            assert!(!stage.hits.lock().takes((5, 5)));
+            assert!(stage.hits.lock().rects.is_empty());
+            assert_eq!(config.lock().overlay, saved);
+        }
+        let writes_before_apply = config.writes();
+        assert_eq!(writes_before_apply, 0);
+        assert!(!config.path().exists());
+        config.lock().overlay.meter.frame = OverlayFrame {
+            scale: 15,
+            ..anchor.clone()
+        };
+        let request = json!({"operation":"apply","id":"0123456789abcdef0123456789abcdef","version":log.next,
+            "base":{"overlay":{"notice":saved.notice,"noticeOpacity":100,"meter":{"opacity":90},"minimap":{"frame":{"scale":100},"backgroundOpacity":0}}},
+            "changes":{"overlay":{"notice":fixed.unwrap(),"noticeOpacity":0,"meter":{"opacity":0},"minimap":{"frame":{"scale":300},"backgroundOpacity":100}}}});
+        let reply = crate::submit_settings(
+            &mut log,
+            (&config, &prefs),
+            serde_json::from_value(request).unwrap(),
+            None,
+            crate::SettingsLive {
+                active: "tw",
+                automatic: "tw",
+                live_port: None,
+                capturing: false,
+                follows: false,
+            },
+            |_, _| None,
+            |_| panic!(),
+        );
+        assert_eq!(reply.outcome, "ok");
+        let writes_after_apply = config.writes();
+        assert_eq!(writes_after_apply, 1);
+        let file = KeptFile::<Config>::load(config.path().into(), "config", &found);
+        let loaded = file.lock().overlay.clone().clamped();
+        let reopened = loaded.notice;
+        assert_eq!(reopened.scale, 10);
+        assert_eq!(reopened, anchor);
+        assert_eq!(loaded.meter.frame.scale, 15);
+        assert_eq!(loaded.meter.frame.rel_x, Some(-0.03));
+        assert_eq!((loaded.notice_opacity, loaded.meter.opacity), (0, 0));
+        assert_eq!(
+            (
+                loaded.minimap.frame.scale,
+                loaded.minimap.background_opacity
+            ),
+            (300, 100)
+        );
+        for patch in [
+            json!({"scale":14}),
+            json!({"scale":305}),
+            json!({"pinned":false}),
+            json!({"refH":0}),
+        ] {
+            let before = serde_json::to_value(&reopened).unwrap();
+            let base: serde_json::Map<_, _> = patch
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(|k| (k.clone(), before[k].clone()))
+                .collect();
+            assert!(
+                file.lock()
+                    .checked_changes(
+                        json!({"overlay":{"notice":base}}).as_object().unwrap(),
+                        json!({"overlay":{"notice":patch}}).as_object().unwrap(),
+                        false
+                    )
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn workshop_items_per_row_stays_between_one_and_ten() {
+        for (input, expected) in [(0, 1), (1, 1), (10, 10), (11, 10), (u32::MAX, 10)] {
+            let mut settings = OverlayConfig::default();
+            settings.altering.per_row = input;
+            assert_eq!(settings.clamped().altering.per_row, expected);
+        }
+    }
+
+    #[test]
     fn processing_layout_settings_keep_frame_and_both_choices() {
         let old = serde_json::json!({ "on": true, "frame": OverlayFrame::default() });
         let mut cfg: AlteringConfig = serde_json::from_value(old).unwrap();
         assert!(cfg.on && !cfg.compact);
         assert_eq!((cfg.columns, cfg.per_row), (1, 6));
-        assert_eq!(serde_json::to_value(&cfg).unwrap()["gap"], 2);
+        assert_eq!(cfg.gap, 2.0);
         assert_eq!(serde_json::to_value(&cfg).unwrap()["backgroundOpacity"], 0);
         cfg.compact = true;
         cfg.columns = 3;
         cfg.per_row = 9;
-        cfg.gap = 1;
+        cfg.gap = 1.25;
         cfg.background_opacity = 45;
         let read: AlteringConfig =
             serde_json::from_value(serde_json::to_value(&cfg).unwrap()).unwrap();
@@ -1219,12 +1348,11 @@ mod tests {
         .unwrap();
         let reopened: OverlayConfig =
             serde_json::from_slice(&serde_json::to_vec(&saved).unwrap()).unwrap();
-        let mut form = OverlayConfig::default();
-        form.keep_placement_of(&reopened.clamped());
+        let form = reopened.clamped();
         assert_eq!(form.notice.rel_x, Some(-0.04));
         assert_eq!(form.notice.ref_h, legacy.ref_h);
         assert!(form.notice.pinned);
-        assert_eq!(form.notice.scale, 100);
+        assert_eq!(form.notice.scale, 115);
         assert_eq!(form.meter.frame.rel_y, None);
         let record = serde_json::to_value(&form.notice).unwrap();
         assert_eq!(record["right"], true);
@@ -1238,7 +1366,7 @@ mod tests {
         c.notice.rel_x = Some(1.5);
         c.notice_secs = 9999;
         let c = c.clamped();
-        assert_eq!((c.notice.scale, c.notice_secs), (50, 300));
+        assert_eq!((c.notice.scale, c.notice_secs), (10, 300));
         assert_eq!(c.notice.rel_x, Some(1.0));
     }
 
@@ -1275,13 +1403,19 @@ mod tests {
             (f.pinned, f.rel_x, f.rel_y, f.ref_h) =
                 (true, Some(0.1 * i as f64), Some(0.5), Some(900));
         }
-        // A form loaded before: nothing placed, another scale, a setting changed.
-        let mut form = OverlayConfig::default();
-        for w in Widget::ALL {
-            form.frame_mut(w).scale = 150;
-        }
-        form.meter.rows = 3;
-        form.keep_placement_of(&now);
+        let current = crate::config::Config {
+            overlay: now.clone(),
+            ..Default::default()
+        };
+        let patch = |scale, rows| serde_json::json!({"overlay":{"notice":{"scale":scale},"minimap":{"frame":{"scale":scale}},"meter":{"frame":{"scale":scale},"rows":rows},"altering":{"frame":{"scale":scale}}}});
+        let form = current
+            .checked_changes(
+                patch(100, 6).as_object().unwrap(),
+                patch(150, 3).as_object().unwrap(),
+                false,
+            )
+            .unwrap()
+            .overlay;
         for w in Widget::ALL {
             let (f, n) = (form.frame(w), now.frame(w));
             assert_eq!(f.scale, 150);
@@ -1319,31 +1453,31 @@ mod tests {
     }
 
     #[test]
-    fn the_mouse_hook_is_off_unless_asked() {
-        assert!(!OverlayConfig::default().mouse_hook);
-        // Kept as set.
-        let on = OverlayConfig {
-            mouse_hook: true,
-            ..OverlayConfig::default()
-        };
-        assert!(on.clamped().mouse_hook);
+    fn compact_spacing_preserves_old_steps_and_round_trips_each_pixel() {
+        for step in 1..=3 {
+            let old: AlteringConfig =
+                serde_json::from_value(serde_json::json!({"gap": step})).unwrap();
+            assert_eq!(old.gap * 4.0, (step * 4) as f32);
+        }
+        for px in 0..=12 {
+            let mut settings = OverlayConfig::default();
+            settings.altering.gap = px as f32 / 4.0;
+            let stored = serde_json::to_value(settings).unwrap();
+            let read: OverlayConfig = serde_json::from_value(stored).unwrap();
+            assert_eq!(read.clamped().altering.gap * 4.0, px as f32);
+        }
     }
 
     #[test]
-    fn the_hook_sets_the_same_two_bits_as_the_window_library() {
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
-        };
-        let other = WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
-        let through = other | WS_EX_TRANSPARENT | WS_EX_LAYERED;
-        assert_eq!(hook::style(other, true), through);
-        assert_eq!(hook::style(through, false), other);
-        // Set again, nothing changes; the window's other bits are kept either way.
-        assert_eq!(hook::style(through, true), through);
-        assert_eq!(hook::style(other, false), other);
-        // Half set (the library or the hook wrote one of them alone): both end up set, or both cleared.
-        assert_eq!(hook::style(other | WS_EX_LAYERED, true), through);
-        assert_eq!(hook::style(other | WS_EX_TRANSPARENT, false), other);
+    fn background_hiding_defaults_on_and_preserves_an_explicit_opt_out() {
+        let mut saved = serde_json::to_value(OverlayConfig::default()).unwrap();
+        assert_eq!(saved["hideInBackground"], true);
+        saved.as_object_mut().unwrap().remove("hideInBackground");
+        let old: OverlayConfig = serde_json::from_value(saved.clone()).unwrap();
+        assert!(old.hide_in_background);
+        saved["hideInBackground"] = false.into();
+        let updated: OverlayConfig = serde_json::from_value(saved).unwrap();
+        assert!(!updated.clamped().hide_in_background);
     }
 
     #[test]

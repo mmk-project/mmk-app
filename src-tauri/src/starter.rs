@@ -14,6 +14,8 @@ struct Turn {
     busy: bool,
     /// Another was asked for meanwhile.
     again: bool,
+    /// Observers of the final adapter probe, including any queued turn.
+    observers: Vec<tokio::sync::oneshot::Sender<bool>>,
 }
 
 #[derive(Default)]
@@ -62,9 +64,21 @@ impl Starter {
     pub fn start<E>(
         &self,
         capture: &impl Capture,
+        begin: impl FnMut() -> Result<bool, E>,
+    ) -> Result<bool, E> {
+        self.observed(capture, begin, None)
+    }
+
+    // Immediate Ok(false) can mean either "queued" or "no traffic". Signal
+    // the actual launch decision only after the last turn has completed.
+    pub fn observed<E>(
+        &self,
+        capture: &impl Capture,
         mut begin: impl FnMut() -> Result<bool, E>,
+        observer: Option<tokio::sync::oneshot::Sender<bool>>,
     ) -> Result<bool, E> {
         match self.run(
+            observer,
             || capture.is_running(),
             || {
                 let r = begin();
@@ -105,9 +119,17 @@ impl Starter {
 
     /// Start capture with `start` (true: started), unless it runs with the settings as they are (`running`); while
     /// another caller's start runs, leave it to that caller to run it once more after its own.
-    fn run<R>(&self, running: impl Fn() -> bool, mut start: impl FnMut() -> (bool, R)) -> Asked<R> {
+    fn run<R>(
+        &self,
+        observer: Option<tokio::sync::oneshot::Sender<bool>>,
+        running: impl Fn() -> bool,
+        mut start: impl FnMut() -> (bool, R),
+    ) -> Asked<R> {
         {
             let mut t = self.turn.lock();
+            if let Some(tx) = observer {
+                t.observers.push(tx);
+            }
             if t.busy {
                 t.again = true;
                 return Asked::Queued;
@@ -118,18 +140,24 @@ impl Starter {
         loop {
             let generation = *self.generation.lock();
             let current = running() && *self.started.lock() == Some(generation);
-            if !current {
+            let launched = if current {
+                true
+            } else {
                 let (started, r) = start();
                 if started {
                     *self.started.lock() = Some(generation);
                 }
                 last = Some(r);
-            }
+                started
+            };
             let mut t = self.turn.lock();
             if std::mem::take(&mut t.again) {
                 continue;
             }
             t.busy = false;
+            for tx in t.observers.drain(..) {
+                let _ = tx.send(launched);
+            }
             break;
         }
         last.map_or(Asked::Current, Asked::Ran)
@@ -179,6 +207,45 @@ mod tests {
         }
         fn begins(&self) -> usize {
             self.begins.load(Ordering::SeqCst)
+        }
+    }
+
+    #[test]
+    fn settings_recovery_queued_and_idle_are_distinct_until_detection_finishes() {
+        use tokio::sync::oneshot;
+        let starter = Starter::default();
+        let capture = Fake::default();
+        let (tx, mut probe) = oneshot::channel();
+        assert_eq!(
+            starter.observed(&capture, || Ok::<_, ()>(false), Some(tx)),
+            Ok(false)
+        );
+        assert_eq!(
+            probe.try_recv(),
+            Ok(false),
+            "no traffic is a terminal answer"
+        );
+        for launched in [false, true] {
+            let (tx, mut probe) = oneshot::channel();
+            let mut once = Some(tx);
+            starter.changed();
+            let final_result = starter.start(&capture, || {
+                if let Some(tx) = once.take() {
+                    starter.changed();
+                    assert_eq!(
+                        starter.observed(&capture, || capture.begin(), Some(tx)),
+                        Ok(false)
+                    );
+                    assert!(probe.try_recv().is_err(), "queued is not a refusal");
+                    Ok(false)
+                } else if launched {
+                    capture.begin()
+                } else {
+                    Ok(false)
+                }
+            });
+            assert_eq!(final_result, Ok(launched));
+            assert_eq!(probe.try_recv(), Ok(launched));
         }
     }
 

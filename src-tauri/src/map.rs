@@ -1,5 +1,5 @@
 //! Where we and our party are on the map, and the props near us (chests, quest orbs): what the minimap overlay draws
-//! (src/overlay/MinimapApp.vue). Coordinates are on the zone's own plane, a new zone starts them over (units and north: see mmk.proto's top).
+//! (src/components/WidgetPanel.vue). Coordinates are on the zone's own plane, a new zone starts them over (units and north: see mmk.proto's top).
 //! Other players and monsters are not told by the game, so only our party is here.
 use mmk_proto::wire::{self, ActorKind, event::Kind};
 use serde::Serialize;

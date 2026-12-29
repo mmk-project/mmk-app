@@ -1,8 +1,10 @@
 //! Serializable views of fights, as sent to UIs.
 
+use crate::entity::CombatantId;
 use crate::fight::{ActorStats, Fight};
 use crate::{Fights, Roster, TICK};
 use serde::{Deserialize, Serialize};
+use serde_with::{As, Same};
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -89,6 +91,8 @@ pub enum Role {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ActorView {
+    #[serde(with = "As::<CombatantId>")]
+    #[cfg_attr(feature = "ts", ts(as = "CombatantId"))]
     pub id: u64,
     /// Character name, when the player was announced to us.
     pub name: Option<String>,
@@ -100,6 +104,8 @@ pub struct ActorView {
     /// Companion table key (NPCs fighting with us).
     pub companion: Option<u32>,
     /// Pet table key and owner id (pets).
+    #[serde(default, with = "As::<Option<(Same, CombatantId)>>")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<(u32, CombatantId)>"))]
     pub pet: Option<(u32, u64)>,
     pub total: u64,
     pub hits: u32,
@@ -120,6 +126,8 @@ pub struct ActorView {
     /// Skills past [`MAX_SKILLS`], not in `skills`.
     pub skills_left_out: u32,
     /// (entity id, damage, monster table key) by damage, the first [`MAX_TARGETS`].
+    #[serde(with = "As::<Vec<(CombatantId, Same, Same)>>")]
+    #[cfg_attr(feature = "ts", ts(as = "Vec<(CombatantId, u64, Option<u32>)>"))]
     pub targets: Vec<(u64, u64, Option<u32>)>,
     /// Targets past [`MAX_TARGETS`], not in `targets`.
     pub targets_left_out: u32,
@@ -140,6 +148,8 @@ pub struct ActorView {
 pub struct HealthPoint {
     /// Seconds since the first hit. A prior observation has a negative time.
     pub t: f64,
+    #[serde(with = "As::<CombatantId>")]
+    #[cfg_attr(feature = "ts", ts(as = "CombatantId"))]
     pub target: u64,
     pub kind: Option<u32>,
     /// Observed integers can exceed JavaScript's safe range.
@@ -193,7 +203,10 @@ pub struct TargetEffect {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct TargetView {
+    #[serde(with = "As::<CombatantId>")]
+    #[cfg_attr(feature = "ts", ts(as = "CombatantId"))]
     pub id: u64,
+    pub instance: String,
     pub npc: Option<u32>,
     pub name: Option<String>,
     pub current: Option<String>,
@@ -203,22 +216,23 @@ pub struct TargetView {
 
 impl TargetView {
     fn live(f: &Fights) -> Option<Self> {
-        let id = f.target?;
-        let h = f.health.get(&id).and_then(|seq| seq.back());
+        let target = f.targets.confirmed.as_ref()?;
+        let id = target.target?;
+        let state = f.targets.states.get(&id);
+        let h = state.and_then(|s| s.health.as_ref());
         Some(Self {
             id,
-            npc: f.roster.npc_kinds.get(&id).copied(),
-            name: f.roster.names.get(&id).cloned(),
+            instance: format!("{}:{}", target.instance, f.targets.display),
+            npc: target.npc,
+            name: target.name.clone(),
             current: h
                 .filter(|v| !v.unreadable)
                 .and_then(|v| v.current)
                 .map(|v| v.to_string()),
             maximum: h.and_then(|v| v.maximum).map(|v| v.to_string()),
-            effects: f
-                .target_effects
-                .get(&id)
+            effects: state
                 .into_iter()
-                .flatten()
+                .flat_map(|s| &s.effects)
                 .map(|v| TargetEffect {
                     instance: v.instance.to_string(),
                     key: v.key,
@@ -280,6 +294,8 @@ pub struct FightSummary {
     pub actors: usize,
     /// Zone key of the zone.
     pub zone: Option<u32>,
+    #[serde(default, with = "As::<Option<CombatantId>>")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<CombatantId>"))]
     pub top_actor: Option<u64>,
     pub top_name: Option<String>,
     /// Name of our own character in the fight.
@@ -781,7 +797,13 @@ pub struct SkillSeries {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct ActorSeries {
+    #[serde(with = "As::<CombatantId>")]
+    #[cfg_attr(feature = "ts", ts(as = "CombatantId"))]
     pub id: u64,
+    /// Exact hit time, damage and flags (1 critical, 2 rapid, 4 powerful, 8 double).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<(f64, u64, u8)>>", optional))]
+    pub samples: Vec<(f64, u64, u8)>,
     /// Sparse (slot, rapid, powerful, double). Absent if unavailable.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -870,6 +892,7 @@ fn detail_and_duration(fights: &Fights, e: &Fight, step: f64) -> (TimelineDetail
             skills.sort_by_key(|s| Reverse(s.total));
             ActorSeries {
                 id,
+                samples: Vec::new(),
                 kinds: matches!(kind, Role::Me | Role::Player).then(|| {
                     group_points(
                         a.hit_timeline
@@ -933,6 +956,7 @@ pub fn analysis_detail(
 pub fn cut_detail(d: &mut TimelineDetail, from: u32, have: &[u64]) {
     let known = d.actors.iter_mut().filter(|a| have.contains(&a.id));
     for a in known {
+        a.samples.retain(|(t, _, _)| *t >= from as f64 * d.step);
         if let Some(points) = &mut a.kinds {
             points.retain(|p| p.0 >= from);
         }
@@ -1002,7 +1026,7 @@ fn summaries_of<'a>(fights: &Fights, list: impl Iterator<Item = &'a Fight>) -> V
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mmk_proto::wire::{self, ActorKind as Kind, event::Kind as E};
+    use mmk_proto::wire::{self, ActorKind as Kind, event::Kind as E, target_status::HealthPart};
 
     fn ev(k: E) -> wire::Event {
         wire::Event { kind: Some(k) }
@@ -1031,15 +1055,500 @@ mod tests {
         }))
     }
 
+    fn select(target: Option<u64>) -> wire::Event {
+        ev(E::AimChange(wire::AimChange { t: 1., target }))
+    }
+
+    fn confirm(id: u64, instance: u64) -> wire::Event {
+        ev(E::AttackTarget(wire::AttackTarget {
+            target: Some(id),
+            instance,
+            ..Default::default()
+        }))
+    }
+
+    fn effect(entity: u64, instance: u64) -> wire::Event {
+        ev(E::Effect(wire::Effect {
+            entity,
+            instance,
+            key: instance as u32,
+            ..Default::default()
+        }))
+    }
+
+    #[test]
+    fn attack_target_requires_confirmation() {
+        for recording in [false, true] {
+            let mut f = Fights::new(20.);
+            f.set_recording(recording);
+            f.event(&select(Some(9)));
+            assert!(TargetView::live(&f).is_none());
+            f.event(&confirm(9, 0));
+            assert!(TargetView::live(&f).is_none());
+            assert!(f.event(&confirm(9, 1)).updated);
+            assert_eq!(TargetView::live(&f).unwrap().id, 9);
+            assert!(f.event(&select(Some(10))).updated);
+            assert!(TargetView::live(&f).is_none());
+            f.event(&confirm(9, 1));
+            assert!(TargetView::live(&f).is_none());
+            assert!(f.event(&confirm(10, 2)).updated);
+            let first = TargetView::live(&f).unwrap();
+            assert_eq!(first.id, 10);
+            assert!(f.event(&health(2., 10, Some(77))).updated);
+            assert!(f.event(&ev(E::AttackTarget(Default::default()))).updated);
+            assert!(TargetView::live(&f).is_none());
+            assert!(f.event(&confirm(10, 2)).updated);
+            let next = TargetView::live(&f).unwrap();
+            assert_eq!(next.id, 10);
+            assert_eq!(next.current.as_deref(), Some("77"));
+            assert_ne!(first.instance, next.instance);
+            f.event(&confirm(9, 1));
+            assert_eq!(TargetView::live(&f).unwrap().instance, next.instance);
+            assert!(f.event(&health(3., 10, None)).updated);
+            assert!(TargetView::live(&f).unwrap().current.is_none());
+            assert!(f.current.is_empty() && f.done.is_empty());
+        }
+    }
+
+    #[test]
+    fn attack_target_reuse() {
+        let mut f = Fights::new(20.);
+        f.event(&ev(E::Actor(wire::Actor {
+            id: 9,
+            name: Some("Earlier".into()),
+            npc: Some(51),
+            ..Default::default()
+        })));
+        f.event(&select(Some(9)));
+        f.event(&ev(E::AttackTarget(wire::AttackTarget {
+            target: Some(9),
+            instance: 1,
+            name: Some("Current".into()),
+            npc: Some(52),
+        })));
+        f.event(&health(1., 9, Some(55)));
+        f.event(&effect(9, 12));
+        let old = TargetView::live(&f).unwrap();
+        assert_eq!((old.name.as_deref(), old.npc), (Some("Current"), Some(52)));
+        assert_eq!(old.current.as_deref(), Some("55"));
+        let gone = ev(E::TargetStatus(wire::TargetStatus {
+            entity: 9,
+            gone: true,
+            ..Default::default()
+        }));
+        assert!(f.event(&gone).updated);
+        f.event(&confirm(9, 2));
+        assert!(TargetView::live(&f).is_none());
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 2));
+        let new = TargetView::live(&f).unwrap();
+        assert_ne!(old.instance, new.instance);
+        assert!(
+            new.name.is_none()
+                && new.npc.is_none()
+                && new.current.is_none()
+                && new.effects.is_empty()
+        );
+        assert_eq!(f.roster.names[&9], "Earlier");
+        assert_eq!(f.roster.npc_kinds[&9], 51);
+        f.event(&effect(9, 12));
+        let again = TargetView::live(&f).unwrap();
+        assert_eq!(new.instance, again.instance);
+        assert_eq!(old.effects[0].instance, again.effects[0].instance);
+        f.event(&ev(E::AttackTarget(Default::default())));
+        f.event(&gone);
+        f.event(&confirm(9, 3));
+        assert!(TargetView::live(&f).is_none());
+    }
+
+    fn identity_lost(entity: u64) -> wire::Event {
+        ev(E::TargetStatus(wire::TargetStatus {
+            entity,
+            identity_lost: true,
+            ..Default::default()
+        }))
+    }
+
+    #[test]
+    fn identity_lost_clears_only_the_reused_targets_live_observations() {
+        let mut f = Fights::new(20.);
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 1));
+        f.event(&hit(1, 1., 1, 10));
+        f.event(&health(2., 9, Some(55)));
+        f.event(&effect(9, 12));
+        let old = TargetView::live(&f).unwrap();
+        assert_eq!(old.current.as_deref(), Some("55"));
+        assert_eq!(old.effects[0].key, 12);
+
+        assert!(f.event(&identity_lost(9)).updated);
+        assert!(TargetView::live(&f).is_none());
+        assert!(!f.event(&ev(E::AttackTarget(Default::default()))).updated);
+        f.event(&confirm(9, 2));
+        let new = TargetView::live(&f).unwrap();
+        assert_ne!(old.instance, new.instance);
+        assert_eq!((new.current, new.effects.len()), (None, 0));
+        assert_eq!(f.current.health[0].current, Some(55));
+    }
+
+    fn combined_health(t: f64, target: u64, current: u64, maximum: u64) -> wire::Event {
+        ev(E::TargetHealth(wire::TargetHealth {
+            t,
+            target,
+            current: Some(current),
+            maximum: Some(maximum),
+            unreadable: false,
+        }))
+    }
+
+    fn health_marker(entity: u64, part: HealthPart) -> wire::Event {
+        ev(E::TargetStatus(wire::TargetStatus {
+            entity,
+            health_part: part as i32,
+            ..Default::default()
+        }))
+    }
+
+    fn partial_health_after_identity_loss(
+        part: HealthPart,
+        current: u64,
+        maximum: u64,
+    ) -> TargetView {
+        let mut f = Fights::new(20.);
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 1));
+        f.event(&combined_health(1., 9, 99, 101));
+        f.event(&identity_lost(9));
+        f.event(&confirm(9, 2));
+        f.event(&effect(9, 12));
+        assert!(!f.event(&health_marker(9, part)).updated);
+        assert!(f.event(&combined_health(2., 9, current, maximum)).updated);
+        let partial = TargetView::live(&f).unwrap();
+        assert_eq!(partial.effects[0].key, 12);
+
+        assert!(f.event(&combined_health(3., 9, 35, 80)).updated);
+        let full = TargetView::live(&f).unwrap();
+        assert_eq!(
+            (full.current.as_deref(), full.maximum.as_deref()),
+            (Some("35"), Some("80"))
+        );
+        partial
+    }
+
+    #[test]
+    fn partial_health_excludes_the_previous_maximum() {
+        let card = partial_health_after_identity_loss(HealthPart::CurrentOnly, 45, 101);
+        assert_eq!((card.current.as_deref(), card.maximum), (Some("45"), None));
+    }
+
+    #[test]
+    fn partial_health_excludes_the_previous_current() {
+        let card = partial_health_after_identity_loss(HealthPart::MaximumOnly, 99, 80);
+        assert_eq!((card.current, card.maximum.as_deref()), (None, Some("80")));
+    }
+
+    fn partial_health_after_rename(part: HealthPart, update: wire::Event) -> TargetView {
+        let mut f = Fights::new(20.);
+        f.event(&combined_health(1., 10, 99, 101));
+        f.event(&identity_lost(10));
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 1));
+        f.event(&combined_health(2., 9, 60, 90));
+        f.event(&ev(E::IdChanged(wire::IdChanged {
+            old: 9,
+            new: 10,
+            t: 3.,
+        })));
+        f.event(&health_marker(10, part));
+        f.event(&update);
+        let card = TargetView::live(&f).unwrap();
+        assert_eq!(card.id, 10);
+        card
+    }
+
+    #[test]
+    fn partial_health_after_rename_preserves_the_observed_maximum() {
+        let card =
+            partial_health_after_rename(HealthPart::CurrentOnly, combined_health(4., 10, 45, 101));
+        assert_eq!(
+            (card.current.as_deref(), card.maximum.as_deref()),
+            (Some("45"), Some("90"))
+        );
+    }
+
+    #[test]
+    fn partial_health_after_rename_preserves_the_observed_current() {
+        let card =
+            partial_health_after_rename(HealthPart::MaximumOnly, combined_health(4., 10, 99, 80));
+        assert_eq!(
+            (card.current.as_deref(), card.maximum.as_deref()),
+            (Some("60"), Some("80"))
+        );
+    }
+
+    #[test]
+    fn partial_health_maximum_only_keeps_the_observed_current_readable() {
+        let update = ev(E::TargetHealth(wire::TargetHealth {
+            t: 4.,
+            target: 10,
+            current: Some(99),
+            maximum: Some(80),
+            unreadable: true,
+        }));
+        let card = partial_health_after_rename(HealthPart::MaximumOnly, update);
+        assert_eq!(card.current.as_deref(), Some("60"));
+    }
+
+    #[test]
+    fn partial_health_requires_the_next_event_to_match() {
+        let mut f = Fights::new(20.);
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 1));
+        f.event(&health_marker(10, HealthPart::CurrentOnly));
+        f.event(&combined_health(1., 9, 99, 101));
+        assert_eq!(
+            TargetView::live(&f).unwrap().maximum.as_deref(),
+            Some("101")
+        );
+
+        f.event(&health_marker(9, HealthPart::MaximumOnly));
+        f.event(&effect(9, 12));
+        f.event(&combined_health(2., 9, 45, 80));
+        let card = TargetView::live(&f).unwrap();
+        assert_eq!(card.current.as_deref(), Some("45"));
+        assert_eq!(card.effects[0].key, 12);
+
+        f.event(&ev(E::TargetStatus(wire::TargetStatus {
+            entity: 9,
+            past_update_follows: true,
+            health_part: HealthPart::CurrentOnly as i32,
+            ..Default::default()
+        })));
+        assert!(!f.event(&combined_health(3., 9, 99, 101)).updated);
+        assert_eq!(TargetView::live(&f).unwrap().current.as_deref(), Some("45"));
+    }
+
+    #[test]
+    fn identity_lost_while_another_target_is_selected() {
+        let mut f = Fights::new(20.);
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 1));
+        f.event(&health(1., 9, Some(55)));
+        f.event(&effect(9, 12));
+        f.event(&select(Some(10)));
+        f.event(&confirm(10, 3));
+        f.event(&health(2., 10, Some(77)));
+        f.event(&effect(10, 13));
+
+        let display = TargetView::live(&f).unwrap().instance;
+        assert!(!f.event(&identity_lost(9)).updated);
+        let other = TargetView::live(&f).unwrap();
+        assert_eq!((other.id, other.instance), (10, display));
+        assert_eq!(other.current.as_deref(), Some("77"));
+        assert_eq!(other.effects[0].key, 13);
+        f.event(&health(3., 9, Some(99)));
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 2));
+        let new = TargetView::live(&f).unwrap();
+        assert_eq!(new.current.as_deref(), Some("99"));
+        assert!(new.effects.is_empty());
+    }
+
+    #[test]
+    fn withdrawal_preserves_health_and_effects_until_identity_lost() {
+        let mut f = Fights::new(20.);
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 1));
+        f.event(&health(1., 9, Some(55)));
+        f.event(&effect(9, 12));
+        assert!(f.event(&ev(E::AttackTarget(Default::default()))).updated);
+        assert!(TargetView::live(&f).is_none());
+        f.event(&confirm(9, 1));
+        let same = TargetView::live(&f).unwrap();
+        assert_eq!(same.current.as_deref(), Some("55"));
+        assert_eq!(same.effects[0].key, 12);
+    }
+
+    #[test]
+    fn past_update_keeps_the_reused_targets_health_and_countdown() {
+        use wire::effect::Timer::{AppliedSeconds, UpdatedSeconds};
+        let timed = |t, timer| {
+            ev(E::Effect(wire::Effect {
+                entity: 9,
+                instance: 12,
+                key: 17,
+                t,
+                timer: Some(timer),
+                ..Default::default()
+            }))
+        };
+        let end = ev(E::EffectEnd(wire::EffectEnd {
+            entity: 9,
+            instance: 12,
+            t: 2.,
+        }));
+        let mut f = Fights::new(20.);
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 1));
+        f.event(&health(1., 9, Some(55)));
+        f.event(&timed(1., AppliedSeconds(30.)));
+        f.event(&ev(E::TargetStatus(wire::TargetStatus {
+            entity: 9,
+            gone: true,
+            ..Default::default()
+        })));
+        f.event(&health(3., 9, Some(99)));
+        f.event(&timed(3., AppliedSeconds(8.)));
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 2));
+        let instance = TargetView::live(&f).unwrap().instance;
+        for late in [
+            health(2., 9, Some(0)),
+            timed(2., UpdatedSeconds(28.)),
+            end.clone(),
+        ] {
+            let marker = f.event(&past_update(9));
+            let change = f.event(&late);
+            let card = TargetView::live(&f).unwrap();
+            assert_eq!(card.current.as_deref(), Some("99"));
+            assert_eq!(card.instance, instance);
+            assert_eq!(card.effects.len(), 1);
+            let active = &card.effects[0];
+            assert_eq!((active.instance.as_str(), active.key), ("12", 17));
+            let timer = active.timer.unwrap();
+            assert_eq!((timer.duration, timer.expires), (8., 11.));
+            assert!(!marker.updated && !change.updated);
+        }
+        assert!(f.event(&health(4., 9, Some(88))).updated);
+        assert_eq!(TargetView::live(&f).unwrap().current.as_deref(), Some("88"));
+        assert!(f.event(&timed(4., UpdatedSeconds(8.))).updated);
+        let card = TargetView::live(&f).unwrap();
+        assert_eq!(card.effects[0].timer.unwrap().expires, 12.);
+        assert!(f.event(&end).updated);
+        assert!(TargetView::live(&f).unwrap().effects.is_empty());
+    }
+
+    fn past_update(entity: u64) -> wire::Event {
+        ev(E::TargetStatus(wire::TargetStatus {
+            entity,
+            past_update_follows: true,
+            ..Default::default()
+        }))
+    }
+
+    #[test]
+    fn past_update_matches_only_the_next_event_and_entity_until_reset() {
+        let mut f = Fights::new(20.);
+        f.event(&past_update(9));
+        f.event(&effect(9, 1));
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 1));
+        assert!(TargetView::live(&f).unwrap().effects.is_empty());
+
+        f.event(&past_update(10));
+        assert!(f.event(&effect(9, 2)).updated);
+        f.event(&health(1., 10, Some(77)));
+        f.event(&select(Some(10)));
+        f.event(&confirm(10, 2));
+        assert_eq!(TargetView::live(&f).unwrap().current.as_deref(), Some("77"));
+
+        f.event(&past_update(10));
+        f.event(&select(Some(10)));
+        assert!(f.event(&health(2., 10, Some(66))).updated);
+        assert_eq!(TargetView::live(&f).unwrap().current.as_deref(), Some("66"));
+
+        f.event(&past_update(10));
+        assert!(f.reset_live_targets());
+        f.event(&health(3., 10, Some(55)));
+        f.event(&select(Some(10)));
+        f.event(&confirm(10, 3));
+        assert_eq!(TargetView::live(&f).unwrap().current.as_deref(), Some("55"));
+    }
+
+    #[test]
+    fn attack_target_stop_forgets_live_data_and_keeps_the_fight() {
+        let mut f = Fights::new(20.);
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 1));
+        let first = TargetView::live(&f).unwrap();
+        f.event(&hit(1, 1., 1, 10));
+        f.event(&health(2., 9, Some(77)));
+        f.event(&effect(9, 12));
+        assert_eq!(TargetView::live(&f).unwrap().instance, first.instance);
+        assert!(f.reset_live_targets());
+        f.event(&confirm(9, 1));
+        assert!(TargetView::live(&f).is_none());
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 1));
+        let next = TargetView::live(&f).unwrap();
+        assert_ne!(first.instance, next.instance);
+        assert!(next.current.is_none() && next.effects.is_empty());
+        assert_eq!(f.current.total(), 10);
+        assert_eq!(f.current.health[0].current, Some(77));
+        assert_eq!(
+            meter_view(&f, &f.current, TICK, 6).health[0]
+                .current
+                .as_deref(),
+            Some("77")
+        );
+    }
+
+    #[test]
+    fn attack_target_migrates_with_the_entity_until_cancelled_or_reset() {
+        let mut f = Fights::new(20.);
+        let rename = ev(E::IdChanged(wire::IdChanged {
+            old: 9,
+            new: 10,
+            t: 2.,
+        }));
+        f.event(&select(Some(9)));
+        f.event(&rename);
+        assert!(TargetView::live(&f).is_none());
+        f.event(&confirm(10, 1));
+        assert_eq!(TargetView::live(&f).unwrap().id, 10);
+        for reset in [
+            Some(ev(E::Zone(wire::Zone { t: 3., zone: 1 }))),
+            Some(ev(E::CoreReset(Default::default()))),
+            None,
+        ] {
+            f.event(&select(Some(9)));
+            f.event(&confirm(9, 1));
+            f.event(&health(1., 9, Some(88)));
+            let original = TargetView::live(&f).unwrap();
+            f.event(&effect(9, 12));
+            assert!(f.event(&rename).updated);
+            let moved = TargetView::live(&f).unwrap();
+            assert_eq!(original.instance, moved.instance);
+            assert_eq!((moved.id, moved.current.as_deref()), (10, Some("88")));
+            assert_eq!(moved.effects[0].key, 12);
+            assert!(f.event(&select(None)).updated);
+            f.event(&confirm(10, 1));
+            assert!(TargetView::live(&f).is_none());
+            f.event(&select(Some(10)));
+            f.event(&confirm(10, 1));
+            assert_eq!(TargetView::live(&f).unwrap().current.as_deref(), Some("88"));
+            if let Some(reset) = reset {
+                assert!(f.event(&reset).updated);
+            } else {
+                f.restart();
+            }
+            f.event(&confirm(10, 1));
+            assert!(TargetView::live(&f).is_none());
+            f.event(&select(Some(10)));
+            f.event(&confirm(10, 1));
+            let new = TargetView::live(&f).unwrap();
+            assert_ne!(moved.instance, new.instance);
+            assert!(new.current.is_none() && new.effects.is_empty());
+        }
+    }
+
     #[test]
     fn target_countdown_tracks_instances_without_restarting_on_stack_changes() {
         use wire::effect::Timer::{AppliedSeconds, UpdatedSeconds};
         let mut f = Fights::new(20.);
         f.set_recording(false);
-        f.event(&ev(E::AimChange(wire::AimChange {
-            t: 1.,
-            target: Some(9),
-        })));
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 1));
         let effect = |instance, t, timer| {
             ev(E::Effect(wire::Effect {
                 entity: 9,
@@ -1069,6 +1578,10 @@ mod tests {
         assert!((expires - 9.).abs() < 0.01);
         f.event(&effect(1, 3., Some(UpdatedSeconds(8.))));
         assert_eq!(timers(&f)[0], Some((8., 11.)));
+        f.event(&select(Some(10)));
+        f.event(&select(Some(9)));
+        f.event(&confirm(9, 1));
+        assert_eq!(timers(&f)[0], Some((8., 11.)));
         f.event(&ev(E::EffectEnd(wire::EffectEnd {
             entity: 9,
             instance: 1,
@@ -1085,15 +1598,6 @@ mod tests {
             let mut f = Fights::new(20.);
             f.set_recording(recording);
             let current = |f: &Fights| meter_view(f, &f.current, TICK, 6).target;
-            let select = |target| ev(E::AimChange(wire::AimChange { t: 1., target }));
-            let effect = |entity, instance| {
-                ev(E::Effect(wire::Effect {
-                    entity,
-                    instance,
-                    key: instance as u32,
-                    ..Default::default()
-                }))
-            };
             f.event(&ev(E::TargetStatus(wire::TargetStatus {
                 entity: 9,
                 effects: vec![wire::Effect {
@@ -1102,10 +1606,12 @@ mod tests {
                     ..Default::default()
                 }],
                 gone: false,
+                ..Default::default()
             })));
             f.event(&effect(10, 13));
             f.event(&health(0., 9, Some(77)));
-            assert!(f.event(&select(Some(9))).updated);
+            f.event(&select(Some(9)));
+            assert!(f.event(&confirm(9, 1)).updated);
             let v = current(&f).unwrap();
             assert_eq!(v.current.as_deref(), Some("77"));
             let keys = |v: TargetView| v.effects.into_iter().map(|e| e.key).collect::<Vec<_>>();
@@ -1123,6 +1629,7 @@ mod tests {
             );
             assert_eq!(keys(current(&f).unwrap()), [14]);
             f.event(&select(Some(10)));
+            f.event(&confirm(10, 2));
             assert_eq!(keys(current(&f).unwrap()), [13]);
             assert!(f.event(&health(1., 10, Some(0))).updated);
             assert_eq!(current(&f).unwrap().current.as_deref(), Some("0"));
@@ -1132,8 +1639,10 @@ mod tests {
                 entity: 9,
                 effects: vec![],
                 gone: true,
+                ..Default::default()
             })));
             f.event(&select(Some(9)));
+            f.event(&confirm(9, 3));
             let v = current(&f).unwrap();
             assert!(v.current.is_none() && v.effects.is_empty());
         }
@@ -1254,6 +1763,68 @@ mod tests {
         assert_eq!(step_ticks(0.2), 2);
         assert_eq!(step_ticks(0.0), 1);
         assert_eq!(regroup(&[1, 2, 3, 4, 5], 2), vec![3, 7, 5]);
+    }
+
+    #[test]
+    fn combat_ids_survive_javascript_in_views_details_and_tails() {
+        let mut f = Fights::new(20.);
+        f.keep_hits();
+        // Six distinct ids which round to one JavaScript Number.
+        let rows = [
+            (1000000000000000004, 2598106),
+            (1000000000000000001, 1480304),
+            (1000000000000000003, 605695),
+            (1000000000000000006, 224277),
+            (1000000000000000005, 1748),
+            (1000000000000000002, 1329),
+        ];
+        for (i, (id, damage)) in rows.into_iter().enumerate() {
+            f.event(&ev(E::Actor(wire::Actor {
+                id,
+                kind: Kind::Player as i32,
+                name: Some(format!("p{i}")),
+                ..Default::default()
+            })));
+            f.event(&hit(i as u64 + 1, i as f64, id, damage));
+        }
+        let v = meter_view(&f, &f.current, TICK, MAX_ACTORS);
+        let json = serde_json::to_value(&v).unwrap();
+        assert_eq!(json["total"], 4911459);
+        assert_eq!(v.actors.len(), 6);
+        let d = analysis_detail(&f, &f.current, TICK, None);
+        let detail = serde_json::to_value(&d).unwrap();
+        for (i, (id, damage)) in rows.into_iter().enumerate() {
+            let actor = &json["actors"][i];
+            assert_eq!(actor["id"], id.to_string());
+            assert_eq!(actor["total"], damage);
+            assert_eq!(actor["targets"][0][0], 9);
+            assert_eq!(detail["actors"][i]["id"], id.to_string());
+            assert_eq!(detail["actors"][i]["actor"]["id"], id.to_string());
+            assert!(
+                detail["selection"]["byActor"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|a| a[0] == id.to_string())
+            );
+        }
+        let mut back: MeterView = serde_json::from_value(json).unwrap();
+        assert_eq!(back.actors[0].id, rows[0].0);
+        let owner = rows[0].0;
+        back.actors[4].pet = Some((3, owner));
+        back.actors[4].targets = vec![(u64::MAX, 1748, None)];
+        let pet = serde_json::to_value(&back.actors[4]).unwrap();
+        assert_eq!(pet["pet"], serde_json::json!([3, owner.to_string()]));
+        assert_eq!(
+            pet["targets"][0],
+            serde_json::json!([u64::MAX.to_string(), 1748, null])
+        );
+        let mut feed = crate::feed::Feed::default();
+        let mut first = v.clone();
+        first.actors.pop();
+        feed.pack(first);
+        let tail = serde_json::to_value(feed.pack(v)).unwrap();
+        assert_eq!(tail["wholeActors"][0], rows[5].0.to_string());
     }
 
     #[test]
@@ -1489,6 +2060,7 @@ mod tests {
             actors: [1, 2]
                 .map(|id| ActorSeries {
                     id,
+                    samples: vec![(0.02, 3, 0), (2., 4, 1), (5.016, 8, 4)],
                     kinds: None,
                     actor: None,
                     skills: vec![SkillSeries {
@@ -1503,6 +2075,8 @@ mod tests {
             from: None,
         };
         cut_detail(&mut d, 2, &[1, 3]);
+        assert_eq!(d.actors[0].samples, [(2., 4, 1), (5.016, 8, 4)]);
+        assert_eq!(d.actors[1].samples.len(), 3);
         let s = &d.actors[0].skills[0];
         assert_eq!(
             (d.from, s.points.clone(), s.before),

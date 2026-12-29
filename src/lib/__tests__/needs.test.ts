@@ -22,7 +22,7 @@ const stock = (rows: BarterRow[]): ShopStock => ({ shop: {} as BarterShop, rows,
 const inv = (items: InventoryState['items'], wallet: InventoryState['wallet'] = []): InventoryState => ({
   items,
   wallet,
-  socketables: [],
+  slices: [], socketables: [],
   equipment: [],
 })
 

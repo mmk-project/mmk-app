@@ -1,3 +1,4 @@
+import { isMobileDevice } from '@/lib/mobile'
 // Keep a phone's or tablet's screen on while the meter is open, through the Wake Lock API. Only offered where
 // both hold: the browser has the API (it needs https, such as the link through Tailscale), and the device is
 // a phone or tablet. Elsewhere (a desktop browser, a plain http link) neither the dialog nor the lock is used.
@@ -19,10 +20,7 @@ export const askOnOpen = usePersisted('mmk.askAwake', true)
 
 /** A phone or tablet: Android, iPhone, iPad (iPadOS reports itself as a Mac with touch), or a touch-only device. */
 function mobile() {
-  const ua = navigator.userAgent
-  if ((navigator as { userAgentData?: { mobile?: boolean } }).userAgentData?.mobile) return true
-  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return true
-  if (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) return true
+  if (isMobileDevice()) return true
   return matchMedia('(pointer: coarse) and (hover: none)').matches
 }
 
@@ -31,6 +29,17 @@ export const canKeepAwake = () => 'wakeLock' in navigator && mobile()
 
 let video: HTMLVideoElement | null = null
 let lock: WakeLockSentinel | null = null
+let generation = 0
+export const awake = ref(false)
+export function setAwake(on: boolean) {
+  if (on) return wake()
+  generation++
+  const previous = lock
+  lock = null
+  awake.value = false
+  video?.pause()
+  if (previous) void previous.release().catch(report('awake.release'))
+}
 
 function playVideo() {
   if (!video) {
@@ -57,17 +66,26 @@ export function wake() {
   askAwake.value = false
   if (!canKeepAwake()) return
   // A tap-started silent video until the lock is had (iOS can grant a lock and still sleep), and in case it is refused.
+  if (awake.value) return
+  const attempt = ++generation
   playVideo()
+  awake.value = true
   navigator.wakeLock.request('screen').then(
     (l) => {
+      if (attempt !== generation) return void l.release().catch(report('awake.release'))
       lock = l
       video?.pause()
       // Let go by the system while shown (not by hiding the page): ask again.
       l.addEventListener('release', () => {
-        if (lock === l && document.visibilityState === 'visible') askAwake.value = askOnOpen.value
+        if (lock !== l) return
+        lock = null
+        awake.value = false
+        if (document.visibilityState === 'visible') askAwake.value = askOnOpen.value
       })
     },
-    () => {},
+    () => {
+      if (attempt === generation && video?.paused) awake.value = false
+    },
   )
 }
 
@@ -75,8 +93,7 @@ export function keepAwake() {
   if (!canKeepAwake()) return
   useEventListener(document, 'visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      lock = null
-      video?.pause()
+      setAwake(false)
       askAwake.value = false
     } else askAwake.value = askOnOpen.value
   })

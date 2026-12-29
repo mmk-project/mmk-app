@@ -18,9 +18,9 @@ use serde::Serialize;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 /// Name of the exe in a release (`mainBinaryName` in tauri.conf.json).
@@ -77,7 +77,7 @@ pub(crate) fn get(url: &str, progress: &dyn Fn(u64, u64)) -> Result<Vec<u8>, Msg
 }
 
 /// A release's version as every release file and file name writes it: `MAJOR.MINOR.PATCH` and nothing else (no `v`,
-/// no spaces, no pre-release or build part; CONTRIBUTING.md, Versioning). Anything else is None: it is refused, not
+/// no spaces, no pre-release or build part; docs/CONTRIBUTING.md, Versioning). Anything else is None: it is refused, not
 /// read as some version close to it.
 pub(crate) fn version(v: &str) -> Option<semver::Version> {
     semver::Version::parse(v)
@@ -170,11 +170,14 @@ fn swap(exe: &Path, new: &[u8]) -> Result<(), Msg> {
 }
 
 /// Download the latest exe, verify it and put it in place of the running one. Returns its path.
-fn download(progress: &dyn Fn(u64, u64)) -> Result<PathBuf, Msg> {
+fn download(expected: &str, progress: &dyn Fn(u64, u64)) -> Result<PathBuf, Msg> {
     let key = option_env!("MMK_UPDATER_PUBKEY")
         .filter(|k| !k.is_empty())
         .ok_or(Msg::key("err.update.noPublicKey"))?;
     let version = check()?.ok_or(Msg::key("err.update.upToDate"))?;
+    if version != expected {
+        return Err(Msg::key("err.update.manifestInvalid"));
+    }
     let sig = get(&url(&format!("{EXE}.sig"))?, &|_, _| {})?;
     let new = get(&url(EXE)?, progress)?;
     verify(&new, &sig, key, &version)?;
@@ -309,54 +312,70 @@ pub async fn check_update(app: AppHandle) -> Result<UpdaterState, Msg> {
         .map_err(Msg::text)
 }
 
-/// Download and put in place the latest release, then restart into it. Progress goes out as
-/// `update-progress` events: [received bytes, total bytes (0 if unknown)].
-/// Ok(true): restarting. Ok(false): updated, but the new version could not be started (MMK has to be
-/// opened again by hand). Err: nothing changed.
-#[tauri::command]
-pub async fn install_update(app: AppHandle) -> Result<bool, Msg> {
-    static BUSY: AtomicBool = AtomicBool::new(false);
-    if BUSY.swap(true, Ordering::AcqRel) {
-        return Err(Msg::key("err.update.busy"));
+// The swap consumes this process's one installation even if spawning the replacement fails.
+pub(crate) fn install_and_start<T>(
+    record: &mut crate::config::OperationRecord,
+    install: impl FnOnce() -> Result<T, Msg>,
+    start: impl FnOnce(T) -> bool,
+) {
+    match install() {
+        Err(error) => {
+            STATE.lock().error = Some(error);
+            record.rejected = true;
+        }
+        Ok(exe) => {
+            record.applied = true;
+            record.restart_kind = "update".into();
+            record.restart = if start(exe) { "ok" } else { "failed" }.into();
+        }
     }
-    let a = app.clone();
-    let done = tauri::async_runtime::spawn_blocking(move || {
-        // About once per percent.
-        let last = std::sync::atomic::AtomicU64::new(0);
-        download(&|got, total| {
-            let pct = if total > 0 {
-                got * 100 / total
-            } else {
-                got >> 20
-            };
-            if pct != last.swap(pct, Ordering::Relaxed) || got == total {
-                let _ = a.emit_to("main", "update-progress", (got, total));
-            }
-        })
+}
+
+#[tauri::command]
+pub async fn install_update(
+    app: AppHandle,
+    ticket: crate::commands::Ticket,
+    expected: String,
+) -> Result<crate::commands::CommandReply, Msg> {
+    use crate::commands::{CommandKind, command_once};
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<crate::App>();
+        let kind = CommandKind::Update;
+        let mut launched = false;
+        let reply = command_once(&state.commands[kind as usize], kind, ticket, |record| {
+            let last = std::sync::atomic::AtomicU64::new(0);
+            install_and_start(
+                record,
+                || {
+                    download(&expected, &|got, total| {
+                        let pct = if total > 0 {
+                            got * 100 / total
+                        } else {
+                            got >> 20
+                        };
+                        if pct != last.swap(pct, Ordering::Relaxed) || got == total {
+                            let _ = app.emit_to("main", "update-progress", (got, total));
+                        }
+                    })
+                },
+                |exe| {
+                    launched = std::process::Command::new(exe)
+                        .arg(AFTER_UPDATE)
+                        .arg(std::process::id().to_string())
+                        .spawn()
+                        .is_ok();
+                    launched
+                },
+            );
+        });
+        // Checkpoint the actual launch result before the normal exit saves the fight.
+        if launched {
+            app.exit(0);
+        }
+        reply
     })
     .await
     .map_err(Msg::text)
-    .and_then(|r| r);
-    let exe = match done {
-        Ok(exe) => exe,
-        Err(e) => {
-            BUSY.store(false, Ordering::Release);
-            return Err(e);
-        }
-    };
-    // The new exe is in place now (BUSY stays set: it is not to be replaced again from this process).
-    // If it cannot be started, it is the one that starts the next time MMK does.
-    if std::process::Command::new(&exe)
-        .arg(AFTER_UPDATE)
-        .arg(std::process::id().to_string())
-        .spawn()
-        .is_err()
-    {
-        return Ok(false);
-    }
-    // Exit the normal way, so the fight in progress and the window's place are saved.
-    app.exit(0);
-    Ok(true)
 }
 
 #[cfg(test)]

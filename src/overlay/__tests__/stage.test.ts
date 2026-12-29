@@ -7,10 +7,12 @@ const frame = (f: Partial<OverlayFrame>): OverlayFrame => ({ ...DEFAULT_CONFIG.o
 
 describe('a panel over the game', () => {
   it('is as big as its scale, and grows and shrinks with the drawing area against when it was placed', () => {
+    for (const scale of [10, 15, 300]) expect(zoomOf(frame({ scale }), 900)).toBe(scale / 100)
     expect(zoomOf(frame({ scale: 120 }), 900)).toBeCloseTo(1.2)
     expect(zoomOf(frame({ scale: 120, refH: 900 }), 900)).toBeCloseTo(1.2)
     expect(zoomOf(frame({ scale: 120, refH: 900 }), 450)).toBeCloseTo(0.6)
     expect(zoomOf(frame({ scale: 120, refH: 900 }), 1800)).toBeCloseTo(2.4)
+    expect(zoomOf(frame({ scale: 10, refH: 900 }), 450)).toBe(0.1)
     // A tiny or huge drawing area does not make it unreadable or wild.
     expect(zoomOf(frame({ scale: 100, refH: 900 }), 10)).toBe(0.3)
     expect(zoomOf(frame({ scale: 100, refH: 900 }), 9000)).toBe(4)
@@ -68,10 +70,10 @@ describe('which panels are shown now', () => {
     meter: { ...DEFAULT_CONFIG.overlay.meter, on: true, frame: frame({ pinned: true }), ...meter },
   })
   const all = [
-    { front: true, combat: true, untracked: false },
-    { front: true, combat: false, untracked: false },
-    { front: false, combat: true, untracked: false },
-    { front: false, combat: false, untracked: false },
+    { hasGameWindow: true, front: true, combat: true, untracked: false },
+    { hasGameWindow: true, front: true, combat: false, untracked: false },
+    { hasGameWindow: true, front: false, combat: true, untracked: false },
+    { hasGameWindow: true, front: false, combat: false, untracked: false },
   ]
 
   it('shows the ranking set to show only in a fight only while the game is in front and a fight is going on', () => {
@@ -95,7 +97,7 @@ describe('which panels are shown now', () => {
     expect(all.map((n) => showsNow(c, panel('minimap'), n))).toEqual([true, true, false, false])
   })
   it('hides only the pinned ranking in fields excluded from recording, regardless of damage', () => {
-    const now = { front: true, combat: true, untracked: true }
+    const now = { hasGameWindow: true, front: true, combat: true, untracked: true }
     const c = config({ combatOnly: false })
     expect(showsNow(c, panel('meter'), now)).toBe(false)
     expect(showsNow(c, panel('meter'), { ...now, untracked: false })).toBe(true)
@@ -103,6 +105,19 @@ describe('which panels are shown now', () => {
     expect(showsNow(c, panel('meter'), now)).toBe(true)
     c.altering = { ...c.altering, on: true, frame: frame({ pinned: true }) }
     expect(showsNow(c, panel('altering'), now)).toBe(true)
+  })
+  it('keeps game panels visible in the background only when opted in and a game window exists', () => {
+    const c = config({ combatOnly: true })
+    c.minimap = { ...c.minimap, on: true, frame: frame({ pinned: true }) }
+    c.altering = { ...c.altering, on: true, frame: frame({ pinned: true }) }
+    const behind = { hasGameWindow: true, front: false, combat: true, untracked: false }
+    const visible = (state: typeof behind) => PANELS.filter((p) => showsNow(c, p, state)).map((p) => p.widget)
+    expect(visible(behind)).toEqual(['notice'])
+    c.hideInBackground = false
+    expect(visible(behind)).toEqual(['notice', 'minimap', 'meter', 'altering'])
+    expect(visible({ ...behind, combat: false })).toEqual(['notice', 'minimap', 'altering'])
+    expect(visible({ ...behind, untracked: true })).toEqual(['notice', 'minimap', 'altering'])
+    expect(visible({ ...behind, hasGameWindow: false })).toEqual(['notice'])
   })
   it('shows no panel the settings do not ask for', () => {
     expect(showsNow(config({ on: false }), panel('meter'), all[0]!)).toBe(false)

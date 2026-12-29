@@ -1,35 +1,34 @@
 // The backend over HTTP, for the UI opened from another device: commands are POSTs to /api/<command>,
 // events arrive as server-sent events from /api/events. Read-only; the access key comes from the
-// opened link (?k=) and is remembered. It is sent in a header, never in an address: what the page loads by address
+// opened link (#k=) and is remembered. It is sent in a header, never in an address: what the page loads by address
 // (events, icons) goes in with a cookie the app sets for it (`/api/session`).
 import type { Backend } from '@/lib/backend'
 import { t } from '@/lib/i18n'
 import { deviceId } from '@/lib/notify'
-import { KeyRejected } from '@/lib/scanLink'
+import { adopt, KEY, KeyRejected, openSession, parseLink } from '@/lib/scanLink'
 import type { Tail } from '@/lib/tail'
 import type { Command } from '@/types'
 import { report } from '@/lib/report'
 
-const KEY = 'mmk.webKey'
-
 export async function createWeb(): Promise<Backend> {
-  const fromUrl = new URLSearchParams(location.search).get('k')
-  if (fromUrl) {
-    localStorage.setItem(KEY, fromUrl)
-    // Remembered now: off the address bar (and a link copied from it).
-    const url = new URL(location.href)
-    url.searchParams.delete('k')
-    history.replaceState(history.state, '', url.pathname + url.search + url.hash)
-  }
-  const key = fromUrl || localStorage.getItem(KEY) || ''
-  // Before anything is loaded by address. A key refused here is refused for every command too, which says so.
-  const session = await fetch('/api/session', { method: 'POST', headers: { 'x-mmk-key': key } }).catch(
-    report('web.session'),
-  )
-  if (session && !session.ok && session.status !== 401) report('web.session')(new Error(`HTTP ${session.status}`))
+  const arrival = parseLink(location.href)
+  if (location.hash.startsWith('#k=')) history.replaceState(history.state, '', location.pathname + location.search)
+  let key = localStorage.getItem(KEY) || ''
+  const accepted = await openSession(arrival?.key ?? key).catch(report('web.session'))
+  if (arrival && accepted) {
+    key = arrival.key
+    localStorage.setItem(KEY, key)
+  } else if (arrival && key) await openSession(key).catch(report('web.session'))
 
   const handlers = new Map<string, Set<(payload: unknown) => void>>()
-  const fire = (name: string, payload: unknown) => handlers.get(name)?.forEach((h) => h(payload))
+  const versions = new Map<string, number>()
+  let connection = 0
+  let authority = 0
+  const fire = (name: string, payload: unknown) => {
+    versions.set(name, (versions.get(name) ?? 0) + 1)
+    if (name === 'web-role') ++authority
+    handlers.get(name)?.forEach((h) => h(payload))
+  }
 
   // After a dropped connection the browser reconnects by itself; what changed meanwhile (a fight
   // that ended, say) is fetched again, as events may not come until the next hit. A browser may also
@@ -41,16 +40,22 @@ export async function createWeb(): Promise<Backend> {
   /** Event names listened for, so a new connection listens for them too. */
   const names = new Set<string>()
   const listenTo = (s: EventSource, name: string) =>
-    s.addEventListener(name, (e) => fire(name, JSON.parse((e as MessageEvent).data || 'null')))
+    s.addEventListener(name, (e) => {
+      if (s === source) fire(name, JSON.parse((e as MessageEvent).data || 'null'))
+    })
   const events = () => {
     if (source) return source
     const s = (source = new EventSource(`/api/events?d=${encodeURIComponent(deviceId())}`))
     for (const name of names) listenTo(s, name)
     s.addEventListener('error', () => {
+      if (s !== source) return
+      ++connection
+      fire('web-role', false)
       lost = true
       if (s.readyState === EventSource.CLOSED) reopen()
     })
     s.addEventListener('open', () => {
+      if (s !== source) return
       clearTimeout(retry)
       void reloadIfUpdated()
       if (!lost) return
@@ -84,14 +89,28 @@ export async function createWeb(): Promise<Backend> {
   }
 
   async function invoke<T>(cmd: Command, args?: Record<string, unknown>) {
+    const issued = authority
+    const epoch = connection
+    const requestedKey = key
     const r = await fetch(`/api/${cmd}`, {
+      redirect: 'error',
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-mmk-key': key },
       body: JSON.stringify(args ?? {}),
     })
+    if (epoch !== connection) throw new Error('Connection changed')
+    if (requestedKey !== key) throw new KeyRejected(t('viewer.wrongKey'))
+    if (r.status === 401 || r.status === 403) fire('web-role', false)
     if (r.status === 401) throw new KeyRejected(t('viewer.wrongKey'))
     if (!r.ok) throw await refusal(r)
-    return (await r.json()) as T
+    const data = await r.json()
+    if (epoch !== connection) throw new Error('Connection changed')
+    if (
+      requestedKey !== key ||
+      (issued !== authority && ['web_role', 'get_config', 'set_config'].includes(cmd))
+    )
+      throw new KeyRejected(t('viewer.wrongKey'))
+    return data as T
   }
 
   // MMK updated while this page was open (its script file name changes with every build): load the new one.
@@ -111,51 +130,78 @@ export async function createWeb(): Promise<Backend> {
   }
 
   async function catchUp() {
+    const epoch = ++connection
+    // Event streams and HTTP replies race. Capture the versions at reconnect
+    // so a live event always wins, even while another endpoint is loading.
+    const before = new Map(versions)
+    const current = (name: string) => connection === epoch && before.get(name) === versions.get(name)
+    const publish = (name: string, payload: unknown) => {
+      if (current(name)) fire(name, payload)
+    }
     try {
-      fire('status', await invoke('status'))
+      publish('web-role', await invoke<boolean>('web_role'))
+      publish('status', await invoke('status'))
       // MMK may have started again to follow the other service (the language can follow it).
-      fire('region', await invoke('region_info'))
+      publish('region', await invoke('region_info'))
       const prefs = await invoke('get_prefs')
-      if (prefs) fire('prefs', prefs)
+      if (prefs) publish('prefs', prefs)
       const barter = await invoke('get_barter')
-      if (barter) fire('barter', barter)
+      publish('barter', barter)
       // MMK may have started again following the game's other service meanwhile: its names, icons and
       // characters are that service's, and were told while this page was away.
-      fire('names', null)
-      if (await invoke<boolean>('icons_ready')) fire('icons', null)
-      fire('progress', await invoke('progress'))
+      publish('names', null)
+      if (await invoke<boolean>('icons_ready')) publish('icons', null)
+      publish('progress', await invoke('progress'))
       // Our character, the settings (a page on another device may have changed them) and the guild chat heard while
       // away: their events were sent to no one.
-      fire('character', await invoke('character'))
-      fire('config', null)
+      publish('character', await invoke('character'))
+      if (connection !== epoch) return
+      publish('config', null)
       fire('guild-chat-missed', null)
       // Problems told or over while away (MMK may have started again): the page asks for those standing now.
       fire('problems-missed', null)
       // Notices sent while away.
       fire('notices', null)
-      const history = await invoke<{ id: number; current: boolean }[]>('fights')
-      fire('history', history)
-      const cur = history.find((h) => h.current)
-      const v = await invoke<Tail | null>('fight', { id: cur?.id ?? 0 })
-      if (v) fire('meter', v)
+      publish('history', await invoke('fights'))
+      // Deleting a saved fight changes history without updating the live fight.
+      // Ask the host for the current fight, independently of the history reply.
+      if (!current('meter')) return
+      const v = await invoke<Tail | null>('fight', { id: 0 })
+      if (v) publish('meter', v)
     } catch (e) {
       // The next reconnect tries again.
       report('web.meter')(e)
     }
   }
 
-  void upgrade(key, invoke)
+  void upgrade(key, invoke, () => authority === 0)
 
   return {
     readOnly: true,
     invoke,
+    switchLink: (link, requireAdmin) =>
+      adopt(
+        link,
+        location,
+        (next, admin) => {
+          ++connection
+          key = next
+          source?.close()
+          source = null
+          fire('web-role', admin)
+          lost = true
+          events()
+        },
+        requireAdmin,
+      ),
     listen: async <T>(name: string, cb: (payload: T) => void) => {
       const h = cb as (payload: unknown) => void
       let set = handlers.get(name)
       if (!set) {
         handlers.set(name, (set = new Set()))
+        const active = events()
         names.add(name)
-        listenTo(events(), name)
+        listenTo(active, name)
       }
       set.add(h)
       return () => set.delete(h)
@@ -166,7 +212,7 @@ export async function createWeb(): Promise<Backend> {
 
 /** Over http, move to https on the tailnet when this device can reach it there: only a secure page keeps a phone's
  * screen on. The server names the place (this PC's Tailscale name); the page checks it answers before going. */
-async function upgrade(key: string, invoke: <T>(cmd: Command) => Promise<T>) {
+async function upgrade(key: string, invoke: <T>(cmd: Command) => Promise<T>, current: () => boolean) {
   if (location.protocol !== 'http:' || window.isSecureContext) return
   const origin = (await invoke<string | null>('web_https').catch(report('web_https'))) ?? null
   if (!origin || !/^https:\/\/[a-z0-9-]+\.[a-z0-9-]+\.ts\.net:\d+$/.test(origin)) return
@@ -176,7 +222,9 @@ async function upgrade(key: string, invoke: <T>(cmd: Command) => Promise<T>) {
     // Not reachable from this device: stay on http.
     return report('web.httpsReach')(e)
   }
-  const to = new URL(location.pathname + location.search + location.hash, origin)
-  if (key) to.searchParams.set('k', key)
+  // A switch or revocation while the HTTPS check was in flight invalidates the original key.
+  if (!current()) return
+  const to = new URL('/', origin)
+  if (key) to.hash = 'k=' + encodeURIComponent(key)
   location.replace(to.href)
 }

@@ -5,7 +5,7 @@ use mmk_proto::{
 
 #[test]
 fn batch_roundtrip() {
-    assert_eq!((abi::VERSION, CONTRACT_MAJOR, CONTRACT_MINOR), (3, 3, 3));
+    assert_eq!((abi::VERSION, CONTRACT_MAJOR, CONTRACT_MINOR), (3, 3, 5));
     let field = |value| DecodedField {
         value,
         ..Default::default()
@@ -67,6 +67,59 @@ fn batch_roundtrip() {
         let bytes = batch.encode_to_vec();
         assert!(bytes.contains(&0x22));
         assert_eq!(Events::decode(bytes.as_slice()).unwrap(), batch);
+    }
+}
+
+#[test]
+fn attack_target_roundtrip() {
+    let target = Some(9_007_199_254_740_993);
+    let original = Events {
+        events: [
+            event::Kind::AimChange(AimChange { t: 1.5, target }),
+            event::Kind::AttackTarget(AttackTarget {
+                target,
+                npc: Some(7),
+                name: Some("Sentinel".into()),
+                instance: u64::MAX,
+            }),
+            event::Kind::AttackTarget(AttackTarget::default()),
+        ]
+        .into_iter()
+        .map(|kind| Event { kind: Some(kind) })
+        .collect(),
+        ..Default::default()
+    };
+    let bytes = original.encode_to_vec();
+    assert_eq!(Events::decode(bytes.as_slice()).unwrap(), original);
+}
+
+#[test]
+fn live_markers_use_fields_four_to_six_only_when_set() {
+    let old = [0x08, 9, 0x18, 1];
+    let gone = TargetStatus::decode(old.as_slice()).unwrap();
+    assert_eq!(gone.entity, 9);
+    assert!(gone.gone && !gone.past_update_follows && gone.effects.is_empty());
+    assert!(!gone.identity_lost);
+    assert_eq!(gone.encode_to_vec(), old);
+
+    let marker = [0x08, 9, 0x20, 1];
+    let status = TargetStatus::decode(marker.as_slice()).unwrap();
+    assert!(status.past_update_follows);
+    assert!(!status.identity_lost);
+    assert_eq!(status.encode_to_vec(), marker);
+
+    let lost = [0x08, 9, 0x28, 1];
+    let status = TargetStatus::decode(lost.as_slice()).unwrap();
+    assert!(status.identity_lost && !status.past_update_follows && !status.gone);
+    assert_eq!(status.encode_to_vec(), lost);
+
+    use target_status::HealthPart;
+    assert_eq!(gone.health_part(), HealthPart::Full);
+    for (value, part) in [(1, HealthPart::CurrentOnly), (2, HealthPart::MaximumOnly)] {
+        let partial = [0x08, 9, 0x30, value];
+        let status = TargetStatus::decode(partial.as_slice()).unwrap();
+        assert_eq!(status.health_part(), part);
+        assert_eq!(status.encode_to_vec(), partial);
     }
 }
 
@@ -146,4 +199,61 @@ fn icon_roundtrip() {
         let decoded = Response::decode(response.encode_to_vec().as_slice()).unwrap();
         assert_eq!(decoded, response);
     }
+}
+
+#[test]
+fn inventory_catalog_and_slices_roundtrip() {
+    let catalog = InventoryCatalog {
+        categories: vec![InventoryCategory {
+            hide_when_empty: true,
+            ..Default::default()
+        }],
+        entries: ["item:7", "equipment:7"]
+            .into_iter()
+            .map(|id| {
+                (
+                    id.to_owned(),
+                    InventoryEntry {
+                        name: id.to_owned(),
+                        transferable: Some(false),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect(),
+        ..Default::default()
+    };
+    assert_eq!(
+        InventoryCatalog::decode(catalog.encode_to_vec().as_slice()).unwrap(),
+        catalog
+    );
+    let empty = InventorySlice {
+        place: ItemPlace::AccountChest as i32,
+        kind: "item".into(),
+        observed_at: 123.0,
+        complete: true,
+        lots: vec![],
+    };
+    let original = InventoryRecords {
+        slices: vec![
+            empty.clone(),
+            InventorySlice {
+                place: ItemPlace::Bag as i32,
+                lots: vec![StockLot {
+                    id: "item:7".into(),
+                    instance: Some(9007199254740993),
+                    count: 2,
+                    transferable: Some(false),
+                    ..Default::default()
+                }],
+                ..empty
+            },
+        ],
+        ..Default::default()
+    };
+    let decoded = InventoryRecords::decode(original.encode_to_vec().as_slice()).unwrap();
+    assert_eq!(decoded, original);
+    let legacy = InventoryRecords::decode(&[10u8, 0][..]).unwrap();
+    assert!(legacy.slices.is_empty());
+    assert_eq!(legacy.items.len(), 1);
 }

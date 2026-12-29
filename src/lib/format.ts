@@ -3,6 +3,7 @@ import type { Prefs } from '@/types'
 import { t } from '@/lib/i18n'
 
 const nf = new Intl.NumberFormat('en-US')
+export const decimal = new Intl.NumberFormat('en', { maximumFractionDigits: 2, useGrouping: false }).format
 
 export type Units = Prefs['units']
 /** Large-number suffixes: 萬 / 億, or K / M / B. Set by the preferences store (stores/prefs.ts), which
@@ -44,6 +45,20 @@ export function rate(n: number) {
   if (n >= 1e6) return (n / 1e4).toFixed(n >= 1e7 ? 0 : 1) + wan()
   return fmt(n)
 }
+/** Round up so an active countdown never reads zero before its deadline. */
+export function countdown(seconds: number, format: 'full' | 'compact' = 'full') {
+  const t = Math.max(0, Math.ceil(seconds))
+  const hours = Math.floor(t / 3600)
+  const parts = [hours, Math.floor(t / 60) % 60, t % 60]
+  if (format === 'compact') {
+    while (parts.length > 1 && parts[0] === 0) parts.shift()
+  } else if (hours >= 24) {
+    parts[0] = hours % 24
+    parts.unshift(Math.floor(hours / 24))
+  }
+  return parts.map((n) => String(n).padStart(2, '0')).join(':')
+}
+
 export function dur(s: number) {
   s = Math.max(0, Math.round(s))
   const m = Math.floor(s / 60)
@@ -51,15 +66,6 @@ export function dur(s: number) {
 }
 
 export const pct = (x: number | null) => x === null ? '—' : (x * 100).toFixed(1) + '%'
-
-/**
- * How many are in a ranking: `shown` rows, of the `listed` the view sent, of `total` on our side. When the view
- * left some out (only the top ones are sent) and the rows are all of those sent, both counts are told.
- */
-export function rankCount(shown: number, listed: number, total: number): string {
-  if (!shown) return ''
-  return total > listed && shown === listed ? t('common.topListed', { total, listed }) : t('common.playersN', { n: shown })
-}
 
 /** Date and 24-hour time, e.g. 2026/12/04 21:57. */
 export const when = (unix: number) => {

@@ -19,10 +19,8 @@ type Names = Pick<
 export type RaidRow = {
   key: number
   name: string
-  /** Rewards taken this schedule, from all its difficulties. */
-  taken: number
-  /** Rewards it gives this schedule: its own and the extra ones. */
-  max: number
+  /** Distinct difficulties rewarded this rotation. The game only reports lifetime clears. */
+  difficulties: string[]
   /** Its boss thumbnail (icon name; empty: none). */
   icon: string
 }
@@ -31,15 +29,27 @@ export type RaidRow = {
  * The raid groups the character has a record of (others are not open to it, or not in the game yet) that the
  * rotation running at `now` (Unix seconds) opens. Without a rotation known for `now`, every one with a record.
  */
-export function raidRows(r: Records, names: Pick<Names, 'raidGroups' | 'raids' | 'raidSchedules'>, now: number): RaidRow[] {
+export function raidRows(
+  r: Records,
+  names: Pick<Names, 'raidGroups' | 'raids' | 'raidSchedules'>,
+  now: number,
+  stale = false,
+): RaidRow[] {
   const s = (names.raidSchedules ?? []).find((x) => x.start <= now && (!x.end || now < x.end))
   const open = s ? new Set(s.groups) : null
+  const current = !stale && (!s || r.updated >= s.start)
   return r.raidGroups
     .filter((g) => names.raidGroups[g.key] && (!open || open.has(g.key)))
     .map((g) => {
       const info = names.raidGroups[g.key]!
-      const taken = r.raids.filter((x) => names.raids[x.key]?.group === g.key).reduce((n, x) => n + x.rewardsTaken, 0)
-      return { key: g.key, name: info.name, taken, max: info.maxRewards + g.extraRewards, icon: info.icon ?? '' }
+      const difficulties = new Set<string>()
+      if (current) {
+        for (const row of r.raids) {
+          const raid = names.raids[row.key]
+          if (raid?.group === g.key && row.rewardsTaken > 0) difficulties.add(raid.difficulty)
+        }
+      }
+      return { key: g.key, name: info.name, difficulties: [...difficulties], icon: info.icon ?? '' }
     })
     .sort((a, b) => a.name.localeCompare(b.name))
 }
@@ -116,7 +126,10 @@ export type Limit = { used: number; max: number }
  * left, and how many were entered today and this week. The limit is taken as left plus entered (INFERRED: it
  * matched the game while none were entered).
  */
-export function blackHoles(r: Records, stale: { daily?: boolean; weekly?: boolean } = {}): { today: Limit; total: Limit } | null {
+export function blackHoles(
+  r: Records,
+  stale: { daily?: boolean; weekly?: boolean } = {},
+): { today: Limit; total: Limit } | null {
   const d = r.dimension
   if (!d) return null
   // Past a reset (the character has not been on since) what was entered starts over; the limits stay.

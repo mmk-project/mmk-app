@@ -338,7 +338,7 @@ mod tests {
             (core.info.major, core.info.minor),
             (CONTRACT_MAJOR, CONTRACT_MINOR)
         );
-        assert_eq!(core.info.core_version, "3.2.0");
+        assert_eq!(core.info.core_version, "3.5.0");
         assert!(
             core.call(request::Kind::Hello(wire::Hello { major: 2, minor: 0 }))
                 .is_err()
@@ -535,22 +535,63 @@ mod tests {
         );
     }
 
+    #[test]
+    fn delivery_counts_preserve_old_fields_and_append_new_tags() {
+        let mut proof = Delivery::default();
+        for (framed, changes, targets) in [(true, 1, 2), (false, 3, 4)] {
+            let mut kinds = vec![
+                Kind::Status(Default::default()),
+                Kind::Hit(wire::Hit {
+                    amount: 7,
+                    ..Default::default()
+                }),
+                Kind::TargetHealth(wire::TargetHealth {
+                    current: Some(0),
+                    ..Default::default()
+                }),
+            ];
+            kinds.extend((0..changes).map(|_| Kind::AlteringChange(Default::default())));
+            kinds.extend((0..targets).map(|_| Kind::AttackTarget(Default::default())));
+            proof.observe(wire::Events {
+                decoded: framed.then(Default::default),
+                events: kinds
+                    .into_iter()
+                    .map(|kind| wire::Event { kind: Some(kind) })
+                    .collect(),
+                ..Default::default()
+            });
+        }
+        let counts = proof.counts().collect::<Vec<_>>();
+        let mut legacy = [0; 64];
+        legacy[1] = 1; // Framed status.
+        legacy[5] = 1; // Framed hit.
+        legacy[28] = 1; // Framed target health.
+        legacy[35] = 1; // Control hit.
+        legacy[58] = 1; // Control target health.
+        legacy[62] = 2; // Known HP.
+        legacy[63] = 14; // Damage.
+        assert_eq!(&counts[..64], legacy);
+        assert_eq!(&counts[64..], [1, 2, 3, 4]);
+    }
+
     // Compare deterministic content separately from events with unordered maps.
-    // The two halves count Event oneof tags on frame batches and on controls.
+    // Frame and control counts keep tags 32 and 33 after the original evidence.
     #[derive(Default)]
     struct Delivery {
         framed: [u64; 32],
         controls: [u64; 32],
+        framed_extra: [u64; 2],
+        controls_extra: [u64; 2],
         known_hp: u64,
         damage: u64,
         bytes: Vec<u8>,
     }
     impl Delivery {
         fn observe(&mut self, mut batch: wire::Events) -> Option<u64> {
-            let counts = if batch.decoded.is_some() {
-                &mut self.framed
+            let (counts, extra) = if batch.decoded.is_some() {
+                (&mut self.framed, &mut self.framed_extra)
             } else {
-                &mut self.controls
+                (&mut self.controls, &mut self.controls_extra)
             };
             batch.events.retain(|e| {
                 match e.kind.as_ref().unwrap() {
@@ -562,7 +603,7 @@ mod tests {
                     Kind::CoreReset(_) => panic!("unexpected reset during feed"),
                     _ => {}
                 }
-                // All Event keys are length-delimited with tags 1..=28.
+                // Event keys are length-delimited with tags 1..=33.
                 self.bytes.clear();
                 e.encode(&mut self.bytes).unwrap();
                 let key = self.bytes[0] as usize;
@@ -571,7 +612,11 @@ mod tests {
                 } else {
                     ((key & 127) >> 3) | ((self.bytes[1] as usize) << 4)
                 };
-                counts[tag] += 1;
+                if tag < counts.len() {
+                    counts[tag] += 1;
+                } else {
+                    extra[tag - counts.len()] += 1;
+                }
                 matches!(e.kind, Some(Kind::Hit(_) | Kind::TargetHealth(_)))
             });
             batch.decoded.as_ref()?;
@@ -588,6 +633,8 @@ mod tests {
                 .chain(&self.controls[2..])
                 .copied()
                 .chain([self.known_hp, self.damage])
+                .chain(self.framed_extra)
+                .chain(self.controls_extra)
         }
     }
 

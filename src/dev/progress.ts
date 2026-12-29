@@ -221,6 +221,7 @@ export function sampleProgress(now = Date.now() / 1000): Progress {
           ],
           // 2 of the paid-in item 1 (one in the bag, one in the account storage), 3 of item 2.
           inventory: {
+            slices: [],
             items: [
               { key: 1, bag: 1, accountStorage: 1, characterStorage: 0 },
               { key: 2, bag: 3, accountStorage: 0, characterStorage: 0 },
@@ -228,14 +229,12 @@ export function sampleProgress(now = Date.now() / 1000): Progress {
               { key: 3, bag: 2, accountStorage: 0, characterStorage: 0 },
             ],
             wallet: [{ money: 99, amount: 12345 }],
-            socketables: [
-              { key: 900101, count: 3, effects: [] },
-              { key: 900102, count: 1, effects: [] },
-              { key: 900103, count: 2, effects: [] },
-            ],
+            socketables: [],
             equipment: [],
           },
           // Product 1002 was bought once this week (twice: its limit), 2001 once today; 3001 was last week.
+          barterComplete: true,
+          barterObservedAt: now,
           barter: [
             { product: 1002, lastBuy: week - 3 * day, count: 2 },
             { product: 2001, lastBuy: reset - 3600, count: 1 },
@@ -290,41 +289,6 @@ export function sampleProgress(now = Date.now() / 1000): Progress {
 }
 
 /** Made-up names for the records above. */
-/** Gems and a rune of the sample (`GameNames.socketables`): a damage gem, a better one, and one that is words only. */
-export const SAMPLE_SOCKETABLES: GameNames['socketables'] = {
-  900101: {
-    name: '樣本寶石甲',
-    icon: '',
-    rune: false,
-    rarity: 'unknown',
-    effects: [{ text: '傷害 +2%', kind: 'damage', value: 0.02 }],
-  },
-  900102: {
-    name: '樣本寶石乙',
-    icon: '',
-    rune: false,
-    rarity: 'unknown',
-    effects: [{ text: '傷害 +5%', kind: 'damage', value: 0.05 }],
-  },
-  900103: {
-    name: '樣本寶石丙',
-    icon: '',
-    rune: false,
-    rarity: 'unknown',
-    effects: [
-      { text: '暴擊率 +10%', kind: 'critRate', value: 0.1 },
-      { text: '冷卻時間 −3%', kind: 'text', value: 0 },
-    ],
-  },
-  900104: {
-    name: '樣本符文',
-    icon: '',
-    rune: true,
-    rarity: 'unknown',
-    effects: [{ text: '攻擊力 +4%', kind: 'attack', value: 0.04 }],
-  },
-}
-
 export const SAMPLE_RECORD_NAMES = {
   abyssSeasons: { 1: '深淵賽季甲', 2: '深淵賽季乙' },
   raidGroups: { 1: { name: '團隊首領甲', maxRewards: 1 }, 2: { name: '團隊首領乙', maxRewards: 1 } },
@@ -362,7 +326,7 @@ export const SAMPLE_RECORD_NAMES = {
     medicine: 'facility_altering_herb',
     food: 'facility_altering_food',
   },
-  // The character page's items and wallet: one plain icon, one dyeable drawn in grey (its dye not told), one missing.
+  // Inventory icon cases: one plain icon, one dyeable drawn in grey (its dye not told), one missing.
   items: {
     1: { name: '錠塊甲', icon: 'sample_ingot', rune: false, rarity: 'rare' },
     2: { name: '錠塊乙', icon: 'sample_top', rune: false, rarity: 'epic' },
@@ -407,12 +371,12 @@ export const SAMPLE_RECORD_NAMES = {
     ],
   },
   moneys: { 99: { name: '代幣甲', icon: '', rune: false, rarity: 'unknown' } },
-  socketables: SAMPLE_SOCKETABLES,
+  socketables: {},
 }
 
 /** Made-up barter shops: two with weekly stock, one daily; one product of each kind of limit. */
 type RawShop = Omit<BarterShop, 'key' | 'region' | 'regionKey' | 'npcIcon' | 'products'> & {
-  products: Omit<BarterProduct, 'itemIcon' | 'priceIcon' | 'priceKey' | 'priceMoney'>[]
+  products: Omit<BarterProduct, 'itemIcon' | 'priceIcon' | 'priceKey' | 'priceMoney' | 'rewardId'>[]
 }
 const SAMPLE_RAW: RawShop[] = [
   {
@@ -536,6 +500,7 @@ export const SAMPLE_BARTER_SHOPS: BarterShop[] = SAMPLE_RAW.map((x, i) => ({
     priceIcon: '',
     priceKey: PAID[p.priceItem] ?? 0,
     priceMoney: 0,
+    rewardId: '',
   })),
 }))
 

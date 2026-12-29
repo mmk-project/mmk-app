@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clock, facilities, latestAltering, percent } from '@/lib/altering'
+import { facilities, latestAltering, percent } from '@/lib/altering'
 import type { AlterStationState } from '@/types'
 
 /** Works of `secs` each, one after another from `start`. */
@@ -69,10 +69,6 @@ describe('altering', () => {
     const w = (t: number) => facilities(one, names, t).busy[0]!.works[0]!
     expect([percent(w(99.9)), percent(w(100))]).toEqual([99, 100])
     expect([w(50).name, w(50).icon]).toEqual(['', ''])
-  })
-
-  it('writes the time left as hours, minutes and seconds', () => {
-    expect([clock(0), clock(59.2), clock(3600), clock(39_232.7)]).toEqual(['0:00:00', '0:01:00', '1:00:00', '10:53:53'])
   })
 })
 

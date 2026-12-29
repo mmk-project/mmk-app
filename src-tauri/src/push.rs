@@ -1,6 +1,6 @@
 //! Web Push to phones (`Channel::Push`): a page opened from another device subscribes through its browser's push
 //! service, and the host sends each notice to the subscriptions as an encrypted message (RFC 8291, `aes128gcm`), signed
-//! with the host's own key (VAPID, RFC 8292), so the phone shows it with the page closed (`public/sw.js`).
+//! with the host's own key (VAPID, RFC 8292), so the phone shows it with the page closed (`src/public/sw.js`).
 //!
 //! The key and the subscriptions belong to the host and the device, not to a game account, so they are kept in one
 //! file in the data folder (`push.json`), never in a profile and never in the log (an endpoint is a secret: whoever has
@@ -10,9 +10,9 @@ use crate::fs::Lock;
 use crate::msg::Msg;
 use crate::notify::{Channel, Device, Notice, Sink, Undelivered};
 use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD as B64};
 use ring::signature as ecdsa;
-use ring::{aead, agreement, hkdf, rand::SecureRandom, rand::SystemRandom};
+use ring::{aead, agreement, digest, hkdf, rand::SecureRandom, rand::SystemRandom};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -65,6 +65,13 @@ impl Subscription {
         host_ok(host) && self.parts().is_some() && self.endpoint.len() <= 1024
     }
 
+    /// Match the browser's JSON array of three strings, independent of object key order.
+    fn fingerprint(&self) -> String {
+        let fields = [&self.endpoint, &self.keys.p256dh, &self.keys.auth];
+        let bytes = serde_json::to_vec(&fields).expect("strings serialize to JSON");
+        STANDARD.encode(digest::digest(&digest::SHA256, &bytes))
+    }
+
     fn parts(&self) -> Option<(Vec<u8>, Vec<u8>)> {
         let key = B64.decode(self.keys.p256dh.trim_end_matches('=')).ok()?;
         let auth = B64.decode(self.keys.auth.trim_end_matches('=')).ok()?;
@@ -107,6 +114,8 @@ struct File {
 pub struct PushStatus {
     /// The asking device is subscribed.
     pub subscribed: bool,
+    /// SHA-256 of the saved subscription (base64), for comparison on the phone.
+    pub fingerprint: Option<String>,
     /// How many devices are subscribed.
     pub devices: u32,
 }
@@ -237,8 +246,10 @@ impl Push {
 
     pub fn status(&self, id: &str) -> PushStatus {
         let f = self.file.lock();
+        let saved = f.subs.get(id).map(|(sub, _)| sub);
         PushStatus {
-            subscribed: f.subs.contains_key(id),
+            subscribed: saved.is_some(),
+            fingerprint: saved.map(Subscription::fingerprint),
             devices: f.subs.len() as u32,
         }
     }
@@ -411,10 +422,11 @@ fn send(push: &Push, agent: &ureq::Agent, sub: &Subscription, plain: &[u8], now:
 /// The page a notice (as a device shows it, JSON) opens on a phone: the viewer's route for its kind.
 fn page_of(shown: &serde_json::Value) -> &'static str {
     match shown["kind"].as_str() {
-        Some("altering") => "/#/altering",
+        Some("altering" | "alteringAll") => "/#/altering",
         Some("barter") => "/#/shops",
-        Some("daily" | "weekly" | "quest") => "/#/quests",
-        _ => "/#/settings?tab=notify",
+        Some("daily" | "weekly") => "/#/progress",
+        Some("quest") => "/#/quests",
+        _ => "/#/?dialog=notify",
     }
 }
 
@@ -423,7 +435,7 @@ fn page_of(shown: &serde_json::Value) -> &'static str {
 fn message_of(shown: &serde_json::Value, tag: &str, test: bool) -> String {
     let text = |k: &str| shown[k].as_str().unwrap_or_default().to_string();
     let url = if test {
-        "/#/settings?tab=notify"
+        "/#/?dialog=notify"
     } else {
         page_of(shown)
     };
@@ -722,8 +734,9 @@ pub(crate) mod tests {
             |kind: &str| serde_json::json!({ "kind": kind, "title": "標題", "body": "內文" });
         for (kind, page) in [
             ("altering", "/#/altering"),
-            ("daily", "/#/quests"),
-            ("weekly", "/#/quests"),
+            ("alteringAll", "/#/altering"),
+            ("daily", "/#/progress"),
+            ("weekly", "/#/progress"),
             ("quest", "/#/quests"),
             ("barter", "/#/shops"),
         ] {
@@ -736,7 +749,7 @@ pub(crate) mod tests {
         }
         let m: serde_json::Value =
             serde_json::from_str(&message_of(&shown("altering"), "mmk-test", true)).unwrap();
-        assert_eq!(m["url"], "/#/settings?tab=notify");
+        assert_eq!(m["url"], "/#/?dialog=notify");
     }
 
     #[test]
@@ -813,6 +826,44 @@ pub(crate) mod tests {
         let c = Push::load(path.clone(), &crate::fs::Found::default());
         assert_ne!(c.key(), a.key());
         assert_eq!(c.status("phone-1").devices, 0);
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn status_identifies_the_saved_subscription_without_returning_its_secrets() {
+        let vector: serde_json::Value = serde_json::from_str(include_str!(
+            "../../src/lib/__tests__/pushSubscription.json"
+        ))
+        .unwrap();
+        let sub: Subscription = serde_json::from_value(vector["subscription"].clone()).unwrap();
+        let path = temp("fingerprint");
+        let push = Push::load(path.clone(), &crate::fs::Found::default());
+        assert!(push.subscribe("phone", sub, 1.0));
+        assert_eq!(
+            serde_json::to_value(push.status("phone")).unwrap(),
+            serde_json::json!({"subscribed":true,"devices":1,"fingerprint":vector["fingerprint"]})
+        );
+        assert_eq!(
+            serde_json::to_value(push.status("other")).unwrap(),
+            serde_json::json!({"subscribed":false,"devices":1,"fingerprint":null})
+        );
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn push_status_tracks_only_accepted_replacements() {
+        let path = temp("replacement");
+        let push = Push::load(path.clone(), &crate::fs::Found::default());
+        let phone = Phone::new();
+        let old = phone.subscription("https://web.push.apple.com/old");
+        let next = phone.subscription("https://web.push.apple.com/new");
+        assert!(push.subscribe("phone", old.clone(), 1.0));
+        let mut rejected = next.clone();
+        rejected.keys.auth.clear();
+        assert!(!push.subscribe("phone", rejected, 2.0));
+        assert_eq!(push.status("phone").fingerprint, Some(old.fingerprint()));
+        assert!(push.subscribe("phone", next.clone(), 3.0));
+        assert_eq!(push.status("phone").fingerprint, Some(next.fingerprint()));
         std::fs::remove_dir_all(path.parent().unwrap()).ok();
     }
 

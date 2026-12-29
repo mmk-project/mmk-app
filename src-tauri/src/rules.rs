@@ -385,6 +385,9 @@ pub struct ProductLeft {
     /// Times it can still be bought this cycle: 1 when it has no limit (nothing to count); None when the shop's cycle
     /// is not known (a purchase cannot be told to be of this cycle or an earlier one).
     pub left: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub planned: Option<crate::tracking::PlannedCount>,
 }
 
 /// A shop's products on sale at a moment, with what is left of each.
@@ -494,6 +497,7 @@ pub fn shop_stocks(
                 .iter()
                 .filter(|p| on_sale(p, at))
                 .map(|p| ProductLeft {
+                    planned: None,
                     key: p.key,
                     left: if p.limit == 0 {
                         Some(1)
@@ -808,6 +812,9 @@ pub struct CharacterNow {
 pub struct ProgressNow {
     /// The moment (Unix seconds).
     pub at: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub track_revision: Option<String>,
     /// In the order of `Progress.characters`.
     pub characters: Vec<CharacterNow>,
     /// The account's memberships (None: not told).
@@ -860,6 +867,7 @@ pub fn progress_now(p: &Progress, names: &GameNames, at: f64) -> ProgressNow {
         })
         .collect();
     ProgressNow {
+        track_revision: None,
         at,
         characters,
         memberships: held.map(<[MembershipState]>::to_vec),
@@ -889,6 +897,12 @@ pub fn shown_names(mut names: GameNames) -> (GameNames, BTreeMap<String, u32>) {
         .map(|(k, v)| (*k, fill(&v.name, &names)))
         .collect();
     for (k, n) in items {
+        // Inventory, tracking and box searches share the same display label.
+        if let Some(entry) = names.inventory_catalog.entries.get_mut(&format!("item:{k}"))
+            && entry.name.contains(['%', '$'])
+        {
+            entry.name.clone_from(&n);
+        }
         if let Some(v) = names.items.get_mut(&k) {
             v.name = n;
         }
@@ -951,10 +965,23 @@ mod fixture {
             arbeit_renew_minutes: n.arbeit_renew_minutes,
             ..Default::default()
         };
+        // Include each on-sale row's default plan. Fixture edits change the target, never the purchase history.
+        let track = crate::BarterTrack {
+            tracked: names
+                .barter_shops
+                .iter()
+                .flat_map(|s| s.products.iter().map(|p| p.key))
+                .collect(),
+            ..Default::default()
+        };
         let made: BTreeMap<&str, ProgressNow> = input
             .progress
             .iter()
-            .map(|(kind, p)| (kind.as_str(), progress_now(p, &names, input.at)))
+            .map(|(kind, p)| {
+                let mut now = progress_now(p, &names, input.at);
+                crate::tracking::project(&mut now, &track, p, &names, input.at);
+                (kind.as_str(), now)
+            })
             .collect();
         let mut s = serde_json::to_string_pretty(&made).expect("progress_now");
         s.push('\n');
@@ -1507,7 +1534,28 @@ mod tests {
                 ..Default::default()
             },
         );
+        n.items.insert(
+            3,
+            crate::game::ItemLabel {
+                name: "折扣券(50%)".into(),
+                ..Default::default()
+            },
+        );
+        for (key, item) in &n.items {
+            n.inventory_catalog.entries.insert(
+                format!("item:{key}"),
+                crate::game::InventoryEntry {
+                    name: item.name.clone(),
+                    material: true,
+                    ..Default::default()
+                },
+            );
+        }
         let (s, unknown) = shown_names(n);
+        let entries = &s.inventory_catalog.entries;
+        assert_eq!(entries["item:1"].name, "★3符文");
+        assert_eq!(entries["item:2"].name, "");
+        assert_eq!(entries["item:3"].name, "折扣券(50%)");
         assert_eq!(s.items[&1].name, "★3符文");
         assert_eq!(s.items[&2].name, "");
         assert_eq!(unknown, [("item".to_string(), 1)].into_iter().collect());

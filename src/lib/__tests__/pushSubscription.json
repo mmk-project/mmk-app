@@ -1,0 +1,10 @@
+{
+  "subscription": {
+    "endpoint": "https://web.push.apple.com/new?a=b%2Fc",
+    "keys": {
+      "p256dh": "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "auth": "AQAAAAAAAAAAAAAAAAAAAA"
+    }
+  },
+  "fingerprint": "UIg+LVcucGIh+tbKfrG/i9bfY9zsFqMckMo8ZupI+uM="
+}

@@ -4,11 +4,11 @@
 //! `/api/<command>` answers the read-only commands and `/api/events` streams the UI events as
 //! server-sent events; both, and `/icon/...`, need the access key: commands in `x-mmk-key`, and what a
 //! page loads by address in the cookie `/api/session` sets for a page that gave it. Never in an address: the link that
-//! opens the page has it (`?k=`), and the page moves it out of the address bar first thing (src/lib/web.ts).
+//! opens the page has it (`#k=`), and the page moves it out of the address bar first thing (src/lib/web.ts).
 //! `/health` says what is running (version, commit, capture state, whether a fight is going on) without the key,
 //! to this PC only. Everything else is the app's own frontend, served from the binary.
 //!
-//! Meter updates go out at most every `WEB_EVERY`, at the window's own chart resolution so both draw
+//! Meter updates follow the host cadence. Both the app and remote clients draw
 //! the same lines. To keep the work and traffic low, most carry only the last `TAIL_SECS` of each
 //! timeline (`tailFrom` says where it starts), to web clients and to the window alike; the receiver
 //! keeps the rest, and fetches the whole fight when it finds it is missing something. Every
@@ -20,6 +20,7 @@
 
 use crate::App;
 use crate::msg::Msg;
+use crate::tracker::MeterDisplay;
 use axum::Extension;
 use axum::Router;
 use axum::body::Body;
@@ -28,7 +29,8 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use mmk_meter::feed::{Feed, Packed};
+use mmk_meter::feed::Feed;
+#[cfg(test)]
 use mmk_meter::view::MeterView;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -40,7 +42,6 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tokio::sync::{broadcast, watch};
 
-const WEB_EVERY: Duration = Duration::from_millis(250);
 /// Both are also in src/types.ts (types_ts.rs, a test), for the UI's receiving end.
 #[cfg(test)]
 pub(crate) use mmk_meter::feed::{FULL_EVERY, TAIL_SECS};
@@ -58,8 +59,6 @@ pub struct Hub {
     /// Bumped to end the event streams of a stopped server.
     generation: watch::Sender<u64>,
     running: Mutex<Option<Running>>,
-    /// Newest meter view not yet sent to web clients.
-    pending: Mutex<Option<MeterView>>,
     /// Meter updates sent to the window.
     window: Mutex<Feed>,
     /// Meter updates sent to web clients.
@@ -71,7 +70,6 @@ pub struct Hub {
 struct Running {
     port: u16,
     task: tauri::async_runtime::JoinHandle<()>,
-    ticker: tauri::async_runtime::JoinHandle<()>,
     /// Serving over https on the tailnet too (the setting).
     tailscale: bool,
     /// Looks up Tailscale's certificate now and then, while `tailscale` (the integration) is on.
@@ -87,7 +85,6 @@ impl Hub {
             admin_key: Mutex::new(String::new()),
             generation: watch::channel(0).0,
             running: Mutex::new(None),
-            pending: Mutex::new(None),
             window: Mutex::new(Feed::default()),
             web: Mutex::new(Feed::default()),
             https: Mutex::new(None),
@@ -239,27 +236,34 @@ impl crate::notify::Sink for InApp {
     }
 }
 
-/// Send a meter view to the window now, and to web clients at their pace. Like web clients, the
-/// window mostly gets the end of the timelines only.
-pub fn emit_meter(app: &AppHandle, v: MeterView) {
-    crate::overlay::meter(app, &v);
+/// Publish each host update in order. A second web-side timer would drop frames.
+pub fn emit_meter(app: &AppHandle, mut v: MeterDisplay) {
+    static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    v.frame_time = Some(
+        ORIGIN
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_secs_f64(),
+    );
+    crate::overlay::meter(app, &v.view);
     let Some(hub) = app.try_state::<Hub>() else {
         let _ = app.emit_to(MAIN_WINDOW, "meter", v);
         return;
     };
+    let window = WINDOW.is_open();
     let web = hub.tx.receiver_count() > 0;
-    // Closed to the tray: nothing to pack for the window.
-    if !WINDOW.is_open() {
-        if web {
-            *hub.pending.lock() = Some(v);
+    if !web {
+        if window {
+            let _ = app.emit_to(MAIN_WINDOW, "meter", Update::pack(&hub.window, v));
         }
         return;
     }
-    if web {
-        *hub.pending.lock() = Some(v.clone());
+    if window {
+        let _ = app.emit_to(MAIN_WINDOW, "meter", Update::pack(&hub.window, v.clone()));
     }
-    let u = Update::of(hub.window.lock().pack(v));
-    let _ = app.emit_to(MAIN_WINDOW, "meter", u);
+    if let Ok(json) = serde_json::to_string(&Update::pack(&hub.web, v)) {
+        let _ = hub.tx.send(Arc::new(("meter".to_string(), json)));
+    }
 }
 
 /// Which window is open, if any (it is closed, not hidden, while in the tray). Each window made gets a
@@ -336,23 +340,6 @@ impl Drop for Following {
     }
 }
 
-/// Web clients get the newest pending meter view every `WEB_EVERY`.
-async fn tick(app: AppHandle) {
-    let mut every = tokio::time::interval(WEB_EVERY);
-    every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
-        every.tick().await;
-        let hub = app.state::<Hub>();
-        let Some(v) = hub.pending.lock().take() else {
-            continue;
-        };
-        let u = Update::of(hub.web.lock().pack(v));
-        if let Ok(json) = serde_json::to_string(&u) {
-            let _ = hub.tx.send(Arc::new(("meter".to_string(), json)));
-        }
-    }
-}
-
 /// Which stream a whole view fetched by command is for.
 #[derive(Clone, Copy)]
 pub enum Stream {
@@ -366,7 +353,7 @@ pub fn whole(
     app: &AppHandle,
     stream: Stream,
     live: bool,
-    view: impl FnOnce() -> MeterView,
+    view: impl FnOnce() -> MeterDisplay,
 ) -> Update {
     // Read before the view is made: the update it names was made from an older view.
     let seq = live
@@ -376,13 +363,7 @@ pub fn whole(
             Stream::Window => hub.window.lock().seq(),
             Stream::Web => hub.web.lock().seq(),
         });
-    Update {
-        view: view(),
-        tail_from: None,
-        whole_actors: None,
-        seq,
-        stream: stream_id(),
-    }
+    Update::whole(view(), seq)
 }
 
 /// Picked at random when the app starts: numbers (`seq`) and fight ids of an earlier run of the app
@@ -402,14 +383,15 @@ fn stream_id() -> u32 {
 #[serde(rename_all = "camelCase")]
 pub struct Update {
     #[serde(flatten)]
-    view: MeterView,
+    view: MeterDisplay,
     /// Index of the first timeline point sent; none in a whole view.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     tail_from: Option<usize>,
     /// In a tail, the actors sent whole; the others carry their timelines from `tail_from` on.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(test, ts(optional))]
+    #[serde(with = "mmk_meter::entity::WholeActors")]
+    #[cfg_attr(test, ts(as = "Option<Vec<mmk_meter::entity::CombatantId>>", optional))]
     whole_actors: Option<Vec<u64>>,
     /// Number of the update in its stream, from 1; in a fetched view, that of the last update it
     /// includes. None for a fight no longer live.
@@ -421,10 +403,22 @@ pub struct Update {
 }
 
 impl Update {
+    fn whole(view: MeterDisplay, seq: Option<u64>) -> Self {
+        Self {
+            view,
+            tail_from: None,
+            whole_actors: None,
+            seq,
+            stream: stream_id(),
+        }
+    }
+
     /// An update of this run's stream.
-    fn of(p: Packed) -> Update {
+    fn pack(feed: &Mutex<Feed>, mut display: MeterDisplay) -> Update {
+        let p = feed.lock().pack(display.view);
+        display.view = p.view;
         Update {
-            view: p.view,
+            view: display,
             tail_from: p.tail_from,
             whole_actors: p.whole_actors,
             seq: Some(p.seq),
@@ -460,7 +454,6 @@ pub fn apply(
     }
     if let Some(r) = running.take() {
         r.task.abort();
-        r.ticker.abort();
         r.https.abort();
         hub.generation.send_modify(|g| *g += 1);
     }
@@ -485,7 +478,6 @@ pub fn apply(
         // Serves until stopped (the task is aborted): errors on a connection end that connection only.
         serve(listener, router(a.clone()), a).await;
     });
-    let ticker = tauri::async_runtime::spawn(tick(app.clone()));
     *hub.https.lock() =
         (!tailscale).then(|| crate::tailscale::Https::Off(Msg::key("err.tailscale.disabled")));
     let https = tauri::async_runtime::spawn(follow_https(app.clone(), tailscale));
@@ -493,7 +485,6 @@ pub fn apply(
         port,
         tailscale,
         task,
-        ticker,
         https,
         error,
     });
@@ -527,15 +518,17 @@ pub struct AccessUrl {
 /// The IPv4 interfaces, by name, and their addresses.
 type Interfaces = Vec<(String, std::net::IpAddr)>;
 
+fn usable_address(ip: std::net::IpAddr) -> bool {
+    matches!(ip, std::net::IpAddr::V4(v4) if (1..224).contains(&v4.octets()[0]) && !v4.is_loopback() && !v4.is_link_local())
+}
+
 /// The IPv4 interfaces other devices can reach this PC on, by name, Wi-Fi / Ethernet before virtual
 /// adapters.
 fn interfaces() -> Interfaces {
     let mut found: Interfaces = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
-        .filter(|i| {
-            !i.is_loopback() && i.ip().is_ipv4() && !i.ip().to_string().starts_with("169.254.")
-        })
+        .filter(|i| !i.is_loopback() && usable_address(i.ip()))
         .map(|i| {
             let ip = i.ip();
             (i.name, ip)
@@ -615,9 +608,9 @@ fn access_of(s: Option<Serving>, ifaces: impl FnOnce() -> Interfaces) -> Access 
             // On the tailnet, at this PC's name there over https; elsewhere over http.
             let with = |key: &str| match &s.domain {
                 Some(d) if crate::tailscale::is_tailnet_ip(&ip) => {
-                    format!("https://{d}:{}/?k={key}", s.port)
+                    format!("https://{d}:{}/#k={key}", s.port)
                 }
-                _ => format!("http://{ip}:{}/?k={key}", s.port),
+                _ => format!("http://{ip}:{}/#k={key}", s.port),
             };
             let url = with(&s.key);
             let admin_url = (!s.admin_key.is_empty()).then(|| with(&s.admin_key));
@@ -669,8 +662,8 @@ fn links_of(port: u16, key: &str, lan: Option<std::net::IpAddr>) -> Links {
     let lan_base = lan.map(|ip| base(&ip.to_string()));
     let local_base = base("localhost");
     Links {
-        local: format!("{local_base}?k={key}"),
-        lan: lan_base.as_ref().map(|b| format!("{b}?k={key}")),
+        local: format!("{local_base}#k={key}"),
+        lan: lan_base.as_ref().map(|b| format!("{b}#k={key}")),
         shown: lan_base.unwrap_or(local_base),
     }
 }
@@ -865,6 +858,13 @@ fn router(app: AppHandle) -> Router {
         .route("/icon/{kind}/{name}", get(icon))
         .fallback(get(asset))
         .with_state(app)
+        .merge(pair_routes())
+}
+
+fn pair_routes() -> Router {
+    Router::new()
+        .route("/pair.html", get(pair_page))
+        .route("/pair.js", get(pair_script))
 }
 
 /// What the key of a request lets it do.
@@ -878,7 +878,7 @@ enum Role {
 }
 
 /// `given` is `key` (compared in constant time); an empty key matches nothing.
-fn same_key(given: &str, key: &str) -> bool {
+pub(crate) fn same_key(given: &str, key: &str) -> bool {
     !key.is_empty()
         && given.len() == key.len()
         && given
@@ -1125,7 +1125,13 @@ async fn call(
         return refuse(StatusCode::FORBIDDEN, &Msg::key("err.web.readOnly"));
     };
     let answer = match Args::parse(&body) {
-        Ok(args) => web(app, args.with_admin(who == Role::Admin)).await,
+        Ok(args) => {
+            web(
+                app,
+                args.with_admin((who == Role::Admin).then(|| given_key(&headers, Carried::Header))),
+            )
+            .await
+        }
         Err(e) => Err(e),
     };
     match answer {
@@ -1163,6 +1169,28 @@ async fn icon(
 /// the window also connects to Tauri's own IPC (`ipc:`), which a browser here has no use for;
 /// icons come from `/icon/` here rather than `icon:`.
 const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self'; connect-src 'self'";
+
+// Deliberately independent of the app shell and its fallback. Checking a link
+// cannot open a session or load the user's settings on the destination.
+fn pair_asset(mime: &'static str, body: &'static str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_SECURITY_POLICY, CSP),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn pair_page() -> Response {
+    pair_asset("text/html", include_str!("../../src/public/pair.html"))
+}
+
+async fn pair_script() -> Response {
+    pair_asset("text/javascript", include_str!("../../src/public/pair.js"))
+}
 
 async fn asset(AxState(app): AxState<AppHandle>, uri: Uri) -> Response {
     let path = uri.path().to_string();
@@ -1243,15 +1271,55 @@ mod tests {
 
     use super::*;
 
+    #[tokio::test]
+    async fn pairing_uses_the_same_origin_only_and_issues_no_cookie() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for (path, mime, expected) in [
+            ("/pair.html", "text/html", "src=\"/pair.js\""),
+            ("/pair.js", "text/javascript", "'/api/web_role'"),
+        ] {
+            let (mut client, server) = tokio::io::duplex(4096);
+            let serving = tokio::spawn(serve_connection(server, pair_routes()));
+            let request = format!("GET {path} HTTP/1.1\r\nHost: pc\r\nConnection: close\r\n\r\n");
+            client.write_all(request.as_bytes()).await.unwrap();
+            let mut reply = String::new();
+            client.read_to_string(&mut reply).await.unwrap();
+            serving.await.unwrap();
+            let (headers, body) = reply.split_once("\r\n\r\n").unwrap();
+            assert!(headers.starts_with("HTTP/1.1 200 "));
+            assert!(headers.contains(&format!("content-type: {mime}")));
+            assert!(headers.contains(&format!("content-security-policy: {CSP}")));
+            assert!(headers.contains("cache-control: no-store"));
+            assert!(!headers.contains("access-control-allow-origin"));
+            assert!(!headers.contains("set-cookie"));
+            assert!(body.contains(expected));
+        }
+    }
+
     #[test]
     fn the_links_lead_with_the_network_and_fall_back_to_this_pc() {
         let l = links_of(16800, "k1", Some("192.168.1.5".parse().unwrap()));
-        assert_eq!(l.local, "http://localhost:16800/?k=k1");
-        assert_eq!(l.lan.as_deref(), Some("http://192.168.1.5:16800/?k=k1"));
+        assert_eq!(l.local, "http://localhost:16800/#k=k1");
+        assert_eq!(l.lan.as_deref(), Some("http://192.168.1.5:16800/#k=k1"));
         assert_eq!(l.shown, "http://192.168.1.5:16800/");
         let l = links_of(16800, "k1", None);
         assert_eq!(l.lan, None);
         assert_eq!(l.shown, "http://localhost:16800/");
+    }
+
+    #[test]
+    fn pairing_filters_addresses_that_another_device_cannot_use() {
+        for address in [
+            "0.0.0.0",
+            "127.0.0.2",
+            "169.254.20.30",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::1",
+        ] {
+            assert!(!usable_address(address.parse().unwrap()));
+        }
+        assert!(usable_address("192.168.1.2".parse().unwrap()));
     }
 
     #[test]
@@ -1281,12 +1349,12 @@ mod tests {
             urls,
             [
                 (
-                    "http://192.168.1.5:16800/?k=view",
-                    Some("http://192.168.1.5:16800/?k=admin")
+                    "http://192.168.1.5:16800/#k=view",
+                    Some("http://192.168.1.5:16800/#k=admin")
                 ),
                 (
-                    "https://host.example:16800/?k=view",
-                    Some("https://host.example:16800/?k=admin")
+                    "https://host.example:16800/#k=view",
+                    Some("https://host.example:16800/#k=admin")
                 ),
             ]
         );
@@ -1329,7 +1397,6 @@ mod tests {
         *hub.running.lock() = Some(Running {
             port: 16800,
             task: tauri::async_runtime::spawn(async {}),
-            ticker: tauri::async_runtime::spawn(async {}),
             tailscale: false,
             https: tauri::async_runtime::spawn(async {}),
             error: Arc::new(Mutex::new(error)),
@@ -1417,8 +1484,8 @@ mod tests {
             ]
         })
         .unwrap();
-        assert_eq!(l.lan.as_deref(), Some("http://192.168.1.5:16800/?k=view"));
-        assert_eq!(l.local, "http://localhost:16800/?k=view");
+        assert_eq!(l.lan.as_deref(), Some("http://192.168.1.5:16800/#k=view"));
+        assert_eq!(l.local, "http://localhost:16800/#k=view");
     }
 
     /// Through the app: the addresses are this PC's interfaces, and the link on the network the first of them.
@@ -1438,7 +1505,7 @@ mod tests {
         assert_eq!(
             l.lan,
             here.first()
-                .map(|(_, ip)| format!("http://{ip}:16800/?k=view"))
+                .map(|(_, ip)| format!("http://{ip}:16800/#k=view"))
         );
     }
 
@@ -1758,14 +1825,170 @@ mod tests {
     }
 
     #[test]
-    fn a_fetched_view_of_the_live_fight_is_numbered() {
-        let u = Update {
-            view: view(1, 0.5, 3),
-            tail_from: None,
-            whole_actors: None,
-            seq: Some(5),
-            stream: 1,
+    fn attack_target_effects_follow_the_displayed_snapshot_on_both_feeds() {
+        use mmk_proto::wire::{self, event::Kind};
+        let mut tracker = crate::tracker::Tracker::new(5.);
+        let hub = Hub::new();
+        let ev = |kind| wire::Event { kind: Some(kind) };
+        let effect = wire::Effect {
+            entity: 9,
+            instance: u64::MAX - 1,
+            key: 17,
+            caster: 7,
+            stacks: 3,
+            ..Default::default()
         };
+        let other = wire::Effect {
+            instance: 2,
+            caster: 11,
+            stacks: 1,
+            ..effect
+        };
+        let facts = vec![
+            ev(Kind::TargetStatus(wire::TargetStatus {
+                entity: 9,
+                effects: vec![effect, other],
+                ..Default::default()
+            })),
+            ev(Kind::Actor(wire::Actor {
+                id: 7,
+                kind: wire::ActorKind::Self_ as i32,
+                ..Default::default()
+            })),
+            ev(Kind::AimChange(wire::AimChange {
+                target: Some(9),
+                ..Default::default()
+            })),
+            crate::tracker::tests::confirmed(),
+        ];
+        tracker.facts(facts);
+        let frame = |t: &crate::tracker::Tracker| t.display(&t.fights.current, 1., 6);
+        let pack = |feed: &Mutex<Feed>, v| serde_json::to_value(Update::pack(feed, v)).unwrap();
+        let key = effect.instance.to_string();
+        let initial = frame(&tracker);
+        let before = pack(&hub.window, initial.clone());
+        assert_eq!(
+            before["targetEffects"][&key],
+            serde_json::json!({"mine":true,"stacks":3})
+        );
+        assert_eq!(
+            before["targetEffects"]["2"],
+            serde_json::json!({"mine":false,"stacks":1})
+        );
+
+        // A queued web snapshot must not borrow the next frame's stacks.
+        tracker.facts(vec![
+            ev(Kind::Effect(wire::Effect {
+                stacks: 25,
+                ..effect
+            })),
+            ev(Kind::EffectEnd(wire::EffectEnd {
+                entity: 9,
+                instance: 2,
+                ..Default::default()
+            })),
+            ev(Kind::Effect(wire::Effect {
+                entity: 10,
+                stacks: 30,
+                ..effect
+            })),
+        ]);
+        assert_eq!(
+            pack(&hub.web, initial)["targetEffects"],
+            before["targetEffects"]
+        );
+        let next = frame(&tracker);
+        let whole = serde_json::to_value(Update::whole(next.clone(), Some(1))).unwrap();
+        assert_eq!(whole["targetEffects"][&key]["stacks"], 25);
+        assert!(whole["targetEffects"].get("2").is_none());
+        for feed in [&hub.window, &hub.web] {
+            let tail = pack(feed, next.clone());
+            assert!(tail["tailFrom"].is_number());
+            assert_eq!(tail["targetEffects"], whole["targetEffects"]);
+            assert_eq!(tail["target"], whole["target"]);
+        }
+    }
+
+    #[test]
+    fn combat_ids_cross_both_feeds_without_rounding() {
+        let hub = Hub::new();
+        let mut v = view(1, 0.5, 10);
+        let first = (1_u64 << 53) - 1;
+        let next = first + 1;
+        v.actors[0].id = first;
+        v.target = Some(mmk_meter::view::TargetView {
+            id: next,
+            instance: "1".into(),
+            npc: None,
+            name: None,
+            current: None,
+            maximum: None,
+            effects: vec![],
+        });
+        v.health.push(mmk_meter::view::HealthPoint {
+            t: 0.,
+            target: next,
+            kind: None,
+            current: None,
+            maximum: None,
+            unreadable: true,
+        });
+        for feed in [&hub.window, &hub.web] {
+            let whole = serde_json::to_value(Update::pack(feed, v.clone().into())).unwrap();
+            assert_eq!(whole["actors"][0]["id"], first);
+            assert_eq!(whole["target"]["id"], next.to_string());
+            assert_eq!(whole["health"][0]["target"], next.to_string());
+            let mut changed = v.clone();
+            changed.actors[0].id = u64::MAX;
+            let tail = serde_json::to_value(Update::pack(feed, changed.into())).unwrap();
+            assert_eq!(tail["wholeActors"][0], u64::MAX.to_string());
+            assert_eq!(tail["actors"][0]["id"], tail["wholeActors"][0]);
+        }
+    }
+
+    #[test]
+    fn attack_target_updates_reach_both_feeds() {
+        let hub = Hub::new();
+        let mut selected = view(1, 0.5, 10);
+        selected.target = Some(mmk_meter::view::TargetView {
+            id: 42,
+            instance: "1".into(),
+            npc: None,
+            name: None,
+            current: Some("50".into()),
+            maximum: Some("100".into()),
+            effects: vec![],
+        });
+        let pack = |feed: &Mutex<Feed>, v: MeterView| {
+            serde_json::to_value(Update::pack(feed, v.into())).unwrap()
+        };
+        for feed in [&hub.window, &hub.web] {
+            let whole = pack(feed, selected.clone());
+            assert!(whole.get("tailFrom").is_none());
+            assert_eq!(whole["target"]["instance"], "1");
+        }
+
+        // The window sees a clear before the next web tick. The web sees just the new instance.
+        let empty = view(1, 0.5, 10);
+        let cleared = pack(&hub.window, empty.clone());
+        assert_eq!(cleared["tailFrom"], 4);
+        assert!(cleared.get("target").is_none());
+        selected.target.as_mut().unwrap().instance = "2".into();
+        for (feed, seq) in [(&hub.window, 3), (&hub.web, 2)] {
+            let latest = pack(feed, selected.clone());
+            assert_eq!(latest["tailFrom"], 4);
+            assert_eq!(latest["seq"], seq);
+            assert_eq!(latest["target"]["id"], 42);
+            assert_eq!(latest["target"]["instance"], "2");
+            let cleared = pack(feed, empty.clone());
+            assert_eq!(cleared["tailFrom"], 4);
+            assert!(cleared.get("target").is_none());
+        }
+    }
+
+    #[test]
+    fn a_fetched_view_of_the_live_fight_is_numbered() {
+        let u = Update::whole(view(1, 0.5, 3).into(), Some(5));
         let json = serde_json::to_value(&u).unwrap();
         assert_eq!(json["seq"], 5);
         assert!(json.get("tailFrom").is_none() && json.get("wholeActors").is_none());

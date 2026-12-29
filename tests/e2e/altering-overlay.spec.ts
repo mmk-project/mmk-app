@@ -1,0 +1,46 @@
+import { expect, stage, test, emit, open, chooseTool } from './lib'
+import { processing } from './processing'
+test('six stations share real capacity, completed items and badges with the pinned processing panel', async ({
+  page,
+}) => {
+  await stage(page, 'altering')
+  await processing(page, [2, 1, 0, 0, 2, 0], [3, 4, 4, 4, 4, 5])
+  await expect(page.getByTestId('facility')).toHaveCount(6)
+  await expect(page.getByTestId('badge')).toHaveCount(6)
+  await expect(page.getByTestId('disc')).toHaveCount(24)
+  await expect(page.getByTestId('item')).toHaveCount(5)
+  await emit(page, 'stage', { front: false, combat: false, untracked: false, height: 0 })
+  await expect(page.getByTestId('facility')).toHaveCount(0)
+})
+test('processing display remembers separate compact and standard settings; background and scale have distinct steps', async ({
+  page,
+}) => {
+  await open(page, { viewer: false })
+  await chooseTool(page, 'widgets')
+  const by = (k: string) => page.getByTestId(k)
+  await by('tab-workshop').click()
+  if ((await by('enabled').getAttribute('aria-checked')) === 'false') await by('enabled').click()
+  await by('size').press('Home')
+  await expect(by('size')).toHaveAttribute('aria-valuenow', '10')
+  await by('size').press('ArrowRight')
+  await expect(by('size')).toHaveAttribute('aria-valuenow', '15')
+  await by('size').press('End')
+  await expect(by('size')).toHaveAttribute('aria-valuenow', '300')
+  await by('opacity').press('Home')
+  await expect(by('opacity')).toHaveAttribute('aria-valuenow', '0')
+  await by('opacity').press('ArrowRight')
+  await expect(by('opacity')).toHaveAttribute('aria-valuenow', '1')
+  await by('opacity').press('End')
+  await expect(by('opacity')).toHaveAttribute('aria-valuenow', '100')
+  await by('columns').click()
+  await expect(page.getByRole('option')).toHaveCount(4)
+  await page.getByRole('option').first().click()
+  await by('compact').click()
+  await expect(by('perRow')).toBeEnabled()
+  await by('perRow').fill('3')
+  await by('perRow').press('Tab')
+  await by('compact').click()
+  await expect(by('columns')).toContainText('1 × 6')
+  await by('compact').click()
+  await expect(by('perRow')).toHaveValue('3')
+})

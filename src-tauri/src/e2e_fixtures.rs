@@ -1,5 +1,5 @@
 //! What the app would send the UI for a few saved fights, written as JSON: the raw material of the UI's end-to-end
-//! test data (e2e/fixtures/). Built only with the `fixture-gen` feature; run it on the machine that has the records:
+//! test data (tests/e2e/fixtures/). Built only with the `fixture-gen` feature; run it on the machine that has the records:
 //!
 //! ```text
 //! MMK_FIXTURE_REGION=<tw|jp> MMK_FIXTURE_IN=<folder of .mmkr files> [MMK_CORE_DLL=<mmk_core.dll>] \
@@ -66,7 +66,7 @@ fn raw_files_stay_out_of_the_repository() {
     std::fs::create_dir_all(&raw).unwrap();
     assert_eq!(refused(&raw), None);
     let _ = std::fs::remove_dir_all(&raw);
-    assert!(refused(&repo().join("e2e")).is_some());
+    assert!(refused(&repo().join("tests/e2e")).is_some());
     assert!(refused(&repo()).is_some());
 }
 
@@ -82,7 +82,7 @@ fn write_e2e_fixtures() {
     }
     // Seconds per point of the charts, and charted actors: as the app starts with.
     let defaults = crate::config::Config::default();
-    let (step, chart) = (defaults.chart_step, defaults.chart_actors as usize);
+    let (step, chart) = (mmk_meter::TICK, defaults.chart_actors as usize);
     // The game's tables, read by the core named (MMK_CORE_DLL): hits are worked out with them.
     // SAFETY: named by whoever runs this.
     let dec = std::env::var_os("MMK_CORE_DLL")

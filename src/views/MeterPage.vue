@@ -1,25 +1,28 @@
 <script setup lang="ts">
-import RankingPanel from '@/components/RankingPanel.vue'
-import TargetCard from '@/components/meter/TargetCard.vue'
-import { useMeterStore } from '@/stores/meter'
-import SummaryCards from '@/components/meter/SummaryCards.vue'
-import ActorTable from '@/components/meter/ActorTable.vue'
-import DpsChart from '@/components/meter/DpsChart.vue'
-import DetailPanel from '@/components/meter/DetailPanel.vue'
+import type { CombatantId } from '@/types'
+import CombatView from '@/components/CombatView.vue'
+import { useFightDetail, useMeterStore } from '@/stores/meter'
+import { usePrefsStore } from '@/stores/prefs'
+import { t } from '@/lib/i18n'
 
 const meter = useMeterStore()
+const prefs = usePrefsStore()
+const { combat, range, detail } = useFightDetail()
+function mark(id: CombatantId) {
+  prefs.toggleSelf(meter.view?.actors.find((a) => a.id === id)?.name ?? null)
+}
 </script>
-
 <template>
-  <main class="page @container" flex flex-col gap-2 p-2 min-h-0 overflow-auto>
-    <SummaryCards shrink-0 />
-    <section class="combat-panels" flex-1 min-h-0>
-      <RankingPanel page="meter" class="combat-ranking">
-        <ActorTable />
-      </RankingPanel>
-      <DpsChart class="combat-plot" z-2 min-w-0 />
-      <TargetCard v-if="meter.viewingId === null" class="combat-target" :target="meter.live?.target" />
-      <DetailPanel class="combat-skills" min-w-0 />
-    </section>
-  </main>
+  <CombatView
+    v-if="combat && (meter.viewingId !== null || meter.view?.hits)"
+    live
+    :key="meter.view?.id"
+    v-bind="combat"
+    v-model:focus="meter.selected"
+    v-model:range="range"
+    @mark="mark"
+  />
+  <p v-else class="h-full grid place-items-center text-muted">
+    {{ !meter.view?.hits ? t('common.waitingFight') : detail ? t('analysis.noSkillData') : t('common.loading') }}
+  </p>
 </template>

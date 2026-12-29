@@ -48,6 +48,7 @@ describe('names and live lines', () => {
   it('join only the lines not shown yet', () => {
     const a = [line(1, 1, 'A')]
     expect(join(a, [line(1, 1, 'A')])).toBe(a)
+    expect(join(a, [line(2, 2, 'B'), line(2, 2, 'B')]).map((l) => l.id)).toEqual(['1', '2'])
     expect(join(a, [line(1, 1, 'A'), line(2, 2, 'B')]).map((l) => l.id)).toEqual(['1', '2'])
   })
 })
