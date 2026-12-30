@@ -15,10 +15,10 @@
 <table>
   <thead><tr><th width="86">Task</th><th>Steps</th></tr></thead>
   <tbody>
-    <tr><td>Field</td><td>Settings → Combat → Record field fights</td></tr>
-    <tr><td>DPS</td><td>Combat analysis → Trend → Select players and drag across the chart</td></tr>
+    <tr><td>Field</td><td>Preferences → Combat → Record field fights</td></tr>
+    <tr><td>DPS</td><td>Combat review → Combat trends → Select players and drag across the chart</td></tr>
     <tr><td>Replay</td><td>Current fight → Fight history → Select a fight → Play</td></tr>
-    <tr><td>Overlay</td><td>Settings → Overlay → Damage ranking → Save → Adjust → Pin</td></tr>
+    <tr><td>Overlay</td><td>Game overlays → Damage ranking → Enable → Apply → Adjust → Pin</td></tr>
   </tbody>
 </table>
 
@@ -27,7 +27,7 @@
 ## Remote view
 
 1. Connect both devices to the same private network. Keep the PC awake and MMK running.
-2. On the PC, go to **Settings → Remote view**, enable it and save.
+2. On the PC, go to **Preferences → Remote**, enable it and select **Apply**.
 3. Choose **Open on mobile device**. Scan the local network QR code.
 
 > **Keep the QR code and link private.** Both contain an access key. If exposed, select **Regenerate → Save**. Avoid public port forwarding.
@@ -42,7 +42,7 @@
 **HTTPS for push and screen wake lock**
 
 - In [DNS settings][dns], turn on MagicDNS. Under **HTTPS Certificates**, select **Enable HTTPS**. The PC name appears in [public certificate logs][cert].
-- On your PC, go to **Settings → Remote view → Tailscale secure connection → Enable → Save**. Scan the new `https://` code.
+- On your PC, go to **Preferences → Remote → Tailscale secure connection → Enable → Apply**. Scan the new `https://` code.
 
 <a id="home-screen"></a>
 
@@ -55,16 +55,16 @@
 | [iPhone][ios] | Safari → Share → Add to Home Screen → Open as Web App → Add |
 | [Android][android] | Chrome → ⋮ → Install and create shortcut → Install or Create shortcut |
 
-1. **Mobile device**　Open MMK from the home screen. In **Settings → Notifications**, turn on push and allow notifications. iPhone requires [iOS 16.4 or later][push].
-2. **PC**　Go to **Settings → Notifications**. Enable notifications, select **Mobile push** for each alert and save.
+1. **Mobile device**　Open MMK from the home screen. In **Preferences → Notifications**, turn on push and allow notifications. iPhone requires [iOS 16.4 or later][push].
+2. **PC**　Go to **Preferences → Notifications**. Enable notifications, select **Mobile push** for each alert and select **Apply**.
 
 <a id="help"></a>
 
 ## Troubleshooting
 
-- **No game traffic?** Enter the game world. Go to **Settings → Capture → Test**, select the active adapter and save.
+- **No game traffic?** Enter the game world. Go to **Preferences → System → Capture**, select the active adapter and select **Apply**.
 - **Cannot connect?** Keep the PC awake and avoid guest Wi-Fi. Scan again if asked for a key.
-- **No alerts?** Check for HTTPS and try **Settings → Notifications → Test push** on your mobile device.
+- **No alerts?** Check for HTTPS and try **Preferences → Notifications → Test push** on your mobile device.
 
 [npcap]: https://npcap.com/#download
 [release]: https://github.com/mmk-project/mmk-app/releases/latest

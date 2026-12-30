@@ -129,7 +129,9 @@ const { width } = useElementSize(root)
 const { width: toolWidth, height } = useElementSize(toolbar)
 const wide = computed(() => height.value > 0 && (width.value * 32) / height.value >= 742)
 const available = computed(() => (height.value ? (toolWidth.value * 32) / height.value : 0))
+const compactTabs = computed(() => !wide.value && available.value < 415)
 const tabsId = useId(),
+  compactTabsId = useId(),
   toolsId = useId()
 const source = ref<TrackingTab>('shops')
 const tab = ref<TrackingTab | 'needs'>('needs')
@@ -303,18 +305,18 @@ function clear(reset = false) {
         <div ref="toolbar" class="ctl-standard flex items-center min-w-0 w-full gap-1">
           <HeaderCharacterSelect v-model="owner" :people="characters" :locale="locale" />
           <div :id="toolsId" class="contents" />
-          <Teleport defer :to="'#' + tabsId" :disabled="!wide">
+          <Teleport defer :to="'#' + (wide ? tabsId : compactTabsId)" :disabled="!wide && !compactTabs">
             <TabsList
               :aria-label="labels['barter.source']"
               class="flex min-w-0 overflow-x-auto scrollbar-none ctl-tabs-compact"
-              :class="wide ? 'shrink-0' : 'flex-1 -mb-2'"
+              :class="wide || compactTabs ? 'shrink-0' : 'flex-1 -mb-2'"
             >
               <TabsTrigger
                 v-for="t in tabs"
                 :key="t.value"
                 :value="t.value"
                 class="ctl-tab flex-1"
-                :class="{ tiny: !wide && available < 415 }"
+                :class="{ tiny: compactTabs }"
                 >{{ t.title
                 }}<span v-if="'count' in t && (wide || available > 415)" class="text-xs">{{
                   t.count
@@ -348,6 +350,7 @@ function clear(reset = false) {
           </button>
         </div>
       </Teleport>
+      <div :id="compactTabsId" class="contents" />
       <div class="grid min-h-0 flex-1" :class="{ split: wide }">
         <div class="flex flex-col min-w-0 min-h-0" v-show="selected !== 'needs'">
           <div :id="tabsId" class="contents" />
@@ -486,7 +489,7 @@ function clear(reset = false) {
           :is="wide ? 'section' : TabsContent"
           value="needs"
           :aria-label="labels['barter.missingMaterials']"
-          class="needs flex flex-col min-h-0 min-w-0"
+          class="needs flex flex-col min-h-0 min-w-0 @container/needs"
         >
           <Teleport defer :to="'#' + toolsId" :disabled="!wide">
             <div class="flex items-center min-w-0 gap-2" :class="wide ? 'flex-1' : 'px-2 pt-2'">
@@ -536,12 +539,11 @@ function clear(reset = false) {
               </ToggleGroupRoot>
             </div>
           </Teleport>
-          <div class="ui-row flex-wrap px-2.5 py-1 gap-y-1 ctl-row">
+          <div class="grid grid-cols-3 gap-1 px-2 py-1 ctl-row text-3.25 @min-[31rem]/needs:(flex gap-2 px-2.5)">
             <label
               v-for="s in switches"
               :key="s.key"
-              class="flex items-center gap-1 cursor-pointer whitespace-nowrap"
-              :class="{ 'ml-auto': s.key === 'ready' }"
+              class="flex items-center min-w-0 gap-1 cursor-pointer @min-[31rem]/needs:last:ml-auto"
             >
               <SwitchRoot
                 v-model="s.checked.value"
@@ -549,7 +551,8 @@ function clear(reset = false) {
                 :aria-label="labels[s.label]"
                 class="ctl-switch-medium"
                 ><SwitchThumb class="ctl-thumb" /></SwitchRoot
-              >{{ labels[s.label] }}
+              >
+              <AutoFitText :text="labels[s.label]" class="leading-tight" />
             </label>
           </div>
           <div v-if="pending" role="status" class="flex items-center p-2 gap-2 text-sm bg-raised">

@@ -275,7 +275,7 @@ export function widgetText(locale: Lang) {
   return {
     notice: l['common.notifications'],
     rank: l['settings.overlay.meter'],
-    workshop: l['settings.overlay.altering'],
+    workshop: l['common.processing'],
     map: l['settings.overlay.minimap'],
     general: settingsText(locale).general,
     enabled: t('啟用', 'Enable', '有効にする'),
@@ -298,7 +298,7 @@ export function widgetText(locale: Lang) {
     chests: t('寶箱', 'Chests', '宝箱'),
     orbs: t('小珠子', 'Orbs', '小さな玉'),
     hideInBackground: t('遊戲背景執行時隱藏', 'Hide when the game is in the background', 'ゲームがバックグラウンドのときに非表示'),
-    fps: t('小工具更新率', 'Widget refresh rate', 'ウィジェット更新頻度'),
+    fps: t('浮窗更新率', 'Overlay refresh rate', 'オーバーレイ更新頻度'),
   }
 }
 

@@ -140,44 +140,87 @@ const { numberValue, step, error } = settingsNumbers(props)
           >{{ error(rule.lead) }}</small
         >
       </span>
-      <div v-if="rule.lead" class="flex items-center gap-1">
-        <span class="text-chip text-xs">{{ t.ahead }}</span>
-        <NumberFieldRoot
-          :id="'cfg-' + rule.lead"
-          :model-value="numberValue(rule.lead)"
-          :min="bounds[rule.lead][0]"
-          :max="bounds[rule.lead][1]"
-          :format-options="{ useGrouping: false, maximumFractionDigits: 0 }"
-          :locale="locale"
-          allow-invalid
-          disable-wheel-change
-          :disabled="!draft.enabled(rule.lead)"
-          class="ctl-number-field"
-          :class="{ 'border-bad': draft.errors[rule.lead] }"
-          @update:model-value="step(rule.lead!, $event)"
-        >
-          <NumberFieldDecrement
-            class="ctl-step border-r border-line-strong rounded-l-lg"
-            :aria-label="text(locale, 'barter.decrease', { name: l[rule.name] })"
-            >−</NumberFieldDecrement
+      <div v-if="rule.lead || rule.key === 'channels6'" class="timing flex items-center gap-1">
+        <template v-if="rule.lead">
+          <span class="text-chip text-xs">{{ t.ahead }}</span>
+          <NumberFieldRoot
+            :id="'cfg-' + rule.lead"
+            :model-value="numberValue(rule.lead)"
+            :min="bounds[rule.lead][0]"
+            :max="bounds[rule.lead][1]"
+            :format-options="{ useGrouping: false, maximumFractionDigits: 0 }"
+            :locale="locale"
+            allow-invalid
+            disable-wheel-change
+            :disabled="!draft.enabled(rule.lead)"
+            class="ctl-number-field"
+            :class="{ 'border-bad': draft.errors[rule.lead] }"
+            @update:model-value="step(rule.lead!, $event)"
           >
-          <NumberFieldInput
-            class="ctl-number-unit"
-            :data-testid="rule.lead"
-            :aria-label="text(locale, 'settings.notify.minutesAhead', { name: l[rule.name] })"
-            :aria-invalid="!!draft.errors[rule.lead]"
-            :aria-describedby="draft.errors[rule.lead] ? 'err-' + rule.lead : undefined"
-            @input.capture="draft.input(rule.lead!, ($event.target as HTMLInputElement).value)"
-            @blur.capture="draft.check(rule.lead!)"
-            v-on="numberKeys(rule.lead!, draft.check)"
-          />
-          <span class="text-xs pr-1" aria-hidden="true">{{ l['settings.notify.unitMinutes'] }}</span>
-          <NumberFieldIncrement
-            class="ctl-step border-l border-line-strong rounded-r-lg"
-            :aria-label="text(locale, 'barter.increase', { name: l[rule.name] })"
-            >＋</NumberFieldIncrement
+            <NumberFieldDecrement
+              class="ctl-step border-r border-line-strong rounded-l-lg"
+              :aria-label="text(locale, 'barter.decrease', { name: l[rule.name] })"
+              >−</NumberFieldDecrement
+            >
+            <NumberFieldInput
+              class="ctl-number-unit"
+              :data-testid="rule.lead"
+              :aria-label="text(locale, 'settings.notify.minutesAhead', { name: l[rule.name] })"
+              :aria-invalid="!!draft.errors[rule.lead]"
+              :aria-describedby="draft.errors[rule.lead] ? 'err-' + rule.lead : undefined"
+              @input.capture="draft.input(rule.lead!, ($event.target as HTMLInputElement).value)"
+              @blur.capture="draft.check(rule.lead!)"
+              v-on="numberKeys(rule.lead!, draft.check)"
+            />
+            <span class="text-xs pr-1" aria-hidden="true">{{ l['settings.notify.unitMinutes'] }}</span>
+            <NumberFieldIncrement
+              class="ctl-step border-l border-line-strong rounded-r-lg"
+              :aria-label="text(locale, 'barter.increase', { name: l[rule.name] })"
+              >＋</NumberFieldIncrement
+            >
+          </NumberFieldRoot>
+        </template>
+        <template v-else>
+          <span class="text-chip text-xs">{{ t.summonCharacters }}</span>
+          <SelectRoot
+            multiple
+            :model-value="selected.length ? selected : ['*']"
+            :disabled="!draft.enabled('summonCharacters')"
+            @update:model-value="chooseCharacters"
           >
-        </NumberFieldRoot>
+            <SelectTrigger
+              data-testid="summon-characters"
+              class="ctl-field ctl-standard ctl-number-width gap-1 px-2 cursor-pointer disabled:opacity-50"
+              :aria-label="t.summonCharacters + ' · ' + selection"
+            >
+              <span class="truncate min-w-0 text-sm">{{ selection }}</span><UiIcon
+                class="ml-auto shrink-0"
+                name="chevron"
+                :size="14"
+              />
+            </SelectTrigger>
+            <SelectPortal>
+              <SelectContent
+                :class="menu"
+                class="min-w-[var(--reka-select-trigger-width)]"
+                position="popper"
+                :collision-padding="6"
+                :side-offset="4"
+              >
+                <SelectViewport>
+                  <SelectItem value="*" :class="option"
+                    ><SelectItemText>{{ t.summonAll }}</SelectItemText
+                    ><SelectItemIndicator><UiIcon name="check" :size="14" /></SelectItemIndicator
+                  ></SelectItem>
+                  <SelectItem v-for="c in people" :key="c.id" :value="c.id" :class="option"
+                    ><SelectItemText>{{ c.name || l['common.nameUnknown'] }}</SelectItemText
+                    ><SelectItemIndicator><UiIcon name="check" :size="14" /></SelectItemIndicator
+                  ></SelectItem>
+                </SelectViewport>
+              </SelectContent>
+            </SelectPortal>
+          </SelectRoot>
+        </template>
       </div>
       <ToggleGroupRoot
         type="multiple"
@@ -201,48 +244,6 @@ const { numberValue, step, error } = settingsNumbers(props)
           <Icon :name="channel.icon" :size="16" />
         </ToggleGroupItem>
       </ToggleGroupRoot>
-      <div v-if="rule.key === 'channels6'" class="flex items-center gap-2 flex-wrap w-full min-w-0">
-        <span class="text-sm text-chip">{{ t.summonCharacters }}</span>
-        <SelectRoot
-          multiple
-          :model-value="selected.length ? selected : ['*']"
-          :disabled="!draft.enabled('summonCharacters')"
-          @update:model-value="chooseCharacters"
-        >
-          <SelectTrigger
-            data-testid="summon-characters"
-            class="ctl-field ctl-standard gap-1 px-2 min-w-0 max-w-full flex-1 cursor-pointer disabled:opacity-50"
-            :aria-label="t.summonCharacters + ' · ' + selection"
-          >
-            <span class="truncate min-w-0 text-sm">{{ selection }}</span><UiIcon
-              class="ml-auto shrink-0"
-              name="chevron"
-              :size="14"
-            />
-          </SelectTrigger>
-          <SelectPortal>
-            <SelectContent
-              :class="menu"
-              class="min-w-[var(--reka-select-trigger-width)]"
-              position="popper"
-              :collision-padding="6"
-              :side-offset="4"
-            >
-              <SelectViewport>
-                <SelectItem value="*" :class="option"
-                  ><SelectItemText>{{ t.summonAll }}</SelectItemText
-                  ><SelectItemIndicator><UiIcon name="check" :size="14" /></SelectItemIndicator
-                ></SelectItem>
-                <SelectItem v-for="c in people" :key="c.id" :value="c.id" :class="option"
-                  ><SelectItemText>{{ c.name || l['common.nameUnknown'] }}</SelectItemText
-                  ><SelectItemIndicator><UiIcon name="check" :size="14" /></SelectItemIndicator
-                ></SelectItem>
-              </SelectViewport>
-            </SelectContent>
-          </SelectPortal>
-        </SelectRoot>
-        <small class="basis-full text-xs text-muted">{{ t.summonHint }}</small>
-      </div>
     </div>
   </div>
 </template>
@@ -253,6 +254,10 @@ const { numberValue, step, error } = settingsNumbers(props)
 @container (max-width: 31rem) {
   .event {
     flex-basis: 100%;
+  }
+  .timing {
+    flex: 1 0 min(100%, 15rem);
+    justify-content: flex-end;
   }
 }
 </style>

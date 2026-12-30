@@ -372,7 +372,7 @@ onMounted(async () => {
         <div class="h-full min-h-0 flex flex-col relative">
           <main class="flex-1 min-h-0 overflow-auto" :inert="waiting">
             <RouterView v-slot="{ Component }">
-              <component :is="Component" :key="route.name === 'guild-chat' ? account.generation : undefined" v-bind="(route.name === 'quests' || route.name === 'progress') ? { phone } : {}" />
+              <component :is="Component" :key="route.name === 'guild-chat' ? account.generation : undefined" v-bind="(route.name === 'quests' || route.name === 'progress' || route.name === 'altering') ? { phone } : {}" />
             </RouterView>
           </main>
           <div
