@@ -6,7 +6,7 @@ import { AvatarRoot, AvatarImage, AvatarFallback } from 'reka-ui'
 import { TABLES, type Lang } from '@/lib/localeText'
 import type { Facility, WidgetConfig } from './widgets'
 
-const props = defineProps<{ facilities: Facility[]; locale: Lang; config?: WidgetConfig; elapsed: number }>()
+const props = defineProps<{ facilities: Facility[]; locale: Lang; config?: WidgetConfig; phone?: boolean; elapsed: number }>()
 const l = computed(() => TABLES[props.locale])
 const max = computed(() => Math.max(1, ...props.facilities.map((f) => Math.max(f.capacity ?? 0, f.works.length))))
 const groups = computed(() => {
@@ -31,7 +31,7 @@ function percent(job: Facility['works'][number]) {
   <div
     v-if="groups.length"
     class="grid tabular-nums"
-    :class="config ? 'widget' : 'tracking min-h-full'"
+    :class="config ? 'widget' : phone ? 'tracking phone' : 'tracking min-h-full'"
     :style="{
       '--columns': config?.compact ? 1 : config?.columns,
       '--slots': config?.compact ? Math.min(config.perRow, groups[0]!.slots.length) : config ? Math.min(4, max) : max,
@@ -47,7 +47,7 @@ function percent(job: Facility['works'][number]) {
     >
       <div
         v-if="!config?.compact"
-        class="flex flex-col items-center text-center"
+        class="station flex flex-col items-center text-center"
         :class="config ? 'absolute left-0.5 top-0.5 z-1' : 'min-w-17 shrink-0'"
       >
         <AvatarRoot
@@ -72,7 +72,7 @@ function percent(job: Facility['works'][number]) {
           <p v-if="facility.capacity === undefined" class="text-xs text-muted">{{ l['altering.unknownSlots'] }}</p>
         </template>
       </div>
-      <ol class="slots grid flex-1 min-w-0">
+      <ol class="slots grid flex-1 min-w-0" :style="phone ? { '--count': Math.max(1, slots.length) } : undefined">
         <li
           v-for="({ facility: f, job }, i) in slots"
           :key="i"
@@ -175,6 +175,93 @@ function percent(job: Facility['works'][number]) {
 .tracking .slots {
   /* Reserve space for DD:HH:MM:SS before adding another column. */
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 4.125rem), 1fr));
+}
+.tracking.phone {
+  @apply h-full grid-cols-2 auto-rows-fr;
+}
+.tracking.phone .facility {
+  @apply min-h-0 flex-col justify-center py-0;
+  container-type: size;
+}
+.phone .station {
+  @apply w-full min-w-0;
+}
+.phone .station .symbol {
+  @apply mb-0 shrink-0;
+}
+.phone .station p {
+  @apply leading-tight;
+}
+.tracking.phone .slots {
+  @apply w-full min-h-0;
+}
+.phone .slots li {
+  @apply min-h-0;
+  container-type: inline-size;
+}
+.phone .slots li > span {
+  font-size: min(0.75rem, 24cqw);
+  line-height: 1.15;
+}
+@media (orientation: portrait) {
+  .tracking.phone {
+    @apply grid-cols-6;
+  }
+  .tracking.phone .facility {
+    @apply px-0.5 gap-0;
+  }
+  .phone .station {
+    @apply justify-center gap-0.5 border-b border-line;
+    min-height: 4.375rem;
+  }
+  .phone .station .symbol {
+    width: min(50cqw, 1.625rem);
+    height: min(50cqw, 1.625rem);
+  }
+  .phone .station h3 {
+    font-size: min(0.875rem, 24cqw);
+    line-height: 1.35;
+  }
+  .phone .station p,
+  .phone .slots li > span {
+    font-size: min(0.75rem, 23cqw);
+  }
+  .tracking.phone .slots {
+    @apply grid-cols-1 auto-rows-fr gap-0;
+  }
+  .phone .slots li {
+    container-type: size;
+  }
+  .phone .disc {
+    width: min(97%, 100cqh - 1.15rem);
+  }
+}
+@media (orientation: landscape) {
+  .tracking.phone .facility {
+    @apply gap-0.5 px-1;
+  }
+  .phone .station {
+    @apply flex-row gap-1 px-1;
+  }
+  .phone .station .symbol {
+    @apply size-5;
+  }
+  .phone .station h3 {
+    @apply text-xs leading-tight;
+  }
+  .phone .station p {
+    @apply whitespace-nowrap;
+  }
+  .phone .station p:first-of-type {
+    @apply ml-auto;
+  }
+  .tracking.phone .slots {
+    @apply flex-none gap-px;
+    grid-template-columns: repeat(var(--count), minmax(0, 1fr));
+  }
+  .phone .disc {
+    width: min(100%, 100cqh - 2.625rem);
+  }
 }
 .widget {
   /* Trim the outside edge once, regardless of the number of facilities. */

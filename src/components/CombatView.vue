@@ -137,7 +137,7 @@ const lowerMin = computed(() => {
               ><Icon name="analysis" :size="15" />{{ t('analysis.trend') }}</TabsTrigger
             >
             <TabsTrigger value="hits" class="ctl-tab px-2"
-              ><Icon name="meter" :size="15" />{{ t('analysis.hitsTab') }}</TabsTrigger
+              ><Icon name="meter" :size="15" />{{ t('analysis.hitDetails') }}</TabsTrigger
             >
           </TabsList>
           <div class="flex flex-1 items-center justify-end gap-1 min-w-30 pr-1">
@@ -224,7 +224,7 @@ const lowerMin = computed(() => {
             :fight="fight"
             :clear-skill="() => (skill = null)"
           >
-            <p class="p-3 text-sm">{{ who.name }} · {{ skill?.name ?? t('analysis.hitsTab') }}</p>
+            <p class="p-3 text-sm">{{ who.name }} · {{ skill?.name ?? t('analysis.hitDetails') }}</p>
           </slot>
         </TabsContent>
       </section>

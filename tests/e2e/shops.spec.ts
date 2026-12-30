@@ -2,7 +2,7 @@ import { expect, open, go, test, failCommands, fits } from './lib'
 import type { Page } from '@playwright/test'
 
 async function needs(page: Page) {
-  const tab = page.getByRole('tab', { name: /缺料清單/ })
+  const tab = page.getByRole('tab', { name: /缺料總覽/ })
   if (await tab.isVisible()) await tab.click()
 }
 
@@ -42,7 +42,7 @@ test('discard leaves no custom goal, saved quantity changes and fixed boxes cont
   const dialog = page.getByRole('dialog', { name: '修改追蹤' })
   for (const value of [0, 60, 72]) {
     await by('edit-tracking').click()
-    await dialog.getByRole('tab', { name: /物品清單/ }).click()
+    await dialog.getByRole('tab', { name: /物品需求/ }).click()
     const amount = dialog.getByRole('spinbutton', { name: '鐵錠 目標件數' })
     await amount.fill(String(value || 60))
     await amount.press('Tab')
@@ -75,10 +75,10 @@ test('switching editor categories with an unsaved stepper requires a choice', as
   await quantity.fill('1')
   await quantity.press('ArrowUp')
   await expect(quantity).toHaveValue('2')
-  await dialog.getByRole('tab', { name: /物品清單/ }).click()
+  await dialog.getByRole('tab', { name: /物品需求/ }).click()
   await page.getByRole('button', { name: '繼續編輯' }).click()
   await expect(quantity).toHaveValue('2')
-  await dialog.getByRole('tab', { name: /物品清單/ }).click()
+  await dialog.getByRole('tab', { name: /物品需求/ }).click()
   await page.getByRole('button', { name: '捨棄變更' }).click()
   await expect(dialog.getByRole('spinbutton', { name: '鐵錠 目標件數' })).toBeVisible()
   await dialog.getByRole('button', { name: '取消' }).click()

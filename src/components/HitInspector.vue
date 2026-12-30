@@ -46,9 +46,9 @@ const copy = computed(
   () =>
     ({
       'zh-TW': {
-        damage: '傷害明細',
-        target: '目標身上',
-        actor: '自己身上',
+        damage: '傷害組成',
+        target: '目標效果',
+        actor: '自身效果',
         mine: '本人施放',
         others: '其他來源',
         time: '已生效',
@@ -57,9 +57,9 @@ const copy = computed(
         count: '共',
       },
       en: {
-        damage: 'Damage',
-        target: 'Target',
-        actor: 'Self',
+        damage: 'Damage breakdown',
+        target: 'Target effects',
+        actor: 'Self effects',
         mine: 'Mine',
         others: 'Other sources',
         time: 'Active',
@@ -68,9 +68,9 @@ const copy = computed(
         count: 'of',
       },
       ja: {
-        damage: 'ダメージ',
+        damage: 'ダメージ内訳',
         target: '対象の効果',
-        actor: '自分の効果',
+        actor: '自身の効果',
         mine: '自分が付与',
         others: '他の効果',
         time: '経過',

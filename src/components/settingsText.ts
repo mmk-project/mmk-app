@@ -43,16 +43,11 @@ export function settingsText(locale: Lang) {
     notificationSettings: t('通知設定', 'Notification settings', '通知設定'),
     summonCharacters: t('生效角色', 'Characters', '対象キャラクター'),
     summonAll: t('不限角色', 'Any character', '制限なし'),
-    summonHint: t(
-      '僅在目前登入的角色還有可領獎次數時通知。',
-      'Only while the signed-in character has rewards left.',
-      'ログイン中のキャラクターに報酬の受取回数が残っている場合のみ通知します。',
-    ),
     summonCount: (n: number) => t(`已選 ${n} 位`, `${n} selected`, `${n}人を選択中`),
     range: t('起訖時間', 'Time range', '時間帯'),
     ahead: t('提前', 'Ahead', '事前'),
     to: t('至', 'to', '～'),
-    widget: t('小工具', 'Widget', 'ウィジェット'),
+    widget: t('遊戲浮窗', 'Game overlays', 'オーバーレイ'),
     incomplete: t('請填妥開始和結束時間。', 'Complete both times.', '開始時刻と終了時刻を入力してください。'),
     trialHint: t(
       '使用通知細項中已選的所有管道。',

@@ -16,7 +16,7 @@ for (const id of [BOSS, BOSS2, CALC, EFFECTS]) {
       'title',
       source.summary.total.toLocaleString('en-US'),
     )
-    await page.getByRole('tab', { name: '逐擊分析' }).click()
+    await page.getByRole('tab', { name: '逐擊明細' }).click()
     await expect(by('total')).toHaveText(max.amount.toLocaleString('en-US'))
     await expect(by('hit-detail')).toHaveAttribute('data-seq', String(max.seq))
     if (max.calc) await expect(by('actual').first()).toHaveText(max.amount.toLocaleString('en-US'))

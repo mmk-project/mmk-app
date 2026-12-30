@@ -8,6 +8,7 @@ import { when } from '@/lib/format'
 import { useNamesStore } from '@/stores/names'
 import { useProgressStore } from '@/stores/progress'
 
+defineProps<{ phone: boolean }>()
 const store = useProgressStore()
 const names = useNamesStore()
 onMounted(() => void store.load())
@@ -21,5 +22,5 @@ const work = computed(() => workBoard(store.progress, names.names, names.iconsRe
     <strong>{{ t('common.processing') }}</strong>
     <time v-if="work.updated" class="text-xs text-muted">{{ when(work.updated) }}</time>
   </Teleport>
-  <WorkSlots :facilities="work.facilities" :elapsed="work.elapsed" :locale="lang" />
+  <WorkSlots :phone="phone" :facilities="work.facilities" :elapsed="work.elapsed" :locale="lang" />
 </template>
