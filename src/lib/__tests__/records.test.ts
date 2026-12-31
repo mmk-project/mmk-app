@@ -48,7 +48,7 @@ const names = {
 }
 
 describe('raidRows', () => {
-  it('shows each rewarded difficulty once and ignores historical clears', () => {
+  it('colors each rewarded difficulty once in reward order and ignores historical clears', () => {
     const r = records({
       raidGroups: [
         { key: 1, extraRewards: 1, extraRewardIncrements: 0 },
@@ -56,15 +56,38 @@ describe('raidRows', () => {
       ],
       updated: 110,
       raids: [
+        { key: 12, clears: 2, rewardsTaken: 1 },
         { key: 11, clears: 4, rewardsTaken: 2 },
         { key: 13, clears: 1, rewardsTaken: 1 },
-        { key: 12, clears: 2, rewardsTaken: 1 },
         { key: 21, clears: 1, rewardsTaken: 0 },
       ],
     })
     expect(raidRows(r, names, 0)).toEqual([
       { key: 2, name: '乙', difficulties: [], icon: '' },
-      { key: 1, name: '甲', difficulties: ['難度甲', '難度乙'], icon: '' },
+      {
+        key: 1,
+        name: '甲',
+        difficulties: [
+          { name: '難度乙', color: '#cc9933' },
+          { name: '難度甲', color: '#336699' },
+        ],
+        icon: '',
+      },
+    ])
+  })
+
+  it('keeps rewarded names without a matching or valid game color', () => {
+    const r = records({
+      raidGroups: [{ key: 1, extraRewards: 0, extraRewardIncrements: 0 }],
+      raids: [
+        { key: 11, clears: 1, rewardsTaken: 1 },
+        { key: 12, clears: 1, rewardsTaken: 1 },
+      ],
+    })
+    const abyssDifficulties = { 2: { name: '難度乙', color: 'transparent' } }
+    expect(raidRows(r, { ...names, abyssDifficulties }, 0)[0]?.difficulties).toEqual([
+      { name: '難度甲', color: '' },
+      { name: '難度乙', color: '' },
     ])
   })
 
@@ -81,7 +104,7 @@ describe('raidRows', () => {
         { start: 200, end: 300, groups: [1] },
       ],
     }
-    expect(raidRows(r, rotations, 199)[0]?.difficulties).toEqual(['難度甲'])
+    expect(raidRows(r, rotations, 199)[0]?.difficulties).toEqual([{ name: '難度甲', color: '#336699' }])
     expect(raidRows(r, rotations, 199, true)[0]?.difficulties).toEqual([])
     expect(raidRows(r, rotations, 200)[0]?.difficulties).toEqual([])
   })

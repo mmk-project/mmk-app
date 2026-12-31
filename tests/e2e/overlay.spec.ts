@@ -127,7 +127,8 @@ test('pinning saves the anchor immediately and leaves the pending widget switch 
   const writes = () => page.evaluate(() => Reflect.get(window, 'writeCount')())
   const initial = await overlay(page)
   await by('position').click()
-  await expect(by('cancel-placement')).toBeVisible()
+  await expect(by('close-settings')).toBeVisible()
+  await expect(by('apply')).toBeEnabled()
   await page.waitForFunction(() => !!Reflect.get(window, 'editKey'))
   const pinned = { relX: 0.18, relY: 0.24, right: false, bottom: false, refH: 900, pinned: true }
   await page.evaluate(
@@ -153,7 +154,7 @@ test('pinning saves the anchor immediately and leaves the pending widget switch 
   await page.evaluate(() => Reflect.deleteProperty(window, 'previewFrame'))
   await by('position').click()
   await expect.poll(() => page.evaluate(() => Reflect.get(window, 'previewFrame'))).toMatchObject(pinned)
-  await by('cancel-placement').click()
+  await by('close-settings').click()
   expect(await writes()).toBe(2)
 })
 

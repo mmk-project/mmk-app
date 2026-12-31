@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import ChoiceSegments from './ChoiceSegments.vue'
 import InfoTip from './InfoTip.vue'
 import { countdown } from '@/lib/format'
 import { computed, ref, watch } from 'vue'
-import { ToggleGroupRoot, ToggleGroupItem, AvatarRoot, AvatarImage, AvatarFallback } from 'reka-ui'
+import { AvatarRoot, AvatarImage, AvatarFallback } from 'reka-ui'
 import UiIcon from './UiIcon.vue'
 import { lang, t } from '@/lib/i18n'
 import type { TargetSnapshotView, CombatEffect } from './combat'
@@ -69,13 +70,13 @@ const shown = computed(() =>
       (a.left ?? Infinity) - (b.left ?? Infinity),
   ),
 )
-function info(e: CombatEffect) {
+function info(e: CombatEffect, includeTime = false) {
   return [
     e.name,
     e.negative ? labels.value.debuff : labels.value.buff,
     e.mine && labels.value.mine,
     e.stacks > 1 && t('analysis.stacksN', { n: e.stacks }),
-    e.left === null ? labels.value.unknown : countdown(e.left, 'compact'),
+    e.left === null ? labels.value.unknown : includeTime && countdown(e.left, 'compact'),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -119,26 +120,15 @@ watch([() => props.target?.id, () => props.target?.instance], () => {
           >{{ labels.debuff }} {{ negative }}</span
         >
       </div>
-      <ToggleGroupRoot
+      <ChoiceSegments
         v-if="effects.length"
-        type="single"
-        class="ctl-segments ctl-compact m-1 shrink-0"
+        v-model="mode"
+        compact
+        class="m-1 shrink-0"
         :aria-label="labels.effects"
-        :model-value="mode"
-        @update:model-value="
-          (value) => {
-            if (typeof value === 'string' && value) mode = value
-          }
-        "
-      >
-        <ToggleGroupItem
-          v-for="f in filters"
-          :key="f.id"
-          :value="f.id"
-          class="ctl-segment px-0.5 flex-auto text-xs whitespace-nowrap"
-          >{{ f.label }} {{ f.list.length }}</ToggleGroupItem
-        >
-      </ToggleGroupRoot>
+        :choices="filters.map((f) => ({ value: f.id, text: f.label + ' ' + f.list.length }))"
+        item-class="px-0.5 flex-auto text-xs whitespace-nowrap"
+      />
       <p v-if="!shown.length" class="text-center text-muted p-2">{{ labels.empty }}</p>
       <div
         v-else
@@ -148,18 +138,25 @@ watch([() => props.target?.id, () => props.target?.instance], () => {
         <InfoTip
           v-for="e in shown"
           :key="e.instance"
+          v-memo="[target.id, target.instance, mode, lang, e.name, e.image, e.mine, e.negative, e.stacks, e.left, e.remainingRatio]"
           :text="info(e)"
-          class="ctl-focus inline-flex flex-col items-center gap-0.5 rounded cursor-help"
+          class="ctl-focus inline-flex rounded cursor-help"
           data-testid="effect"
-          :aria-label="info(e)"
+          :aria-label="info(e, true)"
         >
           <span class="relative ctl-icon-compact rounded bg-raised">
             <AvatarRoot
-              class="grid place-items-center size-full border rounded"
+              class="relative grid grid-cols-1 grid-rows-1 place-items-center size-full border rounded overflow-hidden"
               :class="[e.negative ? 'border-bad' : 'border-line-strong', { 'border-2 border-accent': e.mine }]"
             >
               <AvatarImage v-if="e.image" :src="e.image" :alt="e.name" class="size-full object-contain" />
               <AvatarFallback as-child><UiIcon name="target" class="!size-75% text-muted" /></AvatarFallback>
+              <span
+                v-if="e.remainingRatio > 0"
+                aria-hidden="true"
+                class="absolute inset-x-0 bottom-0 bg-black/50 pointer-events-none"
+                :style="{ height: e.remainingRatio * 100 + '%' }"
+              />
             </AvatarRoot>
             <i
               v-if="e.mine"
@@ -167,15 +164,22 @@ watch([() => props.target?.id, () => props.target?.instance], () => {
             />
             <b
               v-if="e.stacks > 1"
-              class="absolute -top-1 right-0 bg-[var(--colors-primary)] rounded-sm text-on-accent text-2.5 leading-none"
+              class="effect-stacks absolute bottom-0.5 right-0.5 text-white text-2.5 leading-none"
               >{{ e.stacks }}</b
             >
           </span>
-          <span v-if="e.left != null" class="text-2.5 leading-tight tabular-nums whitespace-nowrap text-chip">{{
-            countdown(e.left, 'compact')
-          }}</span>
         </InfoTip>
       </div>
     </template>
   </aside>
 </template>
+<style scoped>
+.effect-stacks {
+  text-shadow:
+    0 0 2px var(--colors-bg),
+    0 0 1px var(--colors-bg);
+}
+[data-theme='warm'] .effect-stacks {
+  @apply text-strong;
+}
+</style>

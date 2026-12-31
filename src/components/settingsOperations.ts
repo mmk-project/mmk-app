@@ -1,4 +1,5 @@
 import { reactive, shallowReactive } from 'vue'
+import type { ScannedLink } from '@/lib/scanLink'
 import {
   api,
   readOnly,
@@ -58,6 +59,7 @@ export type CommandState = {
 export interface SettingsOperations {
   recovery: Partial<Record<Target, Recovery>>
   refreshPush?: () => Promise<void>
+  recoverConnection?: (link: ScannedLink) => Promise<boolean>
   results?: Partial<Record<Target, SettingsReply>>
   devices?: DeviceInfo[]
   devicePending?: Partial<Record<Target, boolean>>
@@ -219,10 +221,16 @@ export function hostSettings(app: Application, display: Display, update?: Return
     }
   }
 
+  // Restarting before settings recovery can discard applied but unsaved changes.
+  function updateLocked() {
+    return !results.local || results.local.trusted === false || !!recovery.local
+  }
+
   async function run(kind: Command, replay: Replay | null): Promise<Outcome> {
     if (!local()) return 'failed'
     if (busy.has(kind) || commands.unknown[kind]) return 'unknown'
-    if (kind === 'update' && (!update || update.reopen || update.installing || !update.latest)) return 'failed'
+    if (kind === 'update' && (updateLocked() || !update || update.reopen || update.installing || !update.latest))
+      return 'failed'
     const version = receipts[kind]?.next
     if (!version) return 'failed'
     const ticket = { id: operationId(), version }
@@ -386,5 +394,7 @@ export function hostSettings(app: Application, display: Display, update?: Return
     checkUpdate,
     openFolder,
   } satisfies SettingsOperations
-  return { settings, refresh, operations, testNic }
+  // Access can be revoked after dispatch, before the dialog records a recovery entry.
+  const hasPendingHostSettings = () => target === 'host' && !!(original || recovery.host)
+  return { settings, refresh, updateLocked, operations, testNic, hasPendingHostSettings }
 }

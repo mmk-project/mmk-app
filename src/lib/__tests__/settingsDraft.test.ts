@@ -18,6 +18,26 @@ const settings = () => ({
 })
 
 describe('settings drafts', () => {
+  it.each(['local', 'host'] as const)('places %s test notifications in Advanced and delivery in Notifications', (target) => {
+    const caps = { manage: true, push: 'unknown' as const, awake: false, capturing: true }
+    const notify = settingsGroups('notify', target, 'zh-TW', caps, true)
+    expect(notify.flatMap((group) => group.rows.map((row) => row.key))).toEqual(['notice', 'quiet', 'range', 'channels'])
+    for (const canTrial of [true, false]) {
+      const advanced = settingsGroups('dev', target, 'zh-TW', caps, true, canTrial)
+      expect(advanced.find((group) => group.title === '通知')).toMatchObject({
+        icon: 'bell',
+        rows: [
+          {
+            kind: 'action',
+            key: 'trial',
+            disabled: !canTrial,
+            hint: canTrial ? '使用通知細項中已選的所有管道。' : '請先選擇通知管道。',
+          },
+        ],
+      })
+    }
+  })
+
   it('keeps hourly eligibility separate from channels and other reminders', () => {
     const caps = { manage: true, push: 'unknown' as const, awake: false, capturing: true }
     for (const target of ['local', 'host'] as const) {
@@ -42,6 +62,44 @@ describe('settings drafts', () => {
     viewer.set('pops', true)
     expect(viewer.enabled('summonCircle')).toBe(true)
     expect(configPatch({ summonCharacters: '' }, [])).toEqual({ notify: { summonCharacters: [] } })
+  })
+  it.each(['local', 'host'] as const)('keeps summon hours in the %s draft and applies midnight', (target) => {
+    const draft = createDraft(target, settings())
+    const hours = { summonFirstHour: 23, summonLastHour: 0 }
+    expect(draft.value).toMatchObject({ summonFirstHour: 8, summonLastHour: 22 })
+    draft.set('summonFirstHour', 23)
+    draft.set('summonLastHour', 0)
+    expect(draft.count).toBe(2)
+    for (const key of ['summonFirstHour', 'summonLastHour'] as const) {
+      draft.set('channels6', 0)
+      expect(draft.enabled(key)).toBe(false)
+      draft.set(key, 11)
+      draft.set('channels6', 3)
+      draft.set('notice', false)
+      expect(draft.enabled(key)).toBe(false)
+      draft.set(key, 12)
+      draft.set('notice', true)
+      expect(draft.enabled(key)).toBe(true)
+    }
+    expect(draft.batch()).toEqual({ target, changes: hours })
+    expect(configPatch(draft.batch()!.changes, [])).toEqual({ notify: hours })
+    draft.accept()
+    expect(draft.count).toBe(0)
+    const saved = { ...DEFAULT_CONFIG, notify: { ...DEFAULT_CONFIG.notify, ...hours } }
+    const reopened = createDraft(target, settingsValues(saved, DEFAULT_PREFS))
+    expect(reopened.value).toMatchObject(hours)
+    reopened.set('summonFirstHour', 0)
+    expect(configPatch(reopened.batch()!.changes, [])).toEqual({ notify: { summonFirstHour: 0 } })
+    reopened.set('summonFirstHour', 23)
+    expect(reopened.count).toBe(0)
+  })
+  it('keeps host summon hours out of viewer preferences', () => {
+    const viewer = createDraft('viewer', settings())
+    for (const key of ['summonFirstHour', 'summonLastHour'] as const) {
+      expect(viewer.enabled(key)).toBe(false)
+      viewer.set(key, 0)
+    }
+    expect(viewer.batch()).toEqual({ target: 'viewer', changes: {} })
   })
   it.each(['local', 'host', 'viewer'] as const)('groups display preferences under System for %s', (target) => {
     const caps = { manage: target !== 'viewer', push: 'unknown' as const, awake: true, capturing: true }

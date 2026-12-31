@@ -45,6 +45,8 @@ const preferences = ['showPets', 'foldPets', 'hideSmall', 'smooth', 'units', 'hi
 const server = [
   'notice',
   'summonCharacters',
+  'summonFirstHour',
+  'summonLastHour',
   'quiet',
   'from',
   'to',
@@ -129,7 +131,8 @@ export function createDraft(target: Target, source: Settings) {
   const range = reactive<{ partial?: { start?: string; end?: string } }>({})
   function enabled(key: Key) {
     if (!keys.includes(key)) return false
-    if (key === 'summonCharacters') return !!value.notice && !!value.channels6
+    if (key === 'summonCharacters' || key === 'summonFirstHour' || key === 'summonLastHour')
+      return !!value.notice && !!value.channels6
     if (key === 'quiet' || deliveries.some((r) => r.key === key)) return !!value.notice
     if (key === 'from' || key === 'to') return !!value.notice && !!value.quiet
     const rule = deliveries.find((r) => r.lead === key)
@@ -295,6 +298,8 @@ export function settingsValues(c: Config, p: Prefs): Settings {
     limit: c.captureLimitBy === 'days' ? 'age' : 'count',
     notice: n.enabled,
     summonCharacters: [...n.summonCharacters].sort().join(','),
+    summonFirstHour: n.summonFirstHour,
+    summonLastHour: n.summonLastHour,
     quiet: n.quiet.on,
     from: time(n.quiet.from),
     to: time(n.quiet.to),
@@ -350,6 +355,8 @@ export function configPatch(v: Partial<Settings>, devices: DeviceInfo[]): Partia
   const n: Record<string, unknown> = {}
   if (v.notice !== undefined) n.enabled = v.notice
   if (v.summonCharacters !== undefined) n.summonCharacters = String(v.summonCharacters).split(',').filter(Boolean)
+  if (v.summonFirstHour !== undefined) n.summonFirstHour = v.summonFirstHour
+  if (v.summonLastHour !== undefined) n.summonLastHour = v.summonLastHour
   const quiet: Record<string, unknown> = {}
   if (v.quiet !== undefined) quiet.on = v.quiet
   if (v.from !== undefined) quiet.from = minutes(v.from)

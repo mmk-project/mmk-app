@@ -45,7 +45,7 @@ vi.stubGlobal(
     requests.push({ url, key: init?.headers?.['x-mmk-key'] })
     const cmd = url.replace('/api/', '')
     asked.push(cmd)
-    return { ok: true, json: async () => answers[cmd] ?? null, text: async () => '' }
+    return { status: cmd === 'session' ? 204 : 200, ok: true, json: async () => answers[cmd] ?? null, text: async () => '' }
   }),
 )
 
@@ -304,6 +304,7 @@ it('does not save a rejected arrival key and keeps using the last working connec
     vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }))
     const web = await createWeb()
     expect(history.replaceState).toHaveBeenCalledOnce()
+    expect(web.connection?.toast).toBeNull()
     expect(storageWrites).toHaveLength(0)
     await web.invoke('status')
     expect(requests.at(-1)).toEqual({ url: '/api/status', key: 'key' })
@@ -355,11 +356,17 @@ it('adopts a verified key in place, reconnects the event stream and re-reads the
     const roles: boolean[] = []
     await web.listen<boolean>('web-role', (v) => roles.push(v))
     const old = FakeSource.last
+    const stale = Promise.withResolvers<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(stale.promise)
+    const earlier = web.invoke('get_config')
     const { parseLink } = await import('@/lib/scanLink')
     vi.mocked(fetch)
       .mockResolvedValueOnce(Response.json(false))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
     expect(await web.switchLink!(parseLink('https://pc/#k=fresh')!,false)).toBe(true)
+    stale.resolve(new Response(null, { status: 401 }))
+    await expect(earlier).rejects.toThrow('Connection changed')
+    expect(web.connection?.issue).toBeNull()
     expect(old.readyState).toBe(FakeSource.CLOSED)
     expect(FakeSource.last).not.toBe(old)
     expect(roles).toEqual([false])
@@ -413,14 +420,146 @@ it('does not leave with an old key after a delayed HTTPS reachability check', as
   }
 })
 
+describe('viewer connection reminder', () => {
+  it('distinguishes a missing or rejected key from a valid view-only role and a forbidden command', async () => {
+    const read = vi.spyOn(localStorage, 'getItem').mockReturnValueOnce(null)
+    try {
+      expect((await createWeb()).connection?.toast).toBe('auth')
+    } finally {
+      read.mockRestore()
+    }
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }))
+    expect((await createWeb()).connection?.toast).toBe('auth')
+
+    const web = await createWeb()
+    const roles: boolean[] = []
+    await web.listen<boolean>('web-role', (role) => roles.push(role))
+    FakeSource.last.emit('web-role', false)
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 403 }))
+    await expect(web.invoke('get_config')).rejects.toBe('')
+    expect(roles).toEqual([false, false])
+    expect(web.connection?.toast).toBeNull()
+  })
+
+  it('keeps a real interrupted request visible after transport recovery until pairing or dismissal', async () => {
+    const web = await createWeb()
+    await web.listen('status', () => {})
+    const source = FakeSource.last
+    const { promise, resolve } = Promise.withResolvers<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(promise)
+    const pending = web.invoke('get_config')
+    source.emit('error')
+    expect(web.connection?.toast).toBe('changed')
+    web.connection!.dismiss()
+    source.emit('error')
+    expect(web.connection?.toast).toBeNull()
+    expect(web.connection?.issue).toBe('changed')
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(false))
+    source.emit('open')
+    await vi.waitFor(() => expect(web.connection?.issue).toBeNull())
+    resolve(new Response(null, { status: 401 }))
+    await expect(pending).rejects.toThrow('Connection changed')
+    expect(web.connection?.toast).toBe('changed')
+    await web.invoke('status')
+    expect(web.connection?.toast).toBe('changed')
+    web.connection!.dismiss()
+    source.emit('error')
+    expect(web.connection?.toast).toBeNull()
+  })
+
+  it('keeps a failed page load visible after an unrelated success on the same stream', async () => {
+    const web = await createWeb()
+    vi.mocked(fetch).mockRejectedValueOnce(new TypeError('offline'))
+    await expect(web.invoke('get_config')).rejects.toThrow('Connection changed')
+    await web.invoke('status')
+    expect(web.connection?.toast).toBe('changed')
+  })
+
+  it('keeps a late foreground failure visible even when a newer status request succeeded first', async () => {
+    const web = await createWeb()
+    const late = Promise.withResolvers<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(late.promise)
+    const initial = web.invoke('get_config')
+    await web.invoke('status')
+    late.reject(new TypeError('offline'))
+    await expect(initial).rejects.toThrow('Connection changed')
+    expect(web.connection?.toast).toBe('changed')
+    await web.invoke('status')
+    expect(web.connection?.toast).toBe('changed')
+  })
+
+  it('does not pin a superseded background catch-up after a second successful reconnect', async () => {
+    const web = await createWeb()
+    await web.listen('status', () => {})
+    const source = FakeSource.last
+    source.emit('error')
+    const late = Promise.withResolvers<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(late.promise)
+    source.emit('open')
+    source.emit('error')
+    source.emit('open')
+    await vi.waitFor(() => expect(web.connection?.issue).toBeNull())
+    late.resolve(Response.json(true))
+    await new Promise((done) => setTimeout(done))
+    expect(web.connection?.issue).toBeNull()
+  })
+
+  it.each([false, true])('escalates a delayed 401 unless a later request succeeded (success: %s)', async (ok) => {
+    const web = await createWeb()
+    const late = Promise.withResolvers<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(late.promise)
+    const first = web.invoke('status')
+    if (ok) await web.invoke('status')
+    else {
+      vi.mocked(fetch).mockRejectedValueOnce(new TypeError('offline'))
+      await expect(web.invoke('status')).rejects.toThrow('Connection changed')
+      expect(web.connection?.toast).toBe('changed')
+      web.connection!.dismiss()
+    }
+    late.resolve(new Response(null, { status: 401 }))
+    await expect(first).rejects.toThrow()
+    expect(web.connection?.toast).toBe(ok ? null : 'auth')
+  })
+
+  it('prioritizes a 401 over disconnects without another generic toast or repeat on retry', async () => {
+    const web = await createWeb()
+    await web.listen('status', () => {})
+    const source = FakeSource.last
+    source.emit('error')
+    const before = problems.value
+    const reject = () => {
+      vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }))
+      return web.invoke('status').catch(report('status', { show: true }))
+    }
+    await reject()
+    expect(web.connection?.toast).toBe('auth')
+    expect(problems.value).toBe(before)
+    web.connection!.dismiss()
+    source.emit('error')
+    await reject()
+    expect(web.connection?.issue).toBe('auth')
+    expect(web.connection?.toast).toBeNull()
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(false))
+    source.emit('open')
+    await vi.waitFor(() => expect(web.connection?.issue).toBeNull())
+    await reject()
+    expect(web.connection?.toast).toBe('auth')
+  })
+})
+
 it('isolates viewer preferences, refreshes unknown push status and only queries the original operation after reauthorization', async () => {
   const { createPinia, setActivePinia } = await import('pinia')
   const { nextTick, ref } = await import('vue')
   const { useBackend } = await import('@/lib/backend')
+  const { parseLink } = await import('@/lib/scanLink')
+  const connection = { issue: null as 'auth' | null, toast: null, dismiss: vi.fn() }
   const storageWrites: string[] = []
   const pushReads: unknown[] = []
   const subscriptionChanges: string[] = []
   const activated: string[] = []
+  const viewOnlyChecks: boolean[] = []
+  const reply = Promise.withResolvers<void>()
+  let delayApply = false
   let unknownPush = false
   let admin = false
   const requests: Record<string, unknown>[] = []
@@ -482,9 +621,14 @@ it('isolates viewer preferences, refreshes unknown push status and only queries 
   vi.doMock('@/stores/chartView', () => ({ useChartViewStore: () => ({ reset: vi.fn() }) }))
   useBackend({
     readOnly: true,
+    connection,
     icon: () => '',
     listen: async () => () => {},
     switchLink: async (link, requireAdmin) => {
+      if (link.key === 'view-only') {
+        viewOnlyChecks.push(requireAdmin)
+        return false
+      }
       expect(requireAdmin).toBe(link.key === 'recovered')
       activated.push(link.key)
       hostSubscribed = false
@@ -496,7 +640,10 @@ it('isolates viewer preferences, refreshes unknown push status and only queries 
       if (cmd === 'set_config') {
         const request = args!.request as Record<string, unknown>
         requests.push(request)
-        if (request.operation === 'apply') throw Error('lost')
+        if (request.operation === 'apply') {
+          if (!delayApply) throw Error('lost')
+          await reply.promise
+        }
         if (request.id && waiting) return { outcome: 'unknown', next: 'r1' } as never
         return { outcome: 'ok', next: 'r1' } as never
       }
@@ -588,7 +735,13 @@ it('isolates viewer preferences, refreshes unknown push status and only queries 
   owner.operations.recovery.host = { batch, draft, status: 'unknown' }
   useAppStore().admin = admin = false
   expect(await submit({ link: 'https://other.invalid/#k=external' })).toBe('failed')
-  expect(await submit({ link: 'https://pc/#k=recovered' })).toBe('ok')
+  const original = owner.operations.recovery.host
+  expect(await owner.reauthenticate(parseLink('https://other.invalid/#k=external')!)).toBe(false)
+  expect(await owner.reauthenticate(parseLink('https://pc/#k=view-only')!)).toBe(false)
+  expect(viewOnlyChecks).toEqual([true])
+  expect(owner.operations.recovery.host).toBe(original)
+  expect(requests).toHaveLength(2)
+  expect(await owner.reauthenticate(parseLink('https://pc/#k=recovered')!)).toBe(true)
   expect(requests.map((r) => r.operation)).toEqual(['query', 'apply', 'query'])
   expect(requests[2]).toEqual({ operation: 'query', id: requests[1]!.id, version: requests[1]!.version })
   expect(owner.operations.recovery.host?.status).toBe('unknown')
@@ -601,5 +754,52 @@ it('isolates viewer preferences, refreshes unknown push status and only queries 
   expect(requests[3]).toEqual(requests[2])
   expect(owner.operations.recovery.host).toBeUndefined()
   expect(activated).toEqual(['next', 'refresh', 'recovered'])
+
+  // Revocation before the reply prevents the dialog from recording a recovery entry.
+  delayApply = true
+  const writing = owner.operations.submit('apply', batch)
+  await vi.waitFor(() => expect(requests).toHaveLength(5))
+  useAppStore().admin = admin = false
+  reply.resolve()
+  expect(await writing).toBe('unknown')
+  expect(owner.operations.recovery.host).toBeUndefined()
+  const external = parseLink('https://other.invalid/#k=external')!
+  const viewOnly = parseLink('https://pc/#k=view-only')!
+  expect(await submit({ link: external.url.href })).toBe('failed')
+  expect(await submit({ link: viewOnly.url.href })).toBe('failed')
+  expect(await owner.reauthenticate(external)).toBe(false)
+  expect(await owner.reauthenticate(viewOnly)).toBe(false)
+  expect(viewOnlyChecks).toEqual([true, true, true])
+  expect(owner.operations.recovery.host).toBeUndefined()
+  expect(await owner.reauthenticate(parseLink('https://pc/#k=recovered')!)).toBe(true)
+  expect(requests[4]!.operation).toBe('apply')
+  expect(requests.slice(5)).toEqual([{ operation: 'query', id: requests[4]!.id, version: requests[4]!.version }])
+  expect(owner.operations.recovery.host).toBeUndefined()
+
+  // A push confirmation failed after the browser step. Repair access separately, then query that attempt.
+  useAppStore().admin = admin = false
+  const viewer = createDraft('viewer', owner.settings.viewer)
+  viewer.set('push', true)
+  unknownPush = true
+  const pushBatch = { target: 'viewer' as const, changes: { push: true } }
+  expect(await owner.operations.submit('apply', pushBatch)).toBe('unknown')
+  const pending = { batch: pushBatch, draft: viewer, status: 'unknown' as const }
+  owner.operations.recovery.viewer = pending
+  expect(owner.operations.recoverConnection).toBeUndefined()
+  connection.issue = 'auth'
+  await owner.refresh()
+  const writes = [...subscriptionChanges]
+  const recover = owner.operations.recoverConnection!
+  expect(await recover(parseLink('https://other.invalid/#k=external')!)).toBe(false)
+  expect(await recover(parseLink('https://pc/#k=reauth')!)).toBe(true)
+  expect(activated).toEqual(['next', 'refresh', 'recovered', 'recovered', 'reauth'])
+  expect(owner.operations.recovery.viewer).toBe(pending)
+  expect(viewer.changed('link')).toBe(false)
+  expect(subscriptionChanges).toEqual(writes)
+  unknownPush = false
+  connection.issue = null
+  expect(owner.operations.recoverConnection).toBeUndefined()
+  await owner.operations.submit('query', pending.batch)
+  expect(subscriptionChanges).toEqual(writes)
   for (const args of pushReads) expect(args).toStrictEqual({ id: expect.any(String) })
 })

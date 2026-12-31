@@ -1,29 +1,12 @@
 <script setup lang="ts">
+import TabStrip from './TabStrip.vue'
 import type { CombatantId } from '@/types'
 import { computed, ref, shallowRef, useTemplateRef } from 'vue'
 import { useElementSize, useMediaQuery } from '@vueuse/core'
 import { useZoom } from '@/lib/zoom'
-import {
-  TabsRoot,
-  TabsList,
-  TabsTrigger,
-  TabsContent,
-  ComboboxRoot,
-  ComboboxAnchor,
-  ComboboxInput,
-  ComboboxTrigger,
-  ComboboxPortal,
-  ComboboxContent,
-  ComboboxViewport,
-  ComboboxEmpty,
-  ComboboxItem,
-  ComboboxItemIndicator,
-  SplitterGroup,
-  SplitterPanel,
-  SplitterResizeHandle,
-} from 'reka-ui'
+import { TabsRoot, TabsContent, SplitterGroup, SplitterPanel, SplitterResizeHandle } from 'reka-ui'
+import ChoiceSelect from './ChoiceSelect.vue'
 import UiIcon from './UiIcon.vue'
-import Icon from './Icon.vue'
 import StatTiles from './StatTiles.vue'
 import {
   folded,
@@ -98,12 +81,15 @@ function pick(row: SkillRow) {
   tab.value = 'hits'
   emit('skill', row)
 }
-const candidates = computed(() => [
-  { id: 'team', name: t('analysis.team'), job: '' },
-  ...groups.value,
-  ...(who.value && !groups.value.includes(who.value) ? [who.value] : []),
-])
-const display = (id: string | number) => candidates.value.find((w) => w.id === id)?.name ?? ''
+const candidates = computed(() => {
+  // Keep a selected summon available even when it is folded into its owner.
+  const actors = groups.value.slice()
+  if (who.value && !actors.includes(who.value)) actors.push(who.value)
+  return [
+    { value: 'team', text: t('analysis.team') },
+    ...actors.map(({ id, name, job }) => ({ value: id, text: job ? name + ' · ' + job : name })),
+  ]
+})
 const frame = useTemplateRef('frame')
 const { width } = useElementSize(frame)
 const landscape = useMediaQuery('(orientation: landscape)')
@@ -113,6 +99,10 @@ const { percent } = useZoom()
 const narrow = computed(() => props.live && width.value < (36 * 16 * percent.value) / 100)
 const stacked = computed(() => props.live && (!landscape.value || narrow.value))
 const height = computed(() => (!props.live ? 235 : stacked.value ? 325 : 170))
+const skillWidth = ref<number>()
+const skillCapacity = computed(() =>
+  props.live && !props.historic && !narrow.value ? width.value - (13 * 16 * percent.value) / 100 : undefined,
+)
 const upper = useTemplateRef('upper')
 // A flexible lower panel absorbs changes when the summary measures into one or two rows.
 // Reka preserves the upper panel's pixel height only when its sibling uses percentages.
@@ -132,58 +122,31 @@ const lowerMin = computed(() => {
       <StatTiles v-if="live" :stats="metrics" :lines="lines" :one="!!summary" :team="sideText(fight)" />
       <section v-else class="trend flex flex-col min-h-0 min-w-0 @container">
         <div class="flex flex-wrap gap-x-1 items-center border-b border-line-strong">
-          <TabsList :aria-label="t('analysis.analysis')" class="ctl-tabs-compact flex">
-            <TabsTrigger value="trend" class="ctl-tab px-2"
-              ><Icon name="analysis" :size="15" />{{ t('analysis.trend') }}</TabsTrigger
-            >
-            <TabsTrigger value="hits" class="ctl-tab px-2"
-              ><Icon name="meter" :size="15" />{{ t('analysis.hitDetails') }}</TabsTrigger
-            >
-          </TabsList>
+          <TabStrip
+            :tabs="['trend', 'hits']"
+            compact
+            button-class="px-2"
+            :aria-label="t('analysis.analysis')"
+            v-slot="{ item }"
+          >
+            <UiIcon :name="item === 'trend' ? 'analysis' : 'meter'" :size="15" />
+            {{ t(item === 'trend' ? 'analysis.trend' : 'analysis.hitDetails') }}
+          </TabStrip>
           <div class="flex flex-1 items-center justify-end gap-1 min-w-30 pr-1">
             <i v-if="who" class="size-2 rounded-full shrink-0" :style="{ background: who.color }" />
-            <ComboboxRoot
-              open-on-click
+            <ChoiceSelect
               :model-value="focus ?? 'team'"
-              class="w-36 min-w-0"
+              :choices="candidates"
+              :aria-label="t('analysis.changePlayer')"
+              data-testid="fight-player"
+              class="w-36 min-w-0 justify-between gap-1 px-1.5 text-xs bg-bg"
+              menu-class="z-50"
+              align="end"
+              :side-offset="3"
               @update:model-value="(id) => selectActor(id === 'team' ? null : (id ?? null))"
             >
-              <ComboboxAnchor class="ctl-field ctl-standard px-1.5 w-full bg-bg">
-                <ComboboxInput
-                  :aria-label="t('analysis.changePlayer')"
-                  data-testid="fight-player"
-                  class="text-xs flex-1 w-0 outline-none truncate"
-                  :display-value="display"
-                  @focus="($event.target as HTMLInputElement).select()"
-                />
-                <ComboboxTrigger class="cursor-pointer" :aria-label="t('analysis.changePlayer')"
-                  ><UiIcon name="chevron" :size="14"
-                /></ComboboxTrigger>
-              </ComboboxAnchor>
-              <ComboboxPortal
-                ><ComboboxContent
-                  position="popper"
-                  align="end"
-                  :collision-padding="6"
-                  :side-offset="3"
-                  class="z-50 bg-panel rounded-lg border border-line-strong overflow-auto max-h-[min(18rem,var(--reka-combobox-content-available-height))] max-w-[var(--reka-combobox-content-available-width)]"
-                >
-                  <ComboboxViewport>
-                    <ComboboxEmpty class="text-muted text-sm p-2">{{ t('analysis.noMatches') }}</ComboboxEmpty>
-                    <ComboboxItem
-                      v-for="w in candidates"
-                      :key="w.id"
-                      :value="w.id"
-                      :text-value="w.name + ' ' + w.job"
-                      class="flex items-center gap-2 px-3 ctl-option text-sm cursor-pointer data-[highlighted]:bg-hover"
-                    >
-                      <span>{{ w.name }}</span><span class="text-muted ml-auto text-xs">{{ w.job }}</span
-                      ><ComboboxItemIndicator>✓</ComboboxItemIndicator>
-                    </ComboboxItem>
-                  </ComboboxViewport>
-                </ComboboxContent></ComboboxPortal
-              >
-            </ComboboxRoot>
+              <template #value>{{ who?.name ?? t('analysis.team') }}</template>
+            </ChoiceSelect>
             <button
               v-if="who"
               class="ctl-icon-compact ctl-focus grid place-items-center rounded hover:bg-hover cursor-pointer"
@@ -275,14 +238,27 @@ const lowerMin = computed(() => {
           >
             <i class="rounded-full bg-muted w-11 h-0.75 pointer-events-none" />
           </SplitterResizeHandle>
-          <SplitterPanel class="panel lower" :min-size="lowerMin">
+          <SplitterPanel
+            class="panel lower"
+            :min-size="lowerMin"
+            :style="skillCapacity && skillWidth ? { '--skill-width': skillWidth + 'px' } : undefined"
+          >
             <CombatTarget
               v-if="live"
               class="target"
               :target="historic ? null : (target ?? null)"
               :historic="!!historic"
             />
-            <CombatSkills :whole="!applied" :rows="skills" :live="!!live" :who="who" :art="art" @pick="pick" />
+            <CombatSkills
+              :whole="!applied"
+              :rows="skills"
+              :capacity="skillCapacity"
+              :live="!!live"
+              :who="who"
+              :art="art"
+              @pick="pick"
+              @full-width="skillWidth = $event"
+            />
           </SplitterPanel>
         </SplitterGroup>
       </div>
@@ -326,7 +302,7 @@ const lowerMin = computed(() => {
   grid-template-columns: minmax(0, 8fr) minmax(0, 7fr);
 }
 .live .lower {
-  grid-template-columns: minmax(0, 1fr) 13rem;
+  grid-template-columns: minmax(0, 1fr) clamp(13rem, 100% - var(--skill-width, 100%), 50%);
 }
 .target,
 .plot {

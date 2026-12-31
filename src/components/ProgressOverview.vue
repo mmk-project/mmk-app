@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import OptionSwitch from './OptionSwitch.vue'
+import ActivityMeter from './ActivityMeter.vue'
 import UiIcon from './UiIcon.vue'
 import { countdown } from '@/lib/format'
 import { computed, onBeforeUnmount, ref, useTemplateRef, type ObjectDirective } from 'vue'
 import AutoFitText from './AutoFitText.vue'
 import { createReusableTemplate, useElementSize } from '@vueuse/core'
-import { AvatarRoot, AvatarImage, ProgressRoot, ProgressIndicator, SwitchRoot, SwitchThumb } from 'reka-ui'
+import { AvatarRoot, AvatarImage } from 'reka-ui'
 import { text, TABLES, type Lang } from '@/lib/localeText'
 import type { MissionList, MissionEntry, MissionRow } from '@/types'
 import type { RaidRow, AbyssWeek, Limit } from '@/lib/records'
@@ -92,7 +94,12 @@ const dungeons = computed(() => {
   }
   if (r.abyss) completed.push(r.abyss.taken >= r.abyss.max)
   if (!completed.length) return
-  return { count: completed.filter(Boolean).length, max: completed.length, ...r, fields }
+  return {
+    count: completed.filter(Boolean).length,
+    max: completed.length,
+    ...r,
+    fields: fields.map((field) => ({ ...field, full: field.max > 0 && field.used >= field.max })),
+  }
 })
 // Parallel columns use their longest list. In the stacked layout, the two
 // upper dungeon groups share a row and abyss entries are paired below them.
@@ -141,7 +148,6 @@ const vMeasureRow: ObjectDirective<HTMLElement> = {
 }
 onBeforeUnmount(() => observer.disconnect())
 
-const fraction = (count: number, max: number) => ({ width: Math.min(count / max, 1) * 100 + '%' })
 </script>
 <template>
   <DefineGroupIcon v-slot="{ name }">
@@ -170,26 +176,23 @@ const fraction = (count: number, max: number) => ({ width: Math.min(count / max,
           <h2>{{ labels['progress.dungeons'] }}</h2>
           <template v-if="dungeons"
             ><strong class="text-accent">{{ dungeons.count }}/{{ dungeons.max }}</strong>
-            <ProgressRoot
+            <ActivityMeter
               class="level"
-              :model-value="dungeons.count"
+              :count="dungeons.count"
               :max="dungeons.max"
               :aria-label="labels['progress.dungeons']"
-              ><ProgressIndicator :style="fraction(dungeons.count, dungeons.max)"
-            /></ProgressRoot>
+            />
           </template>
           <label
             v-if="lacking"
             class="ml-auto flex items-center gap-1 text-2.5 text-chip cursor-pointer font-normal leading-tight"
           >
-            <SwitchRoot
+            <OptionSwitch
               data-testid="hide-locked"
-              class="ctl-switch-small"
+              size="small"
               v-model="hide"
               :aria-label="labels['settings.progress.hideMembership']"
-            >
-              <SwitchThumb class="ctl-thumb" />
-            </SwitchRoot>
+            />
             {{ labels['settings.progress.hideMembership'] }}
           </label>
         </header>
@@ -204,17 +207,17 @@ const fraction = (count: number, max: number) => ({ width: Math.min(count / max,
               >
             </h3>
             <ul>
-              <li v-for="field in dungeons.fields" :key="field.key">
+              <li v-for="field in dungeons.fields" :key="field.key" :class="{ 'text-muted': field.full }">
                 <span v-measure-row class="row-content relative">
-                  <ProgressRoot
+                  <ActivityMeter
                     v-if="field.max > 0"
                     class="level bg-line-strong bg-clip-content [padding-inline:inherit]"
-                    :model-value="Math.min(field.used, field.max)"
+                    :count="field.used"
                     :max="field.max"
+                    :muted="field.full"
                     :aria-label="field.name + ' ' + field.value"
-                    ><ProgressIndicator :style="fraction(field.used, field.max)"
-                  /></ProgressRoot>
-                  <AvatarRoot class="thumb" aria-hidden="true"
+                  />
+                  <AvatarRoot class="thumb" :class="{ 'grayscale opacity-60': field.full }" aria-hidden="true"
                     ><AvatarImage
                       v-if="field.icon && image(field.icon)"
                       :src="image(field.icon)!"
@@ -241,9 +244,14 @@ const fraction = (count: number, max: number) => ({ width: Math.min(count / max,
                       alt=""
                   /></AvatarRoot>
                   <AutoFitText class="flex-1" :text="raid.name" :title="raid.name" />
-                  <span class="wrap-anywhere" :title="raid.difficulties.join(' / ') || undefined">{{
-                    raid.difficulties.length ? raid.difficulties.join(' / ') || claimed : labels['progress.notCleared']
-                  }}</span>
+                  <span class="wrap-anywhere" :title="raid.difficulties.map((d) => d.name).join(' / ') || undefined">
+                    <template v-if="!raid.difficulties.length">{{ labels['progress.notCleared'] }}</template>
+                    <template v-for="({ name, color }, i) in raid.difficulties" :key="name">
+                      {{ i ? ' / ' : '' }}<span :class="{ difficulty: color }" :style="{ '--difficulty': color }">{{
+                        name || (raid.difficulties.length === 1 ? claimed : '')
+                      }}</span>
+                    </template>
+                  </span>
                 </span>
               </li>
             </ul>
@@ -281,14 +289,13 @@ const fraction = (count: number, max: number) => ({ width: Math.min(count / max,
           <h2>{{ list.title }}</h2>
           <strong class="text-accent">{{ list.done }}/{{ list.rows.length }}</strong>
           <span class="ml-auto text-2.5 text-muted font-normal">{{ list.reset }}</span>
-          <ProgressRoot
+          <ActivityMeter
             v-if="list.rows.length"
             :aria-label="list.title"
             class="level"
             :max="list.rows.length"
-            :model-value="list.done"
-            ><ProgressIndicator :style="fraction(list.done, list.rows.length)"
-          /></ProgressRoot>
+            :count="list.done"
+          />
         </header>
         <ul>
           <li v-if="list.stale" class="text-warn text-2.5" :title="labels['progress.resetPending']">
@@ -320,18 +327,16 @@ const fraction = (count: number, max: number) => ({ width: Math.min(count / max,
                 <span class="text-right shrink-0" :class="{ 'text-guaranteed': row.status?.key === 'claim' }"
                   >{{ row.count }}/{{ row.goal ?? '?' }}</span
                 >
-                <ProgressRoot
+                <ActivityMeter
                   v-if="row.goal"
-                  class="absolute left-0 bottom-0 w-full h-0.5 bg-line-strong"
-                  :model-value="Math.min(row.count, row.goal)"
+                  class="level bg-line-strong"
+                  :count="row.count"
                   :max="row.goal"
                   :aria-label="row.title"
                   :aria-valuetext="row.status?.text"
-                  ><ProgressIndicator
-                    class="h-full"
-                    :class="row.locked || row.rewarded ? 'bg-muted/50' : row.done ? 'bg-guaranteed' : 'bg-accent'"
-                    :style="fraction(row.count, row.goal)"
-                /></ProgressRoot>
+                  :done="row.done"
+                  :muted="row.locked || row.rewarded"
+                />
               </span>
             </span>
           </li>
@@ -343,6 +348,12 @@ const fraction = (count: number, max: number) => ({ width: Math.min(count / max,
 <style scoped>
 .overview {
   container: overview / size;
+}
+.difficulty {
+  color: color-mix(in srgb, var(--difficulty), var(--colors-strong) 10%);
+}
+[data-theme='warm'] .difficulty {
+  color: color-mix(in srgb, var(--difficulty), var(--colors-strong) 50%);
 }
 [data-theme='warm'] .field-art {
   filter: brightness(0.42) sepia(0.2);
@@ -403,9 +414,6 @@ li {
 }
 .level {
   @apply absolute bottom-0 left-0 w-full h-0.5;
-}
-.level > * {
-  @apply bg-accent h-full;
 }
 @container overview (width >= 37rem) {
   section {

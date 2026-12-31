@@ -1,10 +1,10 @@
 .settings {
-  width: min(768px, calc(100vw - 2rem));
-  height: min(48rem, calc(100dvh - 2rem));
+  width: min(768px, calc(var(--dialog-width) - 2rem));
+  height: min(48rem, calc(var(--dialog-height) - 2rem));
 }
 @media (max-width: 550px) {
   .settings {
-    width: calc(100vw - 16px);
-    height: calc(100dvh - 16px);
+    width: calc(var(--dialog-width) - 16px);
+    height: calc(var(--dialog-height) - 16px);
   }
 }

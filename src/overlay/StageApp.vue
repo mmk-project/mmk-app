@@ -13,13 +13,20 @@ import { widgetConfig, widgetNames, widgetText, useStageData, type Anchor } from
 import { useNamesStore } from '@/stores/names'
 import type { OverlayConfig, StageView } from '@/types'
 import StagePanel from './StagePanel.vue'
-import { PANELS, STAGE, clipRect, frameOf, showsNow, type Point } from './stage'
+import { PANELS, STAGE, clipRect, frameOf, panelsToRender, showsNow, type Point } from './stage'
 
 const names = useNamesStore()
 const config = ref<OverlayConfig | null>(null)
 const placement = shallowRef<NativePlacement>()
 const editing = computed(() => placement.value && widgetNames[placement.value.widget])
-const preview = computed(() => placement.value && widgetConfig(placement.value.preview))
+const previewSize = ref<number>()
+const preview = computed(() => {
+  const edit = placement.value
+  if (!edit) return
+  const value = widgetConfig(edit.preview)
+  if (previewSize.value !== undefined) value[widgetNames[edit.widget]].size = previewSize.value
+  return value
+})
 const labels = computed(() => widgetText(lang.value))
 const editor = useTemplateRef<InstanceType<typeof PlacementStage>>('editor')
 function place(point: Anchor | Point, pin: boolean) {
@@ -69,6 +76,8 @@ const { data, now, dismiss } = useStageData(
   computed(() => config.value?.noticeSecs ?? 0),
 )
 
+const rendered = computed(() => panelsToRender(shown.value, config.value, data.value.actors.length))
+
 /** What takes the mouse, as last told to the app. */
 const root = useTemplateRef<HTMLElement>('root')
 let told = ''
@@ -110,7 +119,18 @@ async function read() {
   if (request !== revision) return
   // An old unpinned setting cannot authorize a handle outside this edit.
   if (inTauri) for (const p of PANELS) frameOf(current.overlay, p.widget).pinned = true
-  if (placement.value?.id !== stage.placement?.id) holding = false
+  // An Apply refreshes this snapshot even while the handle is moving.
+  // Keep this edit's live size until the stage switches to another id.
+  if (placement.value?.id !== stage.placement?.id) {
+    holding = false
+    previewSize.value = undefined
+    const id = stage.placement?.id
+    if (id && inTauri) {
+      void import('@tauri-apps/api/event')
+        .then(({ emitTo }) => emitTo('main', 'overlay-ready', id))
+        .catch(report('placement ready'))
+    }
+  }
   placement.value = stage.placement
   config.value = current.overlay
   onStage(stage)
@@ -142,6 +162,11 @@ onMounted(async () => {
       if (command.id === placement.value?.id) editor.value?.key(command.key, command.shiftKey)
     }),
   )
+  stops.push(
+    await listen<{ id: string; size: number }>('overlay-size', ({ id, size }) => {
+      if (id === placement.value?.id && Number.isFinite(size) && size >= 10 && size <= 300) previewSize.value = size
+    }),
+  )
   stops.push(await listen('overlay', () => void read()))
   stops.push(await listen<StageView>('stage', onStage))
   stops.push(await listen('names', () => names.load()))
@@ -169,7 +194,7 @@ onUnmounted(() => {
 <template>
   <div ref="root" data-stage fixed inset-0 overflow-hidden>
     <StagePanel
-      v-for="p in shown"
+      v-for="p in rendered"
       v-show="placement?.widget !== p.widget"
       :key="p.widget"
       :widget="p.widget"

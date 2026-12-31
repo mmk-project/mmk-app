@@ -62,7 +62,7 @@ const empty = computed(() =>
     @mark="mark"
   >
     <template #hits="data">
-      <p v-if="hitNote" class="p-3 text-muted">{{ host(hitNote) }}</p>
+      <p v-if="hitNote" class="ui-empty">{{ host(hitNote) }}</p>
       <HitInspector
         v-else
         :key="data.who.id"
@@ -77,5 +77,5 @@ const empty = computed(() =>
       />
     </template>
   </CombatView>
-  <p v-else class="h-full grid place-items-center text-muted">{{ empty }}</p>
+  <p v-else class="ui-empty-center">{{ empty }}</p>
 </template>

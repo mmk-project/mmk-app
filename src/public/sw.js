@@ -10,6 +10,39 @@ function pathOf(url) {
   return typeof url === 'string' && /^\/#\/(?:altering|shops|progress|quests|\?dialog=notify)$/.test(url) ? url : '/'
 }
 
+// Serialize redeliveries of one notice so two simultaneous cleanups cannot close each other's copy.
+const pending = new Map()
+
+function show(title, options) {
+  const { tag } = options
+  if (!/^mmk-[1-9]\d*$/.test(tag)) return self.registration.showNotification(title, options)
+
+  const deliver = async () => {
+    // The tag identifies the notice across worker restarts. The delivery identifies this particular display.
+    const delivery = crypto.getRandomValues(new Uint32Array(4)).join('-')
+    options.data = { ...options.data, tag, delivery }
+    await self.registration.showNotification(title, options)
+    try {
+      // Some phones ignore tag replacement. Others reuse the same handle, so never close a stale handle
+      // from before showNotification or clean up unless the new copy is already visible.
+      const visible = await self.registration.getNotifications()
+      const copies = visible.filter((n) => (n.tag || n.data?.tag) === tag)
+      if (copies.some((n) => n.data?.delivery === delivery)) {
+        for (const n of copies) if (n.data?.delivery !== delivery) n.close()
+      }
+    } catch {
+      // Listing and closing notifications are best effort. The message is already displayed.
+    }
+  }
+
+  const previous = pending.get(tag) ?? Promise.resolve()
+  const next = previous.then(deliver, deliver).finally(() => {
+    if (pending.get(tag) === next) pending.delete(tag)
+  })
+  pending.set(tag, next)
+  return next
+}
+
 self.addEventListener('push', (event) => {
   let m
   try {
@@ -19,7 +52,7 @@ self.addEventListener('push', (event) => {
   }
   // A phone must show something for every message it takes (userVisibleOnly), so a damaged one shows as MMK.
   event.waitUntil(
-    self.registration.showNotification(typeof m.title === 'string' && m.title ? m.title : 'MMK', {
+    show(typeof m.title === 'string' && m.title ? m.title : 'MMK', {
       body: typeof m.body === 'string' ? m.body : '',
       tag: typeof m.tag === 'string' ? m.tag : undefined,
       icon: '/apple-touch-icon.png',

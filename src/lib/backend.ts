@@ -49,6 +49,8 @@ export type OverlayWidget = 'notice' | 'minimap' | 'meter' | 'altering'
 
 export type NativePlacement = { id: string; widget: OverlayWidget; preview: OverlayConfig }
 
+export type ViewerIssue = 'auth' | 'changed'
+
 export interface Backend {
   invoke<T>(cmd: Command, args?: Record<string, unknown>): Promise<T>
   listen<T>(event: string, cb: (payload: T) => void): Promise<() => void>
@@ -59,6 +61,11 @@ export interface Backend {
   ): string
   /** Viewing only: no settings, no starting or stopping the capture. */
   readOnly?: boolean
+  connection?: {
+    readonly issue: ViewerIssue | null
+    readonly toast: ViewerIssue | null
+    dismiss(): void
+  }
   switchLink?: (link: ScannedLink, requireAdmin: boolean) => Promise<boolean>
 }
 
@@ -81,6 +88,7 @@ export function useBackend(b: Backend) {
 
 /** The UI is a viewer (opened from another device). */
 export const readOnly = () => backend.readOnly === true
+export const viewerConnection = () => (readOnly() ? backend.connection : undefined)
 export const switchLink = (link: ScannedLink, requireAdmin: boolean) =>
   backend.switchLink?.(link, requireAdmin) ?? Promise.resolve(false)
 

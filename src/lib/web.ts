@@ -2,23 +2,42 @@
 // events arrive as server-sent events from /api/events. Read-only; the access key comes from the
 // opened link (#k=) and is remembered. It is sent in a header, never in an address: what the page loads by address
 // (events, icons) goes in with a cookie the app sets for it (`/api/session`).
-import type { Backend } from '@/lib/backend'
+import { ref } from 'vue'
+import type { Backend, ViewerIssue } from '@/lib/backend'
 import { t } from '@/lib/i18n'
 import { deviceId } from '@/lib/notify'
 import { adopt, KEY, KeyRejected, openSession, parseLink } from '@/lib/scanLink'
 import type { Tail } from '@/lib/tail'
 import type { Command } from '@/types'
-import { report } from '@/lib/report'
+import { report, ViewerConnectionError } from '@/lib/report'
 
 export async function createWeb(): Promise<Backend> {
   const arrival = parseLink(location.href)
   if (location.hash.startsWith('#k=')) history.replaceState(history.state, '', location.pathname + location.search)
   let key = localStorage.getItem(KEY) || ''
-  const accepted = await openSession(arrival?.key ?? key).catch(report('web.session'))
+  const issue = ref<ViewerIssue | null>(null)
+  const dismissed = ref(false)
+  let pairing = 0
+  let interrupted = false
+  function show(next: ViewerIssue | null) {
+    if (next === null && interrupted) return
+    if (next === issue.value || (next === 'changed' && issue.value === 'auth')) return
+    issue.value = next
+    dismissed.value = false
+  }
+  // A rejected incoming link can still fall back to a working saved key.
+  const session = (candidate: string) =>
+    openSession(candidate, () => show('auth')).catch(report('web.session'))
+  let accepted = await session(arrival?.key ?? key)
   if (arrival && accepted) {
     key = arrival.key
     localStorage.setItem(KEY, key)
-  } else if (arrival && key) await openSession(key).catch(report('web.session'))
+  } else if (arrival && key) {
+    show(null)
+    accepted = await session(key)
+  }
+  if (!key) show('auth')
+  else if (!accepted) show('changed')
 
   const handlers = new Map<string, Set<(payload: unknown) => void>>()
   const versions = new Map<string, number>()
@@ -52,7 +71,12 @@ export async function createWeb(): Promise<Backend> {
       ++connection
       fire('web-role', false)
       lost = true
-      if (s.readyState === EventSource.CLOSED) reopen()
+      show('changed')
+      if (s.readyState === EventSource.CLOSED) {
+        // EventSource hides the HTTP status. A revoked cookie also closes the stream.
+        if (issue.value !== 'auth') void invoke('web_role').catch(report('web.role'))
+        reopen()
+      }
     })
     s.addEventListener('open', () => {
       if (s !== source) return
@@ -88,7 +112,27 @@ export async function createWeb(): Promise<Backend> {
     }
   }
 
-  async function invoke<T>(cmd: Command, args?: Record<string, unknown>) {
+  let request = 0
+  // A newer transport failure cannot invalidate an explicit rejection. Only a success can.
+  let lastSuccess = 0
+  let lastFailure = 0
+  function failed(order: number, reason: ViewerIssue) {
+    if (order <= lastSuccess) return
+    lastFailure = Math.max(lastFailure, order)
+    show(reason)
+  }
+  async function invoke<T>(cmd: Command, args?: Record<string, unknown>, foreground = false) {
+    const paired = pairing
+    function changed() {
+      // Transport recovery cannot finish an interrupted page load or user operation.
+      // Superseded catch-up requests and requests from an old pairing must stay silent.
+      if (foreground && paired === pairing) {
+        interrupted = true
+        show('changed')
+      }
+      return new ViewerConnectionError('Connection changed')
+    }
+    const order = ++request
     const issued = authority
     const epoch = connection
     const requestedKey = key
@@ -97,19 +141,29 @@ export async function createWeb(): Promise<Backend> {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-mmk-key': key },
       body: JSON.stringify(args ?? {}),
+    }).catch(() => {
+      if (epoch === connection) failed(order, 'changed')
+      throw changed()
     })
-    if (epoch !== connection) throw new Error('Connection changed')
+    if (epoch !== connection) throw changed()
     if (requestedKey !== key) throw new KeyRejected(t('viewer.wrongKey'))
     if (r.status === 401 || r.status === 403) fire('web-role', false)
-    if (r.status === 401) throw new KeyRejected(t('viewer.wrongKey'))
+    if (r.status === 401) {
+      failed(order, 'auth')
+      throw new KeyRejected(t('viewer.wrongKey'))
+    }
     if (!r.ok) throw await refusal(r)
     const data = await r.json()
-    if (epoch !== connection) throw new Error('Connection changed')
+    if (epoch !== connection) throw changed()
     if (
       requestedKey !== key ||
       (issued !== authority && ['web_role', 'get_config', 'set_config'].includes(cmd))
     )
       throw new KeyRejected(t('viewer.wrongKey'))
+    if (key && !lost && order > lastSuccess && issued === authority) {
+      lastSuccess = order
+      if (order > lastFailure) show(null)
+    }
     return data as T
   }
 
@@ -178,7 +232,18 @@ export async function createWeb(): Promise<Backend> {
 
   return {
     readOnly: true,
-    invoke,
+    connection: {
+      get issue() {
+        return issue.value
+      },
+      get toast() {
+        return dismissed.value ? null : issue.value
+      },
+      dismiss() {
+        dismissed.value = true
+      },
+    },
+    invoke: (cmd, args) => invoke(cmd, args, true),
     switchLink: (link, requireAdmin) =>
       adopt(
         link,
@@ -186,6 +251,9 @@ export async function createWeb(): Promise<Backend> {
         (next, admin) => {
           ++connection
           key = next
+          ++pairing
+          interrupted = false
+          show(null)
           source?.close()
           source = null
           fire('web-role', admin)

@@ -1,24 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef } from 'vue'
-import {
-  AlertDialogRoot,
-  AlertDialogContent,
-  AlertDialogPortal,
-  AlertDialogOverlay,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogCancel,
-  SelectRoot,
-  SelectTrigger,
-  SelectValue,
-  SelectPortal,
-  SelectContent,
-  SelectViewport,
-  SelectItem,
-  SelectItemText,
-  SelectItemIndicator,
-} from 'reka-ui'
-import UiIcon from './UiIcon.vue'
+import ConfirmDialog from './ConfirmDialog.vue'
+import ChoiceSelect from './ChoiceSelect.vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { TABLES, text, type Lang } from '@/lib/localeText'
 import type { Settings } from './settingsDraft'
 import type { SettingsOperations } from './settingsOperations'
@@ -28,6 +11,7 @@ import SettingsRecovery from './SettingsRecovery.vue'
 
 const props = defineProps<{
   kind: Command
+  dialogOnly?: boolean
   label: string
   locale: Lang
   locked: boolean
@@ -150,11 +134,28 @@ const impact = computed(() => {
 const row = ref<HTMLElement>()
 let trigger: HTMLElement | null = null
 function ask(event: Event, stop = false) {
+  request(event.currentTarget as HTMLElement, stop)
+}
+function request(button: HTMLElement, stop = false) {
   if (blocked.value || (!stop && !canRun.value)) return
-  trigger = event.currentTarget as HTMLElement
+  trigger = button
   desired.value = props.kind === 'replay' && !stop ? { ...state.selected } : null
   if (action.value) stage.value = 'confirm'
 }
+defineExpose({
+  active: computed(() => !!stage.value),
+  askUpdate(button: HTMLElement) {
+    if (props.kind !== 'update' || props.locked || stage.value) return
+    if (unknown.value) {
+      trigger = button
+      stage.value = 'unknown'
+    } else request(button)
+  },
+})
+// A changed offer requires a fresh confirmation for the new version.
+watch(() => state.available, () => {
+  if (props.kind === 'update' && stage.value === 'confirm') void close()
+}, { flush: 'sync' })
 async function close() {
   stage.value = undefined
   await nextTick()
@@ -197,51 +198,32 @@ async function check() {
 }
 </script>
 <template>
-  <div ref="row" class="ctl-setting flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 border-b border-line">
-    <div class="min-w-0 flex-1 basis-30 max-sm:basis-24 text-base font-medium wrap-anywhere">
+  <div
+    v-if="!dialogOnly"
+    ref="row"
+    class="ctl-setting-row"
+  >
+    <div class="ctl-setting-copy">
       {{ label }}
-      <small :data-testid="kind + '-status'" class="block mt-0.5 text-xs font-normal text-muted" role="status">{{
+      <small :data-testid="kind + '-status'" role="status">{{
         status
       }}</small>
     </div>
     <div class="ml-auto flex flex-wrap items-center justify-end min-w-0 max-w-full gap-2">
       <template v-if="kind === 'replay'">
-        <SelectRoot
+        <ChoiceSelect
           v-for="opt in options"
           :key="opt.key"
+          setting
           :model-value="String(state.selected[opt.key])"
           :disabled="blocked || !canRun"
+          :data-testid="opt.key"
+          :aria-label="opt.label"
+          class="px-2 gap-1 justify-between max-w-full"
+          :class="opt.key === 'file' ? 'w-40' : 'w-19'"
+          :choices="opt.choices"
           @update:model-value="select(opt.key, $event)"
-        >
-          <SelectTrigger
-            :data-testid="opt.key"
-            :aria-label="opt.label"
-            class="ctl-field ctl-standard px-2 gap-1 cursor-pointer justify-between max-w-full"
-            :class="opt.key === 'file' ? 'w-40' : 'w-19'"
-          >
-            <SelectValue class="min-w-0 truncate" /><UiIcon name="chevron" />
-          </SelectTrigger>
-          <SelectPortal>
-            <SelectContent
-              class="ui-panel shadow-lg z-80 text-sm text-strong min-w-[var(--reka-select-trigger-width)] max-w-[90vw] max-h-[var(--reka-select-content-available-height)] overflow-auto"
-              position="popper"
-              align="end"
-              :side-offset="4"
-              :collision-padding="8"
-            >
-              <SelectViewport class="p-1">
-                <SelectItem
-                  v-for="choice in opt.choices"
-                  :key="choice.value"
-                  :value="choice.value"
-                  class="flex items-center justify-between gap-2 ctl-option px-2 cursor-pointer rounded data-[highlighted]:bg-hover data-[state=checked]:font-semibold outline-none wrap-anywhere"
-                >
-                  <SelectItemText>{{ choice.text }}</SelectItemText><SelectItemIndicator>✓</SelectItemIndicator>
-                </SelectItem>
-              </SelectViewport>
-            </SelectContent>
-          </SelectPortal>
-        </SelectRoot>
+        />
         <div class="flex gap-2">
           <button
             data-testid="replay"
@@ -299,37 +281,31 @@ async function check() {
       </button>
     </div>
   </div>
-  <AlertDialogRoot v-if="stage === 'confirm'" :open="true" @update:open="!$event && close()">
-    <AlertDialogPortal>
-      <AlertDialogOverlay class="fixed inset-0 z-70 bg-black/50" />
-      <AlertDialogContent
-        as="dialog"
-        open
-        class="fixed z-70 inset-0 m-auto h-fit max-h-[90dvh] flex flex-col ui-panel w-108 max-w-[calc(100vw-2rem)] shadow-xl p-4 text-sm text-strong"
+  <ConfirmDialog
+    v-if="stage === 'confirm'"
+    native
+    :title="actionLabel"
+    :cancel="l['common.cancel']"
+    cancel-test-id="command-cancel"
+    @cancel="close"
+  >
+    <template #description>
+      <span class="block">{{ l['common.hostSettings'] }} · {{ props.label }}</span>
+      <span
+        v-if="kind === 'replay' || kind === 'update'"
+        class="block bg-raised px-3 py-2 my-2 rounded-lg tabular-nums"
       >
-        <AlertDialogTitle class="font-semibold text-base">{{ actionLabel }}</AlertDialogTitle>
-        <AlertDialogDescription class="my-2 text-chip ui-scroll wrap-anywhere">
-          <span class="block">{{ l['common.hostSettings'] }} · {{ props.label }}</span>
-          <span
-            v-if="kind === 'replay' || kind === 'update'"
-            class="block bg-raised px-3 py-2 my-2 rounded-lg tabular-nums"
-          >
-            {{ kind === 'replay' ? currentSource : state.version }} →
-            <b class="text-accent">{{ kind === 'replay' ? source(desired) : state.available }}</b>
-          </span>
-          <span class="block mt-2">{{ impact }}</span>
-        </AlertDialogDescription>
-        <footer class="flex flex-wrap items-center justify-end gap-2 pt-3">
-          <AlertDialogCancel class="ctl-button ctl-standard" data-testid="command-cancel">{{
-            l['common.cancel']
-          }}</AlertDialogCancel>
-          <button class="ctl-primary ctl-standard" data-testid="command-confirm" @click="submit()">
-            {{ actionLabel }}
-          </button>
-        </footer>
-      </AlertDialogContent>
-    </AlertDialogPortal>
-  </AlertDialogRoot>
+        {{ kind === 'replay' ? currentSource : state.version }} →
+        <b class="text-accent">{{ kind === 'replay' ? source(desired) : state.available }}</b>
+      </span>
+      <span class="block mt-2">{{ impact }}</span>
+    </template>
+    <template #actions>
+      <button class="ctl-primary ctl-standard" data-testid="command-confirm" @click="submit()">
+        {{ actionLabel }}
+      </button>
+    </template>
+  </ConfirmDialog>
   <SettingsRecovery
     v-else-if="stage"
     :key="stage"

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_CONFIG } from '@/types'
 import type { OverlayFrame } from '@/types'
-import { PANELS, anchorAxis, restoreAxis, clipRect, fitPanel, cornerAt, frameOf, isOn, showsNow, zoomOf } from '../stage'
+import { PANELS, anchorAxis, restoreAxis, clipRect, fitPanel, cornerAt, frameOf, isOn, panelsToRender, showsNow, zoomOf } from '../stage'
 
 const frame = (f: Partial<OverlayFrame>): OverlayFrame => ({ ...DEFAULT_CONFIG.overlay.notice, ...f })
 
@@ -18,6 +18,53 @@ describe('a panel over the game', () => {
     expect(zoomOf(frame({ scale: 100, refH: 900 }), 9000)).toBe(4)
   })
 
+  it('fits six processing stations across before restoring their saved edge', () => {
+    const saved = frame({ scale: 100 })
+    for (const w of [1600, 1920, 2560]) {
+      const area = { w, h: 900 }
+      const source = { w: 1925, h: 60 }
+      const zoom = zoomOf(saved, 900, { area, source })
+      const size = { w: source.w * zoom, h: source.h * zoom }
+      const point = cornerAt('bottomLeft', area, size)
+      expect(point.x + size.w).toBeLessThanOrEqual(w)
+      expect(size.w).toBeCloseTo(w === 2560 ? 1925 : w - 20)
+      expect(restoreAxis(true, -0.01, size.w, w) + size.w).toBeCloseTo(w * 1.01)
+    }
+    expect(saved.scale).toBe(100)
+  })
+
+  it('keeps the chosen scale until either dimension needs the same fit as the preview', () => {
+    const area = { w: 1600, h: 900 }
+    const source = { w: 320, h: 365 }
+    const saved = frame({ scale: 300 })
+    const zoom = zoomOf(saved, 900, { area, source })
+    expect(zoom * (source.h + 32)).toBeCloseTo(880)
+    expect(zoomOf(saved, 900)).toBe(3)
+    expect(zoomOf(frame({ scale: 150 }), 900, { area, source })).toBe(1.5)
+  })
+
+  it('fits the whole scaled grip even on a narrow preview or a tiny stage', () => {
+    const saved = frame({ scale: 200 })
+    const source = { w: 100, h: 36 }
+    const zoom = (w: number, h: number) => zoomOf(saved, 900, { area: { w, h }, source })
+    expect(zoom(600, 500)).toBe(2)
+    expect(zoom(296, 500)).toBeCloseTo(1.5)
+    expect(zoom(600, 54)).toBeCloseTo(0.5)
+  })
+
+  it('fits positive workshop margins on either axis without moving an intentionally clipped edge', () => {
+    // The same 10% anchor after switching from a narrow column to six stations across.
+    expect(restoreAxis(false, 0.1, 1580, 1600, true)).toBe(20)
+    expect(restoreAxis(true, 0.1, 1580, 1600, true)).toBe(0)
+    expect(restoreAxis(false, 0.1, 848, 900, true)).toBe(52)
+    expect(restoreAxis(true, 0.1, 848, 900, true)).toBe(0)
+    expect(restoreAxis(false, 0.1, 1925, 2560, true)).toBe(256)
+    expect(restoreAxis(true, 0.1, 1925, 2560, true)).toBe(379)
+    expect(restoreAxis(false, -0.01, 1580, 1600, true)).toBe(-16)
+    expect(restoreAxis(true, -0.01, 1580, 1600, true)).toBe(36)
+    expect(restoreAxis(false, 0.1, 1580, 1600)).toBe(160)
+  })
+
   it('starts in its corner', () => {
     const stage = { w: 1600, h: 900 }
     const size = { w: 200, h: 100 }
@@ -25,6 +72,19 @@ describe('a panel over the game', () => {
     expect(cornerAt('right', stage, size)).toEqual({ x: 1384, y: 150 })
     expect(cornerAt('left', stage, size)).toEqual({ x: 16, y: 400 })
     expect(cornerAt('bottomLeft', stage, size)).toEqual({ x: 16, y: 784 })
+  })
+
+  it.each([2, 3])('lets a narrow workshop touch either edge with its wider grip at %sx', (scale) => {
+    const stage = { w: 1000, h: 600 }
+    const content = { w: 58 * scale, h: 58 * scale }
+    const width = 184 * scale
+    const grip = { left: 0, right: content.w - width, h: 32 * scale, drag: 80 * scale, pin: 60 * scale, gap: 4 * scale }
+    const left = fitPanel({ x: 0, y: 0 }, stage, content, grip, false)
+    expect(left).toMatchObject({ x: 0, pinShift: 0 })
+    const right = fitPanel({ x: stage.w - content.w, y: 0 }, stage, content, grip, false)
+    expect(right.x + content.w).toBe(1000)
+    expect(right.x + right.pinShift + width).toBe(1000)
+    expect(anchorAxis(right.x, content.w, stage.w)).toEqual({ end: true, ratio: 0 })
   })
 
   it('bounds13 leaves 20% contiguous drag space plus a full pin on either side and every corner', () => {
@@ -83,6 +143,16 @@ describe('which panels are shown now', () => {
   it('shows the ranking not so set whenever the game is in front', () => {
     const c = config({ combatOnly: false })
     expect(all.map((n) => showsNow(c, panel('meter'), n))).toEqual([true, true, false, false])
+  })
+  it('hides only the pinned ranking without rows and leaves it subscribed for the next result', () => {
+    const c = config({ combatOnly: false })
+    const shown = PANELS.filter((p) => showsNow(c, p, all[1]!))
+    const rendered = (rows: number) => panelsToRender(shown, c, rows).map((p) => p.widget)
+    expect(rendered(0)).toEqual(['notice'])
+    expect(rendered(1)).toEqual(['notice', 'meter'])
+    expect(rendered(0)).toEqual(['notice'])
+    c.meter.frame.pinned = false
+    expect(rendered(0)).toEqual(['notice', 'meter'])
   })
   it('shows a ranking being placed (not pinned) whatever happens, so it can be placed', () => {
     const c = config({ combatOnly: true, frame: frame({ pinned: false }) })

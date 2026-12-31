@@ -11,7 +11,7 @@ for (const id of [BOSS, BOSS2, CALC, EFFECTS]) {
     await replay(page, id)
     await go(page, '#/analysis')
     await by('ranking').getByRole('button', { name: actor.name!, exact: true }).first().click()
-    await expect(by('fight-player')).toHaveValue(actor.name!)
+    await expect(by('fight-player')).toHaveText(actor.name!)
     await expect(by('combat-team').getByTestId('damage')).toHaveAttribute(
       'title',
       source.summary.total.toLocaleString('en-US'),
@@ -37,7 +37,7 @@ for (const id of [BOSS, BOSS2, CALC, EFFECTS]) {
   })
 }
 
-test('comparing five actors, searching, expanding summons and brushing preserve independent selections', async ({
+test('comparing five actors, switching actors, expanding summons and brushing preserve independent selections', async ({
   page,
 }) => {
   await open(page)
@@ -51,9 +51,8 @@ test('comparing five actors, searching, expanding summons and brushing preserve 
   await by('combat-pet').first().getByTestId('damage').click()
   await expect(by('combat-pet').first()).toHaveAttribute('data-viewing', 'true')
   await by('fight-player').click()
-  await by('fight-player').fill('珠刀')
   await page.getByRole('option').filter({ hasText: '珠刀' }).first().click()
-  await expect(by('fight-player')).toHaveValue('珠刀')
+  await expect(by('fight-player')).toHaveText('珠刀')
   await by('fight-trend').press('Home')
   await by('fight-trend').press('Shift+ArrowRight')
   await expect(by('clear-range')).toBeVisible()

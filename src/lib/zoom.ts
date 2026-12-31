@@ -52,6 +52,22 @@ function apply(pct: number) {
 }
 const refresh = () => apply(Math.min(wanted, zoomLimit(innerWidth)))
 
+/** Block browser pinch zoom across the entire window, including portals outside the app root. */
+export function preventPinchZoom() {
+  const options = { capture: true, passive: false }
+  // Trackpads send Ctrl+wheel on Chromium and gesture events on Safari.
+  window.addEventListener(
+    'wheel',
+    (e) => {
+      if (e.ctrlKey) e.preventDefault()
+    },
+    options,
+  )
+  for (const name of ['gesturestart', 'gesturechange', 'gestureend']) {
+    window.addEventListener(name, (e) => e.preventDefault(), options)
+  }
+}
+
 /** Set before the first paint, so the page does not jump when the app mounts. */
 export function applyStoredZoom() {
   const raw = Number(JSON.parse(localStorage.getItem('mmk.zoom') ?? 'null'))

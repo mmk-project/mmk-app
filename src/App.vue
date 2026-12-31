@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { DialogRoot, DialogTrigger, ToastProvider, Toggle } from 'reka-ui'
+import { DialogRoot, DialogTrigger, DialogTitle, DialogDescription, ToastProvider, Toggle } from 'reka-ui'
 import UiIcon from '@/components/UiIcon.vue'
 import AppFrame from '@/components/AppFrame.vue'
+import CommandActions from '@/components/CommandActions.vue'
 import HistorySelection from '@/components/HistorySelection.vue'
 import ReplayTransport from '@/components/ReplayTransport.vue'
 import SettingsConnection from '@/components/SettingsConnection.vue'
@@ -13,14 +14,13 @@ import WidgetSettings from '@/components/WidgetSettings.vue'
 import { hostSettings } from '@/components/settingsOperations'
 import { viewerSettings } from '@/components/viewerSettings'
 import { settingsText } from '@/components/settingsText'
-import { tabs as widgetTabs, widgetConfig, applyWidgets, type WidgetTab, type WidgetConfig, type WidgetChange } from '@/components/widgets'
+import { tabs as widgetTabs, widgetConfig, applyWidgets, type WidgetTab, type WidgetConfig, type WidgetChange, type WidgetPin } from '@/components/widgets'
 import type { Target, Tab } from '@/components/settingsDraft'
-import Modal from '@/components/Modal.vue'
+import DialogPanel from '@/components/DialogPanel.vue'
 import { askAwake, wake } from '@/lib/awake'
 import { asMsg, t, lang, setLangPref, host, type Lang } from '@/lib/i18n'
-import { inTauri, api, readOnly, historyScope } from '@/lib/backend'
+import { inTauri, api, readOnly, historyScope, viewerConnection } from '@/lib/backend'
 import { connect } from '@/lib/events'
-import { KeyRejected } from '@/lib/scanLink'
 import { useZoom } from '@/lib/zoom'
 import { dark } from '@/lib/theme'
 import { useSideNav, type NavMode } from '@/lib/sidenav'
@@ -33,7 +33,7 @@ import { usePrefsStore } from '@/stores/prefs'
 import { useMeterStore } from '@/stores/meter'
 import { useNotifyStore } from '@/stores/notify'
 import { useUpdateStore } from '@/stores/update'
-import { report, problems } from '@/lib/report'
+import { report, problems, ViewerConnectionError } from '@/lib/report'
 import type { Config, Notification } from '@/types'
 
 const app = useAppStore()
@@ -46,6 +46,7 @@ const meter = useMeterStore()
 const names = useNamesStore()
 const notify = useNotifyStore()
 const viewer = readOnly()
+const connection = viewerConnection()
 const { percent } = useZoom()
 const { saved: sidebar } = useSideNav()
 const scanning = ref(false)
@@ -188,8 +189,17 @@ const canLink = computed(
 )
 const widgetTab = ref<WidgetTab>(widgetTabs[0])
 const widgets = shallowRef<{ base: Config; saved: WidgetConfig }>()
-const applying = ref(false)
+const applying = ref<'apply' | 'pin'>()
+let pendingPin: WidgetPin | undefined
 const opening = ref(false)
+const updateDialog = ref<InstanceType<typeof CommandActions>>()
+const dialogBusy = computed(() => !!(scanning.value || opening.value || widgets.value || target.value || link.value || updateDialog.value?.active))
+const updateDisabled = computed(() => dialogBusy.value || update.checking)
+// Keep focus on the prompt so Safari does not ring its first button on open.
+function focusSelf(event: Event) {
+  const panel = event.target as HTMLElement | null
+  panel?.focus()
+}
 const askingAwake = computed({
   get: () => askAwake.value && !scanning.value && !target.value && !link.value && !widgets.value,
   set: (value: boolean) => (askAwake.value = value),
@@ -207,13 +217,22 @@ async function close() {
       : document.querySelector<HTMLElement>('[data-testid=menu]')
   back?.focus({ preventScroll: true })
 }
-async function openDialog(kind: 'settings' | 'notify' | 'widgets' | 'link') {
-  if (opening.value || widgets.value || target.value || link.value) return
-  if (viewer && (kind === 'widgets' || kind === 'link')) return
-  trigger = document.activeElement as HTMLElement | null
+async function openDialog(kind: 'settings' | 'notify' | 'about' | 'widgets' | 'link' | 'update', event?: MouseEvent) {
+  if (dialogBusy.value) return
+  if (viewer && (kind === 'widgets' || kind === 'link' || kind === 'update')) return
+  if (kind === 'update' && (update.checking || !update.reminder?.showToast)) return
+  const offer = update.latest
+  trigger = (event?.currentTarget ?? document.activeElement) as HTMLElement | null
   opening.value = true
   try {
     await owner.refresh()
+    if (kind === 'update') {
+      if (!trigger || offer !== update.latest || !update.reminder?.showToast) return
+      if (local.updateLocked()) target.value = 'local'
+      else if (!update.build) frame.value?.notify(settingsText(lang.value).failed)
+      else updateDialog.value?.askUpdate(trigger)
+      return
+    }
     if (kind === 'link' && canLink.value) {
       link.value = true
       return
@@ -224,19 +243,24 @@ async function openDialog(kind: 'settings' | 'notify' | 'widgets' | 'link') {
       return
     }
     const initial = viewer ? (app.admin && owner.operations.recovery.host ? 'host' : 'viewer') : 'local'
-    if (kind === 'notify') tabs[initial] = 'notify'
+    if (kind === 'notify' || kind === 'about') tabs[initial] = kind
     target.value = initial
   } catch (error) {
     report('settings', { show: true })(error)
-    if (error instanceof KeyRejected) scanning.value = true
   } finally {
     opening.value = false
   }
 }
 async function saveWidgets(change: WidgetChange) {
   const widget = widgets.value
-  if (!widget || viewer || applying.value) return
-  applying.value = true
+  if (!widget || viewer) return
+  // The stage can finish while Apply is writing. Use the refreshed base for
+  // its anchor, so neither write can roll the other one back.
+  if (applying.value) {
+    if ('panel' in change) pendingPin = change
+    return
+  }
+  applying.value = 'panel' in change ? 'pin' : 'apply'
   try {
     const reply = await applyWidgets(widget.base, change)
     if (reply.outcome === 'ok') {
@@ -244,20 +268,22 @@ async function saveWidgets(change: WidgetChange) {
       app.config = base
       Object.assign(widget.saved, widgetConfig(base.overlay))
       widgets.value = { base, saved: widget.saved }
-      return
-    }
-    if (reply.outcome === 'failed') {
+    } else if (reply.outcome === 'failed') {
       frame.value?.notify(settingsText(lang.value).failed)
-      return
+    } else {
+      widgets.value = undefined
     }
   } catch (error) {
     report('widgets', { show: true })(error)
+    widgets.value = undefined
   } finally {
-    applying.value = false
+    applying.value = undefined
   }
+  const pin = pendingPin
+  pendingPin = undefined
   // The same settings receipt owns query and save-only recovery. Never apply the draft twice.
-  widgets.value = undefined
-  await openDialog('settings')
+  if (!widgets.value) await openDialog('settings')
+  else if (pin) await saveWidgets(pin)
 }
 
 const pages = computed(
@@ -287,7 +313,7 @@ const pages = computed(
         icon: 'settings',
         title: t('nav.settings'),
         tool: true,
-        action: () => openDialog('settings'),
+        action: () => openDialog(update.reminder ? 'about' : 'settings'),
       },
     ] as const,
 )
@@ -305,19 +331,25 @@ onMounted(async () => {
     await connect()
     ready.value = true
   } catch (e) {
-    app.status = { state: 'error', error: asMsg(e) }
-    if (e instanceof KeyRejected) scanning.value = true
+    if (!(e instanceof ViewerConnectionError)) app.status = { state: 'error', error: asMsg(e) }
   }
 })
 </script>
 
 <template>
-  <ToastProvider :duration="8000" :limit="3">
+  <!-- Keep persistent reminders interactive alongside up to three timed messages. -->
+  <ToastProvider :duration="8000" :limit="3 + (update.reminder?.showToast ? 1 : 0) + (connection?.toast ? 1 : 0)">
     <AppFrame
       :locale="lang"
       :pages="pages"
       :status="status"
       :notices="notices"
+      :connection-toast="connection?.toast"
+      @reauthenticate="!dialogBusy && connection?.toast && (scanning = true)"
+      @dismiss-connection="connection?.dismiss()"
+      :update-reminder="update.reminder"
+      :update-disabled="updateDisabled"
+      @request-update="openDialog('update', $event)"
       :upcoming="upcoming"
       :unread="notify.unread"
       ref="frame"
@@ -330,7 +362,8 @@ onMounted(async () => {
       @zoom="percent = $event"
       @toggle-theme="dark = !dark"
       @link="openDialog('link')"
-      @settings="openDialog('notify')"
+      @settings="openDialog"
+      @dismiss-update="update.dismissReminder"
       @open-notices="notify.load"
       @read="notify.markRead"
     >
@@ -442,15 +475,35 @@ onMounted(async () => {
           @apply="saveWidgets"
           @close="close"
         />
-        <SettingsConnection v-if="scanning" :locale="lang" initial @close="scanning = false" />
+        <SettingsConnection
+          v-if="scanning && remote"
+          :locale="lang"
+          :activate="remote.reauthenticate"
+          @close="scanning = false"
+        />
       </template>
     </AppFrame>
+    <!-- Keep confirmation and recovery mounted after installation removes the reminder. -->
+    <CommandActions
+      v-if="!viewer"
+      ref="updateDialog"
+      dialog-only
+      kind="update"
+      :label="t('settings.update.title')"
+      :locale="lang"
+      :locked="local.updateLocked()"
+      :operations="local.operations"
+      :effective="local.settings.local"
+      :capturing="caps.capturing"
+      @notify="frame?.notify($event)"
+    />
   </ToastProvider>
   <!-- Opened from another device: the screen stays on only from a tap (src/lib/awake.ts). -->
-  <Modal v-model:open="askingAwake" narrow :title="t('app.resumeKeepAwake')" :description="t('app.tapOkKeepScreen')">
-    <p text-sm text-muted>{{ t('app.tapOkKeepScreen') }}</p>
-    <template #actions>
-      <button type="button" class="btn" border-accent @click="wake()">{{ t('common.ok') }}</button>
-    </template>
-  </Modal>
+  <DialogRoot v-model:open="askingAwake">
+    <DialogPanel variant="prompt" @open-auto-focus.prevent="focusSelf">
+      <DialogTitle class="text-base font-semibold">{{ t('app.resumeKeepAwake') }}</DialogTitle>
+      <DialogDescription class="text-sm text-muted">{{ t('app.tapOkKeepScreen') }}</DialogDescription>
+      <button type="button" class="ctl-primary ctl-standard self-end" @click="wake()">{{ t('common.ok') }}</button>
+    </DialogPanel>
+  </DialogRoot>
 </template>

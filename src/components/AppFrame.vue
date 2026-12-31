@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ChoiceSelect from './ChoiceSelect.vue'
 import { computed, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { createReusableTemplate, useEventListener, useResizeObserver, useWindowSize } from '@vueuse/core'
@@ -11,42 +12,30 @@ import {
   DrawerTitle,
   DrawerDescription,
   DrawerClose,
-  ScrollAreaRoot,
   ScrollAreaViewport,
-  ScrollAreaScrollbar,
-  ScrollAreaThumb,
   Toggle,
-  SelectRoot,
-  SelectTrigger,
-  SelectValue,
-  SelectPortal,
-  SelectContent,
-  SelectViewport,
-  SelectItem,
-  SelectItemText,
-  SelectItemIndicator,
   ToolbarRoot,
   ToolbarButton,
   PopoverRoot,
   PopoverTrigger,
   PopoverPortal,
   PopoverContent,
-  ToastRoot,
   ToastViewport,
-  ToastTitle,
-  ToastClose,
   useToastManager,
 } from 'reka-ui'
-import UiIcon from './UiIcon.vue'
-import Icon, { type GlyphName } from './Icon.vue'
+import AppToast, { trimToasts } from './AppToast.vue'
+import ScrollPane from './ScrollPane.vue'
+import UiIcon, { type UiIconName } from './UiIcon.vue'
 import { LANGS, TABLES, text, type Lang } from '@/lib/localeText'
+import type { ViewerIssue } from '@/lib/backend'
 import { decimal } from '@/lib/format'
+import { isMobileDevice } from '@/lib/mobile'
 import { BREAKPOINTS, effective, zoomLimit, ZOOM_STEPS } from '@/lib/zoom'
 
-type Notice = { icon: GlyphName; title: string; time: string }
+type Notice = { icon: UiIconName; title: string; time: string }
 type Usage = { cpu: number; ram: number }
 const props = defineProps<{
-  pages: readonly { name: string; icon: GlyphName; title: string; tool: boolean; action?: () => void }[]
+  pages: readonly { name: string; icon: UiIconName; title: string; tool: boolean; action?: () => void }[]
   status: {
     capture?: string
     live?: boolean
@@ -59,6 +48,9 @@ const props = defineProps<{
   }
   notices: readonly (Notice & { body: string })[]
   upcoming: readonly Notice[]
+  updateReminder: { version: string; showToast: boolean } | null
+  updateDisabled: boolean
+  connectionToast?: ViewerIssue | null
   unread: number
   dark: boolean
   locale: Lang
@@ -72,11 +64,18 @@ const emit = defineEmits<{
   zoom: [value: number]
   openNotices: []
   read: []
-  settings: []
+  settings: [tab: 'notify' | 'about']
+  dismissUpdate: []
+  dismissConnection: []
+  reauthenticate: []
+  requestUpdate: [event: MouseEvent]
   link: []
   sidebar: [value: string]
 }>()
 const labels = computed(() => TABLES[props.locale])
+const updateTitle = computed(() =>
+  props.updateReminder ? text(props.locale, 'settings.update.available', { v: props.updateReminder.version }) : undefined,
+)
 const captureLabel = computed(() => props.status.capture ?? labels.value['status.capturing'])
 const copy = computed(
   () =>
@@ -122,10 +121,11 @@ const copy = computed(
       },
     })[props.locale],
 )
-const surface =
-  'z-60 overflow-auto rounded-lg border border-line-strong bg-panel text-sm shadow-xl max-w-[calc(100vw-1rem)]'
-const popover = surface + ' max-h-[var(--reka-popover-content-available-height)]'
+const popover = 'ui-popup z-60 text-sm max-h-[var(--reka-popover-content-available-height)]'
 const { width, height } = useWindowSize()
+// Page zoom changes the layout breakpoints, but not which way the phone is held.
+const phoneLandscape = computed(() => isMobileDevice() && effective(width.value, height.value, 100).short)
+const statusIconSize = 14
 const wanted = ref(props.percent)
 watch(
   () => props.percent,
@@ -211,7 +211,7 @@ function sizeNotices() {
     body && tenth ? tenth.getBoundingClientRect().bottom - body.getBoundingClientRect().top + 'px' : undefined
 }
 useResizeObserver(noticeBody, sizeNotices)
-watch([() => props.notices, () => props.upcoming], sizeNotices, { flush: 'post' })
+watch([() => props.notices, () => props.upcoming, updateTitle], sizeNotices, { flush: 'post' })
 const bellOpen = ref(false)
 watch(bellOpen, (open) => {
   if (open) emit('openNotices')
@@ -224,9 +224,9 @@ function openLink() {
   open.value = false
   emit('link')
 }
-function settings() {
+function settings(tab: 'notify' | 'about') {
   bellOpen.value = false
-  emit('settings')
+  emit('settings', tab)
 }
 const badge = computed(() => (props.unread > 99 ? '99+' : String(props.unread)))
 const usage = computed(() => {
@@ -242,9 +242,7 @@ function notify(title: string) {
   add({ title })
 }
 defineExpose({ notify })
-watch(toasts, (items) => {
-  for (const item of items.filter((item) => item.open).slice(3)) close(item.id)
-})
+watch(toasts, (items) => trimToasts(items, close, 3))
 </script>
 
 <template>
@@ -262,7 +260,7 @@ watch(toasts, (items) => {
         :aria-label="labels['zoom.out']"
         @click="step(-1)"
       >
-        <Icon name="minus" :size="20" />
+        <UiIcon name="minus" :size="20" />
       </ToolbarButton>
       <ToolbarButton
         class="h-9 ctl-focus flex-1 text-chip rounded-lg hover:bg-hover cursor-pointer"
@@ -276,7 +274,7 @@ watch(toasts, (items) => {
         :aria-label="labels['zoom.in']"
         @click="step(1)"
       >
-        <Icon name="plus" :size="20" />
+        <UiIcon name="plus" :size="20" />
       </ToolbarButton>
     </ToolbarRoot>
   </DefineZoom>
@@ -291,9 +289,16 @@ watch(toasts, (items) => {
       class="rail-button"
       :title="item.title"
       :aria-label="item.title"
+      :aria-description="item.name === 'settings' ? updateTitle : undefined"
       @click="navigate(item.action)"
     >
-      <Icon :name="item.icon" :size="20" /><span v-if="names" class="truncate">{{ item.title }}</span>
+      <UiIcon :name="item.icon" :size="20" /><span v-if="names" class="truncate">{{ item.title }}</span>
+      <span
+        v-if="item.name === 'settings' && updateReminder"
+        data-testid="update-dot"
+        class="absolute left-6 top-1 ml-0! size-2 rounded-full bg-[var(--colors-primary)] ring-2 ring-panel pointer-events-none"
+        aria-hidden="true"
+      />
     </component>
   </DefineLinks>
 
@@ -322,8 +327,8 @@ watch(toasts, (items) => {
         <Mark /><strong v-if="names" class="text-base tracking-wide">MMK</strong>
       </button>
     </div>
-    <ScrollAreaRoot type="auto" class="flex-1 min-h-0">
-      <ScrollAreaViewport as-child class="size-full overscroll-contain">
+    <ScrollPane rail class="flex-1 min-h-0">
+      <ScrollAreaViewport as-child class="ui-viewport">
         <div class="flex flex-col min-h-full">
           <div class="flex flex-col gap-0.5 px-0.5 py-1.5">
             <Links :tools="false" />
@@ -336,7 +341,7 @@ watch(toasts, (items) => {
                 :aria-label="labels['zoom.label']"
                 :title="text(locale, 'zoom.title', { n: zoom })"
               >
-                <Icon name="zoom" :size="20" />
+                <UiIcon name="zoom" :size="20" />
               </PopoverTrigger>
               <PopoverPortal
                 ><PopoverContent side="right" align="end" :side-offset="8" :class="popover" class="p-1 w-44"
@@ -352,55 +357,31 @@ watch(toasts, (items) => {
               @mousedown.prevent
               @update:model-value="emit('toggleTheme')"
             >
-              <svg class="size-5" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z" stroke="currentColor" stroke-width="1.9" fill="none" />
-                <path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" />
-              </svg>
+              <UiIcon name="theme" :size="20" />
               <template v-if="names"
                 ><span>{{ copy.theme }}</span
                 ><span class="mr-2 text-xs text-muted">{{ dark ? copy.dark : copy.warm }}</span></template
               >
             </Toggle>
-            <SelectRoot
+            <ChoiceSelect
               v-model:open="languageOpen"
               :model-value="locale"
-              @update:model-value="
-                (value) => {
-                  if (value) emit('language', value as Lang)
-                }
-              "
+              menu-class="z-60 min-w-44"
+              :choices="LANGS"
+              :aria-label="labels['settings.general.language']"
+              :title="labels['settings.general.language']"
+              @update:model-value="(value) => value && emit('language', value)"
             >
-              <SelectTrigger
-                class="rail-button"
-                :class="{ 'ring-1 ring-inset ring-line-strong': names }"
-                :aria-label="labels['settings.general.language']"
-                :title="labels['settings.general.language']"
-              >
-                <Icon name="globe" :size="20" />
-                <template v-if="names"><SelectValue class="truncate" /><UiIcon name="chevron" class="mr-2" /></template>
-              </SelectTrigger>
-              <SelectPortal>
-                <SelectContent
-                  position="popper"
-                  :side-offset="4"
-                  :collision-padding="6"
-                  :class="surface"
-                  class="min-w-44 max-h-[var(--reka-select-content-available-height)]"
-                >
-                  <SelectViewport class="p-1">
-                    <SelectItem
-                      v-for="item in LANGS"
-                      :key="item.value"
-                      :value="item.value"
-                      class="ctl-option flex items-center justify-between px-2 rounded cursor-pointer data-[highlighted]:bg-hover data-[state=checked]:text-accent"
-                    >
-                      <SelectItemText>{{ item.text }}</SelectItemText>
-                      <SelectItemIndicator><Icon name="check" /></SelectItemIndicator>
-                    </SelectItem>
-                  </SelectViewport>
-                </SelectContent>
-              </SelectPortal>
-            </SelectRoot>
+              <template #trigger="{ text }">
+                <button type="button" class="rail-button" :class="{ 'ring-1 ring-inset ring-line-strong': names }">
+                  <UiIcon name="globe" :size="20" />
+                  <template v-if="names"
+                    ><span class="truncate">{{ text }}</span
+                    ><UiIcon name="chevron" class="mr-2"
+                  /></template>
+                </button>
+              </template>
+            </ChoiceSelect>
             <button
               v-if="canLink"
               class="rail-button"
@@ -409,7 +390,7 @@ watch(toasts, (items) => {
               data-testid="qr-sidebar"
               @click="openLink"
             >
-              <Icon name="qr" :size="20" /><span v-if="names">{{ labels['common.openPhone'] }}</span>
+              <UiIcon name="qr" :size="20" /><span v-if="names">{{ labels['common.openPhone'] }}</span>
             </button>
             <Links :tools="true" />
             <button
@@ -419,15 +400,12 @@ watch(toasts, (items) => {
               :title="labels['nav.hideSidebarHint']"
               @click="hideSidebar"
             >
-              <Icon name="hide" :size="20" /><span v-if="names">{{ labels['nav.hideSidebar'] }}</span>
+              <UiIcon name="hide" :size="20" /><span v-if="names">{{ labels['nav.hideSidebar'] }}</span>
             </button>
           </div>
         </div>
       </ScrollAreaViewport>
-      <ScrollAreaScrollbar orientation="vertical" class="w-1"
-        ><ScrollAreaThumb class="bg-muted/60 rounded-full"
-      /></ScrollAreaScrollbar>
-    </ScrollAreaRoot>
+    </ScrollPane>
   </DefineRail>
   <DrawerRoot
     swipe-direction="left"
@@ -467,9 +445,13 @@ watch(toasts, (items) => {
           <Rail />
         </DrawerContent>
       </DrawerPortal>
-      <div class="flex flex-col flex-1 min-w-0">
+      <div
+        class="frame-column flex flex-col flex-1 min-w-0"
+        :class="{ 'phone-landscape': phoneLandscape }"
+        :style="{ '--status-icon': `${statusIconSize / 16}rem` }"
+      >
         <header
-          class="flex items-center gap-2 flex-none bg-panel border-b border-line px-2.5 py-1.75 max-sm:gap-1"
+          class="frame-insets flex items-center gap-2 flex-none bg-panel border-b border-line px-2.5 py-1.75 max-sm:gap-1"
           :class="{ phone: phone }"
         >
           <DrawerTrigger
@@ -499,7 +481,7 @@ watch(toasts, (items) => {
               :data-unread="!!unread"
               :aria-label="unread ? text(locale, 'notify.unreadTitle', { n: unread }) : labels['common.notifications']"
             >
-              <Icon name="bell" :size="20" />
+              <UiIcon name="bell" :size="20" />
               <span
                 v-if="unread"
                 aria-hidden="true"
@@ -522,13 +504,22 @@ watch(toasts, (items) => {
                   <button type="button" class="ctl-button ctl-compact" :disabled="!unread" @click="emit('read')">
                     {{ copy.markRead }}
                   </button>
-                  <button class="ctl-button ctl-compact" @click="settings">
+                  <button class="ctl-button ctl-compact" @click="settings('notify')">
                     {{ labels['notify.settings'] }}
                   </button>
                 </div>
                 <div class="ui-scroll" :style="{ maxHeight: noticeHeight }">
                   <div ref="noticeBody">
-                    <p v-if="!notices.length && !upcoming.length" class="p-6 text-center text-muted">
+                    <ul v-if="updateReminder" class="sticky top-0 z-1 bg-panel border-b border-line">
+                      <li data-testid="update-notice" class="flex items-center gap-2 px-3 py-2">
+                        <UiIcon name="bell" :size="18" class="text-accent" />
+                        <strong class="min-w-0 flex-1 wrap-anywhere">{{ updateTitle }}</strong>
+                        <button type="button" class="ctl-button ctl-compact" @click="settings('about')">
+                          {{ labels['common.about'] }}
+                        </button>
+                      </li>
+                    </ul>
+                    <p v-else-if="!notices.length && !upcoming.length" class="p-6 text-center text-muted">
                       {{ labels['notify.empty'] }}
                     </p>
                     <ul class="divide-y divide-line">
@@ -538,7 +529,7 @@ watch(toasts, (items) => {
                         class="flex items-start gap-2 px-3 py-2"
                         :class="{ 'bg-raised/40': i < unread }"
                       >
-                        <Icon :name="notice.icon" :size="18" :class="i < unread ? 'text-accent' : 'text-chip'" />
+                        <UiIcon :name="notice.icon" :size="18" :class="i < unread ? 'text-accent' : 'text-chip'" />
                         <div class="min-w-0 flex-1 wrap-anywhere">
                           <strong>{{ notice.title }}</strong>
                           <div class="text-xs text-muted">{{ notice.body }}</div>
@@ -556,7 +547,7 @@ watch(toasts, (items) => {
                           :key="i"
                           class="grid grid-cols-[1.125rem_5rem_minmax(0,1fr)] items-center gap-2 px-3 py-1 text-xs"
                         >
-                          <Icon :name="notice.icon" :size="16" />
+                          <UiIcon :name="notice.icon" :size="16" />
                           <time class="tabular-nums">{{ notice.time }}</time>
                           <span class="wrap-anywhere">{{ notice.title }}</span>
                         </li>
@@ -568,7 +559,7 @@ watch(toasts, (items) => {
             </PopoverPortal>
           </PopoverRoot>
         </header>
-        <div class="flex-1 min-h-0 overflow-auto"><slot :notify="notify" :phone="phone" /></div>
+        <div class="frame-insets flex-1 min-h-0 overflow-auto"><slot :notify="notify" :phone="phone" /></div>
         <PopoverRoot>
           <PopoverTrigger
             data-testid="status"
@@ -579,13 +570,13 @@ watch(toasts, (items) => {
               captureLabel
             }}
             <span class="flex items-center gap-1 min-w-0"
-              ><UiIcon name="person" :size="14" /><span class="truncate">{{ status.account }}</span></span
+              ><UiIcon name="person" :size="statusIconSize" /><span class="truncate">{{ status.account }}</span></span
             >
             <span v-if="!phone && status.live !== false"
               >{{ labels['status.captureLatency'] }} {{ decimal(status.average) }} / {{ decimal(status.peak) }} ms</span
             >
             <span class="ml-auto">CPU {{ usage.total.cpu.toFixed(1) }}%</span><span>RAM {{ usage.total.ram }} MB</span>
-            <UiIcon name="chevron" :size="14" />
+            <UiIcon name="chevron" :size="statusIconSize" />
           </PopoverTrigger>
           <PopoverPortal>
             <PopoverContent
@@ -644,18 +635,37 @@ watch(toasts, (items) => {
       </div>
     </div>
   </DrawerRoot>
-  <ToastRoot
-    v-for="toast in toasts"
-    :key="toast.id"
-    :toast="toast"
-    data-testid="toast"
-    class="flex items-center gap-2 p-2 bg-panel border border-line-strong rounded-lg shadow-lg"
+  <AppToast v-for="toast in toasts" :key="toast.id" :toast="toast" :locale="locale" data-testid="toast" />
+  <AppToast
+    v-if="updateReminder?.showToast"
+    :key="updateReminder.version"
+    :locale="locale"
+    :duration="0"
+    :title="updateTitle"
+    data-testid="update-toast"
+    @dismiss="emit('dismissUpdate')"
   >
-    <Icon name="bell" :size="18" class="text-accent" /><ToastTitle class="flex-1">{{ toast.title }}</ToastTitle>
-    <ToastClose class="ctl-action ctl-icon-compact" :aria-label="labels['common.close']"
-      ><UiIcon name="close"
-    /></ToastClose>
-  </ToastRoot>
+    <template #action>
+      <button type="button" class="ctl-primary ctl-compact" :disabled="updateDisabled" @click="emit('requestUpdate', $event)">
+        {{ labels['settings.update.title'] }}
+      </button>
+    </template>
+  </AppToast>
+  <AppToast
+    v-if="connectionToast"
+    :key="connectionToast"
+    :locale="locale"
+    :duration="0"
+    :title="connectionToast === 'auth' ? labels['viewer.authRequired'] : labels['viewer.connectionChanged']"
+    data-testid="connection-toast"
+    @dismiss="emit('dismissConnection')"
+  >
+    <template #action>
+      <button type="button" class="ctl-primary ctl-compact" data-testid="reauthenticate" @click="emit('reauthenticate')">
+        {{ labels['viewer.reauthenticate'] }}
+      </button>
+    </template>
+  </AppToast>
   <ToastViewport class="fixed bottom-10 right-3 z-30 flex flex-col gap-2 w-80 max-w-[90vw]" />
 </template>
 <style scoped>
@@ -690,8 +700,28 @@ watch(toasts, (items) => {
   transform: translateX(var(--drawer-swipe-movement-x, 0px));
 }
 .phone,
-.phone-logo {
+.phone-logo,
+.iphone-app .frame-insets {
   padding-left: calc(0.25rem + env(safe-area-inset-left));
+}
+.frame-column {
+  @apply [--status-x:2.5] [--status-gap:3.5] max-sm:[--status-x:1.75] max-sm:[--status-gap:2];
+  --status-padding: calc(var(--spacing) * var(--status-x));
+  --status-spacing: calc(var(--spacing) * var(--status-gap));
+}
+.ui-status {
+  padding-inline: var(--status-padding);
+  gap: var(--status-spacing);
+}
+.iphone-app .frame-insets {
+  padding-right: var(--status-padding);
+}
+.phone-landscape .frame-insets {
+  /* Align with the end of the RAM text, before the status chevron. */
+  padding-right: calc(var(--status-padding) + var(--status-spacing) + var(--status-icon));
+}
+.phone,
+.phone-logo {
   padding-top: calc(0.25rem + env(safe-area-inset-top));
   padding-bottom: 0.25rem;
 }

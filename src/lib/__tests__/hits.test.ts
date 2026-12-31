@@ -324,7 +324,7 @@ describe('combat data for a saved fight', () => {
     try {
       const meter = setup()
       meter.follow()
-      const expires = Date.now() / 1000 + 5
+      const expires = Date.now() / 1000 + 4.5
       const target = {
         id: 11, instance: '9', name: 'Live', npc: null, current: '123', maximum: '450',
         effects: [
@@ -337,15 +337,18 @@ describe('combat data for a saved fight', () => {
       vi.mocked(api.fightDetail).mockResolvedValue(fixture.detail)
       const before = vi.getTimerCount()
       const { target: shown } = scope.run(() => useFightDetail())!
-      const remaining = () => shown.value?.effects.map(e => e.left)
-      expect(remaining()).toEqual([5, null])
+      const remaining = () => shown.value?.effects.map(e => [e.left, e.remainingRatio])
+      expect(remaining()).toEqual([[5, 0.45], [null, 0]])
       vi.advanceTimersByTime(2000)
-      expect(remaining()).toEqual([3, null])
+      expect(remaining()).toEqual([[3, 0.25], [null, 0]])
       expect(shown.value?.instance).toBe('42:9')
       meter.live = meter.join({ ...last.view, stream: 42, targetEffects, target: { ...target, current: '120' } })
-      expect(remaining()).toEqual([3, null])
+      expect(remaining()).toEqual([[3, 0.25], [null, 0]])
+      const effects = [{ ...target.effects[0]!, timer: { duration: 5, expires } }, target.effects[1]!]
+      meter.live = meter.join({ ...last.view, stream: 42, targetEffects, target: { ...target, effects } })
+      expect(remaining()).toEqual([[3, 0.5], [null, 0]])
       vi.advanceTimersByTime(4000)
-      expect(remaining()).toEqual([0, null])
+      expect(remaining()).toEqual([[0, 0], [null, 0]])
       scope.stop()
       expect(vi.getTimerCount()).toBe(before)
     } finally {

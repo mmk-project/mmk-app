@@ -887,19 +887,29 @@ pub fn minimap(app: &AppHandle, view: &crate::map::MapView) {
     }
 }
 
+/// Identity for the shared combat palette. Decimal IDs stay exact in the webview.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RankActor {
+    pub id: String,
+    pub kind: mmk_meter::view::Role,
+    /// One of ours (our own character, or one marked by hand).
+    pub mine: bool,
+    pub pet: Option<(u32, String)>,
+}
+
 /// One row of the ranking.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
 pub struct RankRow {
+    /// Index in Ranking.actors before folding, sorting and truncation.
+    pub actor: usize,
     /// Empty: not announced to us.
     pub name: String,
     pub job: Option<u32>,
     #[cfg_attr(test, ts(type = "number"))]
     pub total: u64,
-    /// One of ours (our own character, or one marked by hand).
-    pub mine: bool,
-    pub pet: bool,
 }
 
 /// The ranking panel's view (`ranking` event).
@@ -913,6 +923,8 @@ pub struct Ranking {
     pub dps: f64,
     #[cfg_attr(test, ts(type = "number"))]
     pub total: u64,
+    /// Full party in the same order as the combat detail, including hidden owners.
+    pub actors: Vec<RankActor>,
     pub rows: Vec<RankRow>,
 }
 
@@ -933,24 +945,37 @@ pub fn ranking(
     let mut all: Vec<_> = v
         .actors
         .iter()
-        .filter(|a| pets || a.kind != Role::Pet)
-        .filter_map(|a| totals.get(&a.id).map(|&total| (a, total)))
+        .enumerate()
+        .filter(|(_, a)| pets || a.kind != Role::Pet)
+        .filter_map(|(i, a)| totals.get(&a.id).map(|&total| (i, a, total)))
         .collect();
-    all.sort_by_key(|(a, total)| (std::cmp::Reverse(*total), a.id));
+    all.sort_by_key(|(_, a, total)| (std::cmp::Reverse(*total), a.id));
     Ranking {
         id: v.id,
         duration: v.duration,
         dps: v.dps,
         total: v.total,
+        actors: v
+            .actors
+            .iter()
+            .map(|a| RankActor {
+                id: a.id.to_string(),
+                kind: a.kind,
+                mine: a.kind == Role::Me
+                    || a.name
+                        .as_ref()
+                        .is_some_and(|n| !n.is_empty() && own.contains(n)),
+                pet: a.pet.map(|(key, owner)| (key, owner.to_string())),
+            })
+            .collect(),
         rows: all
             .into_iter()
             .take(rows)
-            .map(|(a, total)| RankRow {
+            .map(|(actor, a, total)| RankRow {
+                actor,
                 name: a.name.clone().unwrap_or_default(),
                 job: a.job,
                 total,
-                mine: a.kind == Role::Me || a.name.as_ref().is_some_and(|n| own.contains(n)),
-                pet: a.kind == Role::Pet,
             })
             .collect(),
     }
@@ -1609,6 +1634,26 @@ mod tests {
     }
 
     #[test]
+    fn ranking_keeps_color_order_and_pet_owners_outside_visible_rows() {
+        let mut pet = actor(3, "Pet", Role::Pet, 70);
+        pet.pet = Some((8, u64::MAX));
+        let v = fight(vec![
+            actor(u64::MAX - 1, "Same", Role::Player, 100),
+            pet,
+            actor(u64::MAX, "Same", Role::Player, 40),
+        ]);
+        let r = serde_json::to_value(ranking(&v, 2, true, false, &[])).unwrap();
+        assert_eq!(r["actors"][0]["id"], (u64::MAX - 1).to_string());
+        assert_eq!(r["actors"][2]["id"], u64::MAX.to_string());
+        assert_eq!(r["actors"][1]["pet"][1], r["actors"][2]["id"]);
+        assert_eq!(r["rows"][1]["actor"], 1);
+        let folded = serde_json::to_value(ranking(&v, 1, false, true, &[])).unwrap();
+        assert_eq!(folded["actors"], r["actors"]);
+        assert_eq!(folded["rows"][0]["actor"], 2);
+        assert_eq!(folded["rows"][0]["total"], 110);
+    }
+
+    #[test]
     fn ranking_folds_before_hiding_and_limiting_rows() {
         let mut pet = actor(3, "Pet", Role::Pet, 70);
         pet.pet = Some((8, 2));
@@ -1618,15 +1663,11 @@ mod tests {
             pet,
         ]);
         let merged = ranking(&v, 1, false, true, &[]);
-        assert_eq!(
-            (merged.rows[0].total, merged.rows[0].mine, merged.total),
-            (150, true, 250)
-        );
+        assert_eq!((merged.rows[0].total, merged.total), (150, 250));
+        assert!(merged.actors[merged.rows[0].actor].mine);
         let split = ranking(&v, 1, false, false, &[]);
-        assert_eq!(
-            (split.rows[0].total, split.rows[0].mine, split.total),
-            (100, false, 250)
-        );
+        assert_eq!((split.rows[0].total, split.total), (100, 250));
+        assert!(!split.actors[split.rows[0].actor].mine);
     }
 
     #[test]
@@ -1642,13 +1683,16 @@ mod tests {
         let names: Vec<_> = r.rows.iter().map(|x| x.name.as_str()).collect();
         assert_eq!(names, ["Me", "Friend", "A"]);
         assert_eq!(
-            r.rows.iter().map(|x| x.mine).collect::<Vec<_>>(),
+            r.rows
+                .iter()
+                .map(|x| r.actors[x.actor].mine)
+                .collect::<Vec<_>>(),
             [true, true, false]
         );
         // Pets shown: they count, and are marked.
         let r = ranking(&v, 2, true, false, &own);
         assert_eq!(r.rows.len(), 2);
-        assert!(r.rows[0].pet && r.rows[0].name == "Pet");
+        assert!(r.actors[r.rows[0].actor].kind == Role::Pet && r.rows[0].name == "Pet");
         assert_eq!((r.id, r.total), (7, 1100));
     }
 }

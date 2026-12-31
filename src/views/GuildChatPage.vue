@@ -87,5 +87,5 @@ watch(
       :locale="lang"
     />
   </ToastProvider>
-  <p v-else class="text-muted p-3">{{ t('chat.empty') }}</p>
+  <p v-else class="ui-empty">{{ t('chat.empty') }}</p>
 </template>

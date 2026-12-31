@@ -20,7 +20,7 @@ export type RaidRow = {
   key: number
   name: string
   /** Distinct difficulties rewarded this rotation. The game only reports lifetime clears. */
-  difficulties: string[]
+  difficulties: { name: string; color: string }[]
   /** Its boss thumbnail (icon name; empty: none). */
   icon: string
 }
@@ -31,13 +31,18 @@ export type RaidRow = {
  */
 export function raidRows(
   r: Records,
-  names: Pick<Names, 'raidGroups' | 'raids' | 'raidSchedules'>,
+  names: Pick<Names, 'raidGroups' | 'raids' | 'raidSchedules' | 'abyssDifficulties'>,
   now: number,
   stale = false,
 ): RaidRow[] {
   const s = (names.raidSchedules ?? []).find((x) => x.start <= now && (!x.end || now < x.end))
   const open = s ? new Set(s.groups) : null
   const current = !stale && (!s || r.updated >= s.start)
+  // Raids share difficulty names with the abyss, but supply no tier or color of their own.
+  const colors = new Map<string, string>()
+  for (const { name, color } of Object.values(names.abyssDifficulties ?? {})) {
+    if (name && /^#[\da-f]{6}$/i.test(color)) colors.set(name, color)
+  }
   return r.raidGroups
     .filter((g) => names.raidGroups[g.key] && (!open || open.has(g.key)))
     .map((g) => {
@@ -49,7 +54,12 @@ export function raidRows(
           if (raid?.group === g.key && row.rewardsTaken > 0) difficulties.add(raid.difficulty)
         }
       }
-      return { key: g.key, name: info.name, difficulties: [...difficulties], icon: info.icon ?? '' }
+      return {
+        key: g.key,
+        name: info.name,
+        difficulties: [...difficulties].map((name) => ({ name, color: colors.get(name) ?? '' })),
+        icon: info.icon ?? '',
+      }
     })
     .sort((a, b) => a.name.localeCompare(b.name))
 }

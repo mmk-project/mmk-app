@@ -1,24 +1,21 @@
 <script setup lang="ts">
-import { useIntervalFn } from '@vueuse/core'
-import { computed, onMounted, ref } from 'vue'
+import { useDisplayTime } from '@/lib/displayTime'
+import { computed } from 'vue'
 import ActivityHeader from '@/components/ActivityHeader.vue'
 import ProgressOverview from '@/components/ProgressOverview.vue'
 import { lang, t } from '@/lib/i18n'
-import { usePickedCharacter } from '@/lib/pickedCharacter'
 import { useProgressNow } from '@/stores/progressNow'
 import { abyssWeek, blackHoles, raidRows, summonBarrier } from '@/lib/records'
 import { iconUrl } from '@/lib/backend'
 import { useNamesStore } from '@/stores/names'
 import { usePrefsStore } from '@/stores/prefs'
-import { useProgressStore } from '@/stores/progress'
+import { usePageCharacter } from '@/lib/activityPage'
 
 defineProps<{ phone: boolean }>()
-const store = useProgressStore()
+const { chars, pick, char } = usePageCharacter()
 const names = useNamesStore()
-onMounted(() => void store.load())
 
-const now = ref(Date.now() / 1000)
-useIntervalFn(() => (now.value = Date.now() / 1000), 1000)
+const now = useDisplayTime()
 
 /** Leave out the missions that need a membership the account lacks: the setting, switched here too. */
 const prefs = usePrefsStore()
@@ -26,8 +23,6 @@ const noMembership = computed({
   get: () => prefs.hideMembershipMissions,
   set: (v: boolean) => void prefs.setPrefs({ hideMembershipMissions: v }),
 })
-const chars = computed(() => store.progress.characters)
-const { pick, char } = usePickedCharacter(chars)
 
 /** How the picked character's missions stand now, by the game's rules (worked out by the app). */
 const standing = useProgressNow()
@@ -81,5 +76,5 @@ const records = computed(() => {
     :image="image"
     :records="records"
   />
-  <p v-else class="text-muted p-3">{{ t('common.noMissionData') }}</p>
+  <p v-else class="ui-empty">{{ t('common.noMissionData') }}</p>
 </template>

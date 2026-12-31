@@ -1,18 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed } from 'vue'
 import StockBrowser from '@/components/StockBrowser.vue'
 import { catalogOf } from '@/lib/inventory'
 import { iconUrl } from '@/lib/backend'
 import { lang } from '@/lib/i18n'
 import { useNamesStore } from '@/stores/names'
-import { useProgressStore } from '@/stores/progress'
+import { usePageProgress } from '@/lib/activityPage'
 import { useBarterStore } from '@/stores/barter'
 import type { InventoryEntry } from '@/types'
 
 const names = useNamesStore()
 const account = useBarterStore()
-const progress = useProgressStore()
-onMounted(() => progress.load())
+const progress = usePageProgress()
 const catalog = computed(() => catalogOf(names.names))
 function image(entry: InventoryEntry) {
   if (!names.iconsReady || !entry.icon) return

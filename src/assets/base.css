@@ -10,15 +10,13 @@
 }
 button.hit-row { @apply text-left cursor-pointer whitespace-nowrap hover:bg-white/5; }
 .hit-row small { @apply text-xs; }
-html, body { height: 100%; }
+html, body, #app { height: 100%; touch-action: pan-x pan-y; }
 body {
   @apply bg-bg text-text text-sm font-sans select-none overflow-hidden;
 }
 /* A floating window over the game (src/overlay/): the game shows through what is not a card. */
 html.overlay, html.overlay body, html.overlay #app { background: transparent; height: auto; }
 html.overlay #app { display: block; }
-
-#app { height: 100%; }
 
 .drawer[data-state='open'] { animation: drawer-in 0.2s ease-out; }
 .drawer[data-state='closed'] { animation: drawer-out 0.15s ease-in; }
@@ -36,3 +34,15 @@ input[type='number'] { appearance: textfield; }
 /* Opened from a phone's home screen (main.ts marks it): the page runs edge to edge.
    Pinned to the screen: turning the phone can leave the page scrolled, which pushed the top bar under the system bar. */
 :root.app-mode #app { position: fixed; inset: 0; height: auto; }
+
+/* Dialog portals sit outside the frame. Center their panels in the usable viewport, keeping the backdrop full screen. */
+:root {
+  --dialog-width: 100vw;
+  --dialog-height: 100dvh;
+}
+:root.iphone-app {
+  --dialog-inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  --dialog-width: calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right));
+  --prompt-min-width: min(16rem, var(--dialog-width));
+  --dialog-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+}

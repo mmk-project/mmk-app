@@ -388,7 +388,7 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
-fn send(push: &Push, agent: &ureq::Agent, sub: &Subscription, plain: &[u8], now: u64) -> Sent {
+fn send(push: &Push, agent: &ureq::Agent, sub: &Subscription, plain: &[u8], ttl: u32) -> Sent {
     let Some(body) = encrypt(sub, plain) else {
         return Sent::Failed("could not encrypt".into());
     };
@@ -398,7 +398,7 @@ fn send(push: &Push, agent: &ureq::Agent, sub: &Subscription, plain: &[u8], now:
         .take(3)
         .collect::<Vec<_>>()
         .join("/");
-    let Some(auth) = push.authorization(&origin, now) else {
+    let Some(auth) = push.authorization(&origin, crate::notify::unix_now() as u64) else {
         return Sent::Failed("could not sign".into());
     };
     let r = agent
@@ -406,7 +406,7 @@ fn send(push: &Push, agent: &ureq::Agent, sub: &Subscription, plain: &[u8], now:
         .header("Authorization", &auth)
         .header("Content-Encoding", "aes128gcm")
         .header("Content-Type", "application/octet-stream")
-        .header("TTL", &TTL.to_string())
+        .header("TTL", &ttl.to_string())
         .header("Urgency", "normal")
         .send(&body[..]);
     match r {
@@ -490,7 +490,6 @@ fn deliver_to(
     }
     let json = serde_json::to_string(n).map_err(Undelivered::whole)?;
     let agent = agent();
-    let now = crate::notify::unix_now() as u64;
     let mut failed = Undelivered {
         targets: vec![],
         why: String::new(),
@@ -505,7 +504,18 @@ fn deliver_to(
                 continue;
             }
         };
-        match send(push, &agent, &sub, message.as_bytes(), now) {
+        // One slow subscription can outlast the hourly reminder. Limit each phone's queue time
+        // at the point of sending (zero seconds means immediate delivery only).
+        let ttl = if matches!(n.subject, crate::notify::Subject::HourlySummon { .. }) {
+            let remaining = n.until - crate::notify::unix_now();
+            if remaining <= 0.0 {
+                break;
+            }
+            TTL.min(remaining as u32)
+        } else {
+            TTL
+        };
+        match send(push, &agent, &sub, message.as_bytes(), ttl) {
             Sent::Done => {}
             Sent::Gone => {
                 crate::log::info(format_args!(
@@ -553,13 +563,7 @@ pub fn try_device(app: &AppHandle, id: &str) -> Result<(), Msg> {
     let shown: serde_json::Value =
         serde_json::from_str(&crate::notice_for(app, Some(id), &json)).map_err(Msg::text)?;
     let message = message_of(&shown, "mmk-test", true);
-    match send(
-        &push,
-        &agent(),
-        &sub,
-        message.as_bytes(),
-        crate::notify::unix_now() as u64,
-    ) {
+    match send(&push, &agent(), &sub, message.as_bytes(), TTL) {
         Sent::Done => Ok(()),
         Sent::Gone => {
             push.unsubscribe(id);
@@ -1018,6 +1022,48 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn hourly_summon_only_reaches_the_push_service_while_useful() {
+        let path = temp("summon");
+        let push = LocalPush(Push::load(path.clone(), &crate::fs::Found::default()));
+        let mut phone = Phone::new();
+        let (url, rx) = fake_service(201);
+        push.0
+            .file
+            .lock()
+            .subs
+            .insert("a".into(), (phone.subscription(&url), 0.));
+        let now = crate::notify::unix_now();
+        let mut n = Notice {
+            id: 42,
+            at: now - 12.5,
+            character: "A".into(),
+            subject: crate::notify::Subject::HourlySummon { left: 3 },
+            quiet: false,
+            channels: vec![Channel::Push],
+            until: now + 7.5,
+            failed: vec![],
+        };
+        push.deliver(&n, &HashMap::new(), None).unwrap();
+        let (head, body) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let ttl: u32 = head
+            .lines()
+            .find_map(|line| {
+                line.to_lowercase()
+                    .strip_prefix("ttl:")
+                    .map(|v| v.trim().parse().unwrap())
+            })
+            .unwrap();
+        assert!((1..=7).contains(&ttl), "ttl was {ttl}");
+        let message: serde_json::Value = serde_json::from_slice(&phone.open(&body)).unwrap();
+        assert_eq!(message["tag"], "mmk-42");
+
+        // The service has hung up. Any attempt to send again would now fail.
+        n.until = now;
+        push.deliver(&n, &HashMap::new(), None).unwrap();
+        std::fs::remove_dir_all(path.parent().unwrap()).ok();
+    }
+
+    #[test]
     fn a_message_goes_to_the_service_signed_and_encrypted_and_a_gone_phone_is_told() {
         let path = temp("send");
         let push = Push::load(path.clone(), &crate::fs::Found::default());
@@ -1029,7 +1075,7 @@ pub(crate) mod tests {
             &agent(),
             &phone.subscription(&url),
             br#"{"title":"MMK"}"#,
-            2_000_000,
+            TTL,
         );
         assert_eq!(sent, Sent::Done);
         let (head, body) = got.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1077,13 +1123,7 @@ pub(crate) mod tests {
         ] {
             let (url, _got) = fake_service(status);
             assert_eq!(
-                send(
-                    &push,
-                    &agent(),
-                    &Phone::new().subscription(&url),
-                    b"x",
-                    2_000_000
-                ),
+                send(&push, &agent(), &Phone::new().subscription(&url), b"x", TTL),
                 want
             );
         }

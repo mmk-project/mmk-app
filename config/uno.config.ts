@@ -164,6 +164,7 @@ export default defineConfig({
     },
   ],
   rules: [
+    ['series-name', { color: 'color-mix(in srgb, var(--series-ink), var(--colors-strong) 45%)' }],
     ['damage-line', {
       'background-image': 'linear-gradient(var(--bar), var(--bar))',
       'background-size': 'var(--fraction) calc(var(--spacing) * 0.5)',
@@ -173,7 +174,6 @@ export default defineConfig({
   ],
   shortcuts: {
     ...uiShortcuts,
-    btn: 'inline-flex items-center justify-center gap-1 rounded-lg border border-line bg-raised px-3 py-1 text-text cursor-pointer hover:(border-line-strong bg-hover) active:translate-y-px disabled:(opacity-50 cursor-default) focus-visible:(outline-2 outline-accent/60) max-sm:px-2',
     pop: 'bg-bg border border-line rounded-lg text-xs',
     hint: 'text-xs text-muted',
   },

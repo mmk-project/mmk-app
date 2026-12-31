@@ -1,6 +1,6 @@
-import { ref, onBeforeUnmount } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import jsQR from 'jsqr'
-import { report } from '@/lib/report'
+import { report, ViewerConnectionError } from '@/lib/report'
 
 // Access keys travel in the fragment of a pairing link, never in an HTTP address.
 export interface ScannedLink {
@@ -98,13 +98,14 @@ export async function verifyLink(
   }
 }
 
-export async function openSession(key: string) {
+export async function openSession(key: string, rejected?: () => void) {
   const response = await fetch('/api/session', {
     method: 'POST',
     headers: { 'x-mmk-key': key },
     redirect: 'error',
     signal: AbortSignal.timeout(timeout),
   })
+  if (response.status === 401) rejected?.()
   return response.status === 204
 }
 
@@ -140,10 +141,11 @@ export async function adopt(
 }
 
 /** The host refused the access key (none yet, or one it no longer uses): a new one is to be scanned. */
-export class KeyRejected extends Error {}
+export class KeyRejected extends ViewerConnectionError {}
 
 /** The scanner owns its stream. A late camera grant is released after cancellation. */
 export function useScanner(take: (value: string) => boolean) {
+  const active = ref(false)
   const video = ref<HTMLVideoElement | null>(null)
   const error = ref<'' | 'scan.cameraDenied' | 'scan.needsHttps' | 'scan.notMmkLink'>('')
   let stream: MediaStream | null = null
@@ -152,6 +154,7 @@ export function useScanner(take: (value: string) => boolean) {
 
   function stop() {
     seq++
+    active.value = false
     clearTimeout(timer)
     stream?.getTracks().forEach((tr) => tr.stop())
     stream = null
@@ -159,12 +162,14 @@ export function useScanner(take: (value: string) => boolean) {
   }
 
   async function start() {
+    if (active.value) return
     const mine = ++seq
     error.value = ''
     if (!navigator.mediaDevices?.getUserMedia) {
-      error.value = 'scan.needsHttps'
+      error.value = window.isSecureContext ? 'scan.cameraDenied' : 'scan.needsHttps'
       return
     }
+    active.value = true
     try {
       const s = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' } },
@@ -174,7 +179,10 @@ export function useScanner(take: (value: string) => boolean) {
       stream = s
     } catch (e) {
       report('getUserMedia')(e)
-      if (mine === seq) error.value = 'scan.cameraDenied'
+      if (mine === seq) {
+        error.value = 'scan.cameraDenied'
+        stop()
+      }
       return
     }
     // The dialog's content mounts a tick after it opens.
@@ -204,7 +212,7 @@ export function useScanner(take: (value: string) => boolean) {
         ctx.drawImage(v, 0, 0, canvas.width, canvas.height)
         const img = ctx.getImageData(0, 0, canvas.width, canvas.height)
         const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' })
-        if (code && take(code.data)) return
+        if (code && take(code.data)) return stop()
         if (code) error.value = 'scan.notMmkLink'
       }
       timer = window.setTimeout(tick, 150)
@@ -212,6 +220,7 @@ export function useScanner(take: (value: string) => boolean) {
     tick()
   }
 
+  onMounted(start)
   onBeforeUnmount(stop)
-  return { video, error, start, stop }
+  return { video, active, error, start, stop }
 }

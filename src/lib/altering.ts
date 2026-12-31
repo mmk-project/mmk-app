@@ -81,8 +81,13 @@ export function facilities(
   names: Pick<GameNames, 'alteringItems'>,
   now: number,
 ): { busy: FacilityRow[]; idle: AlterStation[]; all: FacilityRow[] } {
-  // Old saves lack levels. Keep those rows aligned with the widest observed queue until the next snapshot.
-  const width = Math.max(1, ...a.queues.map(q => Math.max(q.capacity ?? 0, q.works.length)))
+  // A collected job leaves evidence of width, not evidence of a free slot.
+  const width = Math.max(
+    1,
+    ...a.queues.map((q) => Math.max(q.capacity ?? 0, q.works.length)),
+    ...Object.values(a.knownSlots ?? {}),
+    ...Object.values(a.observedSlots ?? {}),
+  )
   const rows = a.queues
     .map((q): FacilityRow => {
       const works = q.works.map((w): WorkRow => {
@@ -113,7 +118,11 @@ export function facilities(
     })
     .sort((x, y) => order(x.facility) - order(y.facility))
   const all = FACILITIES.map(
-    (facility): FacilityRow => rows.find((r) => r.facility === facility) ?? { facility, displaySlots: width, works: [], done: 0, left: 0 },
+    (facility): FacilityRow => {
+      const capacity = a.knownSlots?.[facility]
+      return rows.find((r) => r.facility === facility) ??
+        { facility, capacity, displaySlots: capacity ?? width, works: [], done: 0, left: 0 }
+    },
   )
   return {
     busy: rows.filter((r) => r.works.length),

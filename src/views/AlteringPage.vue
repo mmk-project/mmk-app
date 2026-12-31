@@ -1,19 +1,17 @@
 <script setup lang="ts">
-import { useIntervalFn } from '@vueuse/core'
-import { computed, onMounted, ref } from 'vue'
+import { useDisplayTime } from '@/lib/displayTime'
+import { computed } from 'vue'
 import { workBoard } from '@/components/widgets'
 import WorkSlots from '@/components/WorkSlots.vue'
 import { lang, t } from '@/lib/i18n'
 import { when } from '@/lib/format'
 import { useNamesStore } from '@/stores/names'
-import { useProgressStore } from '@/stores/progress'
+import { usePageProgress } from '@/lib/activityPage'
 
 defineProps<{ phone: boolean }>()
-const store = useProgressStore()
+const store = usePageProgress()
 const names = useNamesStore()
-onMounted(() => void store.load())
-const now = ref(Date.now() / 1000)
-useIntervalFn(() => (now.value = Date.now() / 1000), 1000)
+const now = useDisplayTime()
 
 const work = computed(() => workBoard(store.progress, names.names, names.iconsReady, now.value))
 </script>

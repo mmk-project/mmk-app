@@ -1,23 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import DialogPanel from './DialogPanel.vue'
+import DialogHeader from './DialogHeader.vue'
+import TabStrip from './TabStrip.vue'
+import RadioOption from './RadioOption.vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { encode } from 'uqr'
 import { api, readOnly } from '@/lib/backend'
 import type { SettingsOperations } from './settingsOperations'
-import {
-  DialogRoot,
-  DialogPortal,
-  DialogOverlay,
-  DialogContent,
-  DialogTitle,
-  DialogClose,
-  ToggleGroupRoot,
-  ToggleGroupItem,
-  RadioGroupRoot,
-  RadioGroupItem,
-  RadioGroupIndicator,
-} from 'reka-ui'
-import UiIcon from './UiIcon.vue'
-import Icon from './Icon.vue'
+import { DialogRoot, RadioGroupRoot, TabsContent, TabsRoot } from 'reka-ui'
 import { TABLES, type Lang } from '@/lib/localeText'
 import { settingsText } from './settingsText'
 
@@ -34,7 +24,8 @@ const failed = ref(false)
 const networks = ref<Network[]>([])
 const index = ref(0)
 const network = computed(() => networks.value[index.value])
-const mode = ref<'admin' | 'view'>('view')
+const modes = ['view', 'admin'] as const
+const mode = ref<(typeof modes)[number]>('view')
 const url = computed(() => network.value?.[mode.value])
 // Inline SVG needs no data: or blob: exception in the host's image policy.
 const image = computed(() => {
@@ -87,119 +78,93 @@ async function load() {
   }
 }
 onMounted(load)
-function select(i: number, admin: boolean) {
+watch([mode, index], () => {
   attempt++
-  index.value = i
-  mode.value = admin && network.value?.admin ? 'admin' : 'view'
   copied.value = undefined
-}
+})
 </script>
 <template>
   <DialogRoot :open="true" @update:open="!$event && emit('close')">
-    <DialogPortal>
-      <DialogOverlay class="fixed inset-0 z-60 bg-black/45" />
-      <DialogContent
-        :aria-describedby="undefined"
-        class="link-dialog fixed z-60 inset-0 m-auto w-[29rem] max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-1rem)] h-fit ui-panel shadow-xl text-sm text-strong flex flex-col"
-      >
-        <header class="shrink-0 flex gap-2 px-4 py-2.5 items-center border-b border-line">
-          <Icon name="qr" :size="20" class="text-accent" />
-          <DialogTitle class="flex-1 font-semibold text-base">{{ l['common.openPhone'] }}</DialogTitle>
-          <DialogClose
-            class="ctl-focus ctl-icon-compact grid place-items-center cursor-pointer text-muted hover:text-strong"
-            :aria-label="l['common.close']"
-            data-testid="qr-close"
-          >
-            <UiIcon name="close" :size="16" />
-          </DialogClose>
-        </header>
-        <div v-if="url" class="content flex flex-col min-h-0 px-4 pb-4 pt-3">
-          <ToggleGroupRoot
-            v-if="network?.admin"
-            type="single"
-            orientation="horizontal"
-            :aria-label="t.connectionMode"
-            class="ctl-segments ctl-standard shrink-0 shadow-sm"
-            :model-value="mode"
-            @update:model-value="$event && select(index, $event === 'admin')"
-          >
-            <ToggleGroupItem value="view" class="ctl-segment flex-1" data-testid="qr-view">{{
-              l['settings.remote.view']
-            }}</ToggleGroupItem>
-            <ToggleGroupItem value="admin" class="ctl-segment flex-1" data-testid="qr-admin">{{
-              l['settings.remote.admin']
-            }}</ToggleGroupItem>
-          </ToggleGroupRoot>
-          <p class="text-xs mt-2" :class="mode === 'admin' ? 'text-warn font-medium' : 'text-muted'">
-            {{ mode === 'admin' ? t.privateLink : t.viewLink }}
-          </p>
-          <div class="qr-grid grid min-h-0 gap-5 my-4">
-            <svg
-              v-if="image"
-              data-testid="qr-code"
-              role="img"
-              aria-label="QR Code"
-              class="code place-self-center rounded-lg bg-white aspect-square max-h-full"
-              shape-rendering="crispEdges"
-              :viewBox="'0 0 ' + image.size + ' ' + image.size"
-            >
-              <path fill="black" :d="image.path" />
-            </svg>
-            <div class="min-h-0 min-w-0 flex flex-col">
-              <h3 class="text-muted text-xs font-medium mb-1">
-                {{ t.network }} <span v-if="networks.length > 3" class="tabular-nums">({{ networks.length }})</span>
-              </h3>
-              <RadioGroupRoot
-                class="ui-scroll divide-y divide-line"
-                :model-value="index"
-                :aria-label="t.network"
-                orientation="vertical"
-                @update:model-value="select(Number($event), mode === 'admin')"
+    <DialogPanel variant="qr" class="link-dialog">
+      <DialogHeader
+        icon="qr"
+        :title="l['common.openPhone']"
+        :close-label="l['common.close']"
+        close-test-id="qr-close"
+      />
+      <TabsRoot v-if="network?.view" v-model="mode" class="flex flex-col min-h-0">
+        <TabStrip
+          :tabs="modes"
+          :aria-label="t.connectionMode"
+          class="shrink-0 shadow-[inset_0_-1px_0_var(--colors-line)]"
+          button-class="flex-1"
+          v-slot="{ item }"
+        >
+          {{ l[item === 'view' ? 'settings.remote.view' : 'settings.remote.admin'] }}
+        </TabStrip>
+        <TabsContent v-for="id in modes" :key="id" :value="id" class="ui-focus min-h-0 flex flex-col">
+          <p v-if="!url" class="ui-empty-list" role="status">{{ t.adminUnavailable }}</p>
+          <div v-else class="content flex flex-col min-h-0 px-4 pb-4">
+            <p class="text-xs mt-2" :class="mode === 'admin' ? 'text-warn font-medium' : 'text-muted'">
+              {{ mode === 'admin' ? t.privateLink : t.viewLink }}
+            </p>
+            <div class="qr-grid grid min-h-0 gap-5 my-4">
+              <svg
+                v-if="image"
+                data-testid="qr-code"
+                role="img"
+                aria-label="QR Code"
+                class="code place-self-center rounded-lg bg-white aspect-square max-h-full"
+                shape-rendering="crispEdges"
+                :viewBox="'0 0 ' + image.size + ' ' + image.size"
               >
-                <label
-                  v-for="(entry, i) in networks"
-                  :key="entry.ip"
-                  class="ctl-option cursor-pointer flex items-center gap-2.5 px-0.75 py-1.25 focus-within:(outline-2 -outline-offset-2 outline-[var(--colors-focus)])"
+                <path fill="black" :d="image.path" />
+              </svg>
+              <div class="min-h-0 min-w-0 flex flex-col">
+                <h3 class="text-muted text-xs font-medium mb-1">
+                  {{ t.network }} <span v-if="networks.length > 3" class="tabular-nums">({{ networks.length }})</span>
+                </h3>
+                <RadioGroupRoot
+                  class="ui-scroll divide-y divide-line"
+                  v-model="index"
+                  :aria-label="t.network"
+                  orientation="vertical"
                 >
-                  <RadioGroupItem
+                  <RadioOption
+                    v-for="(entry, i) in networks"
+                    :key="entry.ip"
                     :value="i"
-                    :aria-label="entry.name + ' ' + entry.ip"
-                    class="outline-none ctl-check shrink-0 grid place-items-center rounded-full border border-muted aria-checked:border-accent cursor-pointer"
+                    :label="entry.name + ' ' + entry.ip"
+                    row
                   >
-                    <RadioGroupIndicator class="bg-accent rounded-full size-2.5" />
-                  </RadioGroupItem>
-                  <span class="network min-w-0 flex-1">
-                    <span class="block font-medium truncate" :title="entry.name">{{ entry.name }}</span>
-                    <span class="block shrink-0 text-xs font-mono text-muted">{{ entry.ip }}</span>
-                  </span>
-                </label>
-              </RadioGroupRoot>
+                    <span class="network min-w-0 flex-1">
+                      <span class="block font-medium truncate" :title="entry.name">{{ entry.name }}</span>
+                      <span class="block shrink-0 text-xs font-mono text-muted">{{ entry.ip }}</span>
+                    </span>
+                  </RadioOption>
+                </RadioGroupRoot>
+              </div>
             </div>
+            <div class="copy flex items-center gap-3 border-t border-line pt-3">
+              <span
+                class="min-w-0 flex-1 wrap-anywhere text-balance font-mono text-xs text-chip select-text"
+                data-testid="qr-url"
+                >{{ url }}</span
+              >
+              <button class="ctl-primary ctl-standard min-w-24" data-testid="qr-copy" aria-live="polite" @click="copy(url)">
+                {{ copied ? l['webAccess.copied'] : t.copyLink }}
+              </button>
+            </div>
+            <span v-if="copied === false" class="text-xs text-bad" role="alert">{{ t.copyError }}</span>
           </div>
-          <div class="copy flex items-center gap-3 border-t border-line pt-3">
-            <span
-              class="min-w-0 flex-1 wrap-anywhere text-balance font-mono text-xs text-chip select-text"
-              data-testid="qr-url"
-              >{{ url }}</span
-            >
-            <button
-              class="ctl-primary ctl-standard min-w-24"
-              data-testid="qr-copy"
-              aria-live="polite"
-              @click="copy(url)"
-            >
-              {{ copied ? l['webAccess.copied'] : t.copyLink }}
-            </button>
-          </div>
-          <span v-if="copied === false" class="text-xs text-bad" role="alert">{{ t.copyError }}</span>
-        </div>
-        <p v-else-if="waiting" class="p-4" role="status">{{ t.waiting }}</p>
-        <div v-else class="p-4 flex gap-2 items-center">
-          <span class="flex-1" role="alert">{{ failed ? t.readError : l['webAccess.noAddress'] }}</span>
-          <button data-testid="qr-retry" class="ctl-button ctl-standard" @click="load">{{ t.retry }}</button>
-        </div>
-      </DialogContent>
-    </DialogPortal>
+        </TabsContent>
+      </TabsRoot>
+      <p v-else-if="waiting" class="p-4" role="status">{{ t.waiting }}</p>
+      <div v-else class="p-4 flex gap-2 items-center">
+        <span class="flex-1" role="alert">{{ failed ? t.readError : l['webAccess.noAddress'] }}</span>
+        <button data-testid="qr-retry" class="ctl-button ctl-standard" @click="load">{{ t.retry }}</button>
+      </div>
+    </DialogPanel>
   </DialogRoot>
 </template>
 <style scoped>
