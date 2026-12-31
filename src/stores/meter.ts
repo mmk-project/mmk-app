@@ -306,7 +306,7 @@ export function useFightDetail() {
           name: names.buffName(e.key),
           image: names.effectIcon(e.key),
           negative: names.debuffs.has(e.key),
-          left: remaining(e.timer?.expires),
+          ...remaining(e.timer),
         }]
       }),
     }

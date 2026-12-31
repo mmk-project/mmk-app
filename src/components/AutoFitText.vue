@@ -1,19 +1,36 @@
+<script lang="ts">
+// Keep the leading and trailing parts of an overflowing name, including its suffix.
+export function abbreviateMiddle(text: string, fits: (candidate: string) => boolean) {
+  const chars = Array.from(text)
+  let candidate = text
+  for (let n = chars.length - 1; n >= 2; n--) {
+    candidate = chars.slice(0, Math.ceil(n / 2)).join('') + '…' + chars.slice(-Math.floor(n / 2)).join('')
+    if (fits(candidate)) break
+  }
+  return candidate
+}
+</script>
+
 <script setup lang="ts">
-import { ref, useTemplateRef } from 'vue'
+import { ref, useTemplateRef, watch } from 'vue'
 import { useResizeObserver } from '@vueuse/core'
 
 // The surrounding layout allocates the width and supplies the normal font.
 // extraWidth reserves room for inline icons and gaps in the slot at each candidate font size.
 // The consumer can replace wrapping with a custom overflow presentation.
-withDefaults(defineProps<{ text: string; minSize?: string; extraWidth?: string }>(), {
-  minSize: '0.625rem',
-})
+const props = withDefaults(
+  defineProps<{ text: string; minSize?: string; extraWidth?: string; abbreviate?: boolean }>(),
+  {
+    minSize: '0.625rem',
+  },
+)
 const emit = defineEmits<{ measured: [pixels: number] }>()
 const box = useTemplateRef('box')
 const normal = useTemplateRef('normal')
 const floor = useTemplateRef('floor')
 const probe = useTemplateRef('probe')
 const size = ref<string>()
+const abbreviated = ref<string>()
 const fit = ref<'normal' | 'smaller' | 'overflow'>('normal')
 
 function measure() {
@@ -36,6 +53,14 @@ function measure() {
   if (min === max || minimum.getBoundingClientRect().width > room) {
     fit.value = 'overflow'
     size.value = min + 'px'
+    if (props.abbreviate) {
+      test.style.fontSize = min + 'px'
+      abbreviated.value = abbreviateMiddle(props.text, (candidate) => {
+        test.textContent = candidate
+        return test.getBoundingClientRect().width <= room
+      })
+      test.textContent = props.text
+    }
     emit('measured', min)
     return
   }
@@ -52,8 +77,9 @@ function measure() {
   size.value = lo + 'px'
   emit('measured', lo)
 }
-// The probe is intentionally outside the observed set. Only the allocated
-// width and the reference font measurements can require a new fit.
+// An equally wide replacement name can still need a different abbreviation.
+if (props.abbreviate) watch(() => props.text, measure, { flush: 'post' })
+// The probe is outside the observed set so trying out sizes cannot trigger a resize loop.
 useResizeObserver([box, normal, floor], measure, { box: 'border-box' })
 </script>
 
@@ -70,9 +96,10 @@ useResizeObserver([box, normal, floor], measure, { box: 'border-box' })
       data-fit-text
       :style="{ fontSize: size }"
       class="block"
-      :class="fit === 'overflow' ? 'whitespace-normal wrap-anywhere text-balance' : 'whitespace-nowrap'"
+      :class="fit === 'overflow' && !abbreviate ? 'whitespace-normal wrap-anywhere text-balance' : 'whitespace-nowrap'"
     >
-      <slot v-if="fit === 'overflow' && $slots.overflow" name="overflow">{{ text }}</slot>
+      <template v-if="fit === 'overflow' && abbreviate">{{ abbreviated }}</template>
+      <slot v-else-if="fit === 'overflow' && $slots.overflow" name="overflow">{{ text }}</slot>
       <slot v-else>{{ text }}</slot>
     </span>
   </span>

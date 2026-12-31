@@ -959,6 +959,11 @@ export type NotifyConfig = {
    * Empty allows any current character. IDs stay decimal strings across the UI boundary.
    */
   summonCharacters: Array<string>
+  /**
+   * First and last local hours to remind, inclusive. A later first hour spans midnight.
+   */
+  summonFirstHour: number
+  summonLastHour: number
   quiet: QuietHours
 }
 
@@ -1090,7 +1095,24 @@ export type Ranking = {
   duration: number
   dps: number
   total: number
+  /**
+   * Full party in the same order as the combat detail, including hidden owners.
+   */
+  actors: Array<RankActor>
   rows: Array<RankRow>
+}
+
+/**
+ * Identity for the shared combat palette. Decimal IDs stay exact in the webview.
+ */
+export type RankActor = {
+  id: string
+  kind: ActorKind
+  /**
+   * One of ours (our own character, or one marked by hand).
+   */
+  mine: boolean
+  pet: [number, string] | null
 }
 
 /**
@@ -1098,16 +1120,15 @@ export type Ranking = {
  */
 export type RankRow = {
   /**
+   * Index in Ranking.actors before folding, sorting and truncation.
+   */
+  actor: number
+  /**
    * Empty: not announced to us.
    */
   name: string
   job: number | null
   total: number
-  /**
-   * One of ours (our own character, or one marked by hand).
-   */
-  mine: boolean
-  pet: boolean
 }
 
 /**
@@ -2011,7 +2032,17 @@ export type BarterPurchaseState = {
 /**
  * The altering facilities, each with its queue (names in `GameNames::altering_items`).
  */
-export type AlterStationState = { queues: Array<AlteringQueueState> }
+export type AlterStationState = {
+  queues: Array<AlteringQueueState>
+  /**
+   * Only a layout lower bound, never a count of unlocked slots.
+   */
+  observedSlots?: { [key in AlterStation]?: number }
+  /**
+   * Known capacities for facilities omitted from a later board (including an explicit clear).
+   */
+  knownSlots?: { [key in AlterStation]?: number }
+}
 
 export type AlteringQueueState = {
   facility: AlterStation
@@ -2892,6 +2923,8 @@ export const DEFAULT_CONFIG: Config = {
       leadMins: 0,
     },
     summonCharacters: [],
+    summonFirstHour: 8,
+    summonLastHour: 22,
     quiet: {
       on: false,
       from: 1380,

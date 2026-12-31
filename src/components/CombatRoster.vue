@@ -1,33 +1,23 @@
 <script setup lang="ts">
+import SearchField from './SearchField.vue'
+import GroupCheckbox from './GroupCheckbox.vue'
+import ChoiceSelect from './ChoiceSelect.vue'
 import type { CombatantId } from '@/types'
-import { computed, ref, useTemplateRef, type ObjectDirective } from 'vue'
+import { computed, ref, useTemplateRef } from 'vue'
 import { createReusableTemplate } from '@vueuse/core'
 import {
   AvatarRoot,
   AvatarImage,
   AvatarFallback,
   CheckboxGroupRoot,
-  CheckboxRoot,
-  CheckboxIndicator,
   CollapsibleRoot,
   CollapsibleTrigger,
   CollapsibleContent,
   Toggle,
-  ToggleGroupRoot,
-  ToggleGroupItem,
-  SelectRoot,
-  SelectTrigger,
-  SelectContent,
-  SelectViewport,
-  SelectItem,
-  SelectItemText,
-  SelectValue,
-  SelectPortal,
-  SelectItemIndicator,
 } from 'reka-ui'
+import AutoFitText from './AutoFitText.vue'
 import MatchText from './MatchText.vue'
 import UiIcon from './UiIcon.vue'
-import Icon from './Icon.vue'
 import {
   analysisRows,
   sideText,
@@ -41,7 +31,7 @@ import {
 import { compareCombatantIds } from '@/lib/party'
 import { compact, fmt, pct } from '@/lib/format'
 import { t, lang } from '@/lib/i18n'
-import { seriesInk, type CombatArt } from './combat'
+import { damageLine, type CombatArt } from './combat'
 
 const props = defineProps<{ fight: Fight; groups: Who[]; span: Span; art: CombatArt; live: boolean }>()
 const focus = defineModel<CombatantId | null>('focus', { required: true })
@@ -52,54 +42,11 @@ const exactLabel = computed(() => ({ 'zh-TW': '精確', ja: '詳細', en: 'Exact
 const format = (value: number) => (exact.value ? fmt(value) : compact(value))
 const query = ref('')
 const job = ref('*')
-const kind = ref('all')
 const search = useTemplateRef('search')
 
-// Reserve the remaining width for the name. Refit on a resize or new character,
-// without letting a smaller font change the row's line box.
-const observers = new WeakMap<HTMLElement, ResizeObserver>()
-function fitName(el: HTMLElement) {
-  const name = el.title
-  el.textContent = name
-  el.style.fontSize = ''
-  if (!el.clientWidth || el.scrollWidth <= el.clientWidth) return
-  let size = parseFloat(getComputedStyle(el).fontSize)
-  while (size > 10 && el.scrollWidth > el.clientWidth) {
-    size = Math.max(10, size - 1)
-    el.style.fontSize = size + 'px'
-  }
-  if (el.scrollWidth <= el.clientWidth) return
-  const chars = Array.from(name)
-  for (let n = chars.length - 1; n >= 2; n--) {
-    el.textContent = chars.slice(0, Math.ceil(n / 2)).join('') + '…' + chars.slice(-Math.floor(n / 2)).join('')
-    if (el.scrollWidth <= el.clientWidth) break
-  }
-}
-const vLiveName: ObjectDirective<HTMLElement, boolean> = {
-  mounted(el) {
-    const observer = new ResizeObserver(() => fitName(el))
-    observers.set(el, observer)
-    observer.observe(el)
-    fitName(el)
-  },
-  updated(el, { value, oldValue }, _, previous) {
-    // Selection can change font weight even when the allocated width stays fixed.
-    if (value !== oldValue || el.title !== previous?.props?.title) fitName(el)
-  },
-  unmounted(el) {
-    observers.get(el)?.disconnect()
-    observers.delete(el)
-  },
-}
 const player = (w: Who) => w.kind === 'player' || w.kind === 'self'
 const actors = computed(() => analysisRows(props.groups))
-const others = computed(() => analysisRows(props.fight.actors.filter((w) => !player(w))))
 const jobs = computed(() => [...new Set(actors.value.map((w) => w.job).filter(Boolean))].sort())
-const categories = computed(() => [
-  { id: 'all', label: t('common.all'), values: actors.value },
-  { id: 'players', label: t('analysis.players'), values: actors.value.filter(player) },
-  { id: 'others', label: t('analysis.summonsNpcs'), values: others.value },
-])
 const team = computed(() => total(props.fight.team, props.span))
 const seconds = computed(() => selectedSeconds(props.fight, props.span) || 1)
 function numbers(w: Who) {
@@ -116,8 +63,7 @@ function numbers(w: Who) {
 }
 const rows = computed(() => {
   const q = query.value.trim().toLowerCase()
-  const list = categories.value.find((c) => c.id === kind.value)!.values
-  return list
+  return actors.value
     .filter((w) => {
       if (job.value !== '*' && w.job !== job.value) return false
       if (!q) return true
@@ -132,96 +78,38 @@ const rows = computed(() => {
 type Row = ReturnType<typeof numbers>
 const [DefineCells, Cells] = createReusableTemplate<{ row: Row; part?: boolean; passive?: boolean }>()
 function line(row: Row) {
-  return { '--bar': row.w.color, '--fraction': Math.min(100, (100 * row.damage) / (rows.value[0]?.damage || 1)) + '%' }
+  return damageLine(row.w.color, row.damage, rows.value[0]?.damage ?? 0)
 }
 function choose(event: MouseEvent, id: CombatantId | null) {
   if ((event.target as Element).closest('button,input,[role=checkbox]')) return
   focus.value = props.live && focus.value === id ? null : id
 }
-function clearQuery() {
-  query.value = ''
-  search.value?.focus()
-}
 function showAll() {
-  kind.value = 'all'
   job.value = '*'
-  clearQuery()
+  search.value?.clear()
 }
 </script>
 <template>
   <section class="flex flex-col min-h-0 min-w-0 @container">
-    <div v-if="!live" class="grid gap-1.5 px-2 pt-2 min-w-0">
-      <div class="flex gap-1.5">
-        <label class="ctl-field ctl-standard flex-1 gap-1 pl-1.5 bg-bg">
-          <UiIcon name="search" :size="16" class="text-muted" />
-          <input
-            ref="search"
-            v-model="query"
-            type="search"
-            class="flex-1 w-0 outline-none text-xs"
-            :aria-label="t('analysis.searchPlaceholder')"
-            :placeholder="t('analysis.searchPlaceholder')"
-          />
-          <button
-            v-if="query"
-            data-testid="clear-fight-query"
-            class="grid place-items-center ctl-focus ctl-icon-compact rounded hover:bg-hover cursor-pointer"
-            :aria-label="t('common.close')"
-            @click="clearQuery"
-          >
-            <UiIcon name="close" />
-          </button>
-        </label>
-        <SelectRoot v-model="job">
-          <SelectTrigger
-            class="ctl-field ctl-standard w-28 max-w-42% justify-between px-2 text-xs gap-1 cursor-pointer bg-bg"
-            data-testid="fight-job"
-            :aria-label="t('analysis.job')"
-            ><SelectValue class="truncate" /><UiIcon name="chevron" :size="14"
-          /></SelectTrigger>
-          <SelectPortal
-            ><SelectContent
-              position="popper"
-              align="end"
-              :side-offset="3"
-              :collision-padding="6"
-              class="z-50 bg-panel rounded-lg border border-line-strong overflow-auto max-h-[var(--reka-select-content-available-height)]"
-            >
-              <SelectViewport
-                ><SelectItem
-                  v-for="name in ['*', ...jobs]"
-                  :key="name"
-                  :value="name"
-                  class="ctl-option flex items-center justify-between gap-2 text-sm px-3 data-[highlighted]:bg-hover cursor-pointer"
-                >
-                  <SelectItemText>{{ name === '*' ? t('analysis.jobAll') : name }}</SelectItemText><SelectItemIndicator
-                    >✓</SelectItemIndicator
-                  >
-                </SelectItem></SelectViewport
-              >
-            </SelectContent></SelectPortal
-          >
-        </SelectRoot>
-      </div>
-      <ToggleGroupRoot
-        class="ctl-segments ctl-standard w-full"
-        type="single"
-        :model-value="kind"
-        :aria-label="t('analysis.type')"
-        @update:model-value="
-          (value) => {
-            if (typeof value === 'string' && value) kind = value
-          }
-        "
-      >
-        <ToggleGroupItem
-          v-for="c in categories"
-          :key="c.id"
-          class="ctl-segment flex-auto text-xs px-1 whitespace-nowrap"
-          :value="c.id"
-          >{{ c.label }} {{ c.values.length }}</ToggleGroupItem
-        >
-      </ToggleGroupRoot>
+    <div v-if="!live" class="flex gap-1.5 px-2 pt-2 min-w-0">
+      <SearchField
+        ref="search"
+        v-model="query"
+        class="flex-1 gap-1 pl-1.5 bg-bg text-xs"
+        :label="t('analysis.searchPlaceholder')"
+        :clear-label="t('common.close')"
+        clear-id="clear-fight-query"
+      />
+      <ChoiceSelect
+        v-model="job"
+        menu-class="z-50"
+        align="end"
+        :side-offset="3"
+        class="w-28 max-w-42% justify-between px-2 text-xs gap-1 bg-bg"
+        data-testid="fight-job"
+        :aria-label="t('analysis.job')"
+        :choices="[{ value: '*', text: t('analysis.jobAll') }, ...jobs.map((value) => ({ value, text: value }))]"
+      />
     </div>
     <DefineCells v-slot="{ row: r, part, passive }">
       <td>
@@ -246,7 +134,7 @@ function showAll() {
               <AvatarFallback as-child><UiIcon name="person" class="!size-75% text-muted" /></AvatarFallback>
             </AvatarRoot>
             <UiIcon v-else-if="r.w.kind === 'pet'" name="pet" :size="15" />
-            <Icon v-else-if="r.w.kind === 'companion'" name="companion" :size="15" />
+            <UiIcon v-else-if="r.w.kind === 'companion'" name="companion" :size="15" />
             <Toggle
               v-if="!part && player(r.w)"
               data-testid="self"
@@ -266,23 +154,24 @@ function showAll() {
               :class="{ 'flex-1 min-w-0': live }"
               class="series-name ctl-focus truncate cursor-pointer text-left hover:underline aria-[current=true]:(underline font-bold)"
               :aria-current="focus === r.w.id || undefined"
-              :style="{ '--series-ink': seriesInk }"
               @click="focus = live && focus === r.w.id ? null : r.w.id"
             >
-              <span
+              <AutoFitText
                 v-if="live"
-                v-live-name="focus === r.w.id"
+                :text="r.w.name"
                 :title="r.w.name"
-                class="block text-sm leading-4 whitespace-nowrap"
+                min-size="10px"
+                abbreviate
+                class="text-sm leading-4"
               />
               <MatchText v-else :text="r.w.name" :query="query" />
             </button>
             <CollapsibleTrigger
               v-if="!live && r.w.parts"
               data-testid="summons"
-              class="summons ctl-focus rounded shrink-0 text-accent border border-line-strong px-0.5 cursor-pointer aria-expanded:bg-raised"
+              class="summons inline-flex items-center gap-0.5 ctl-focus rounded shrink-0 text-accent border border-line-strong px-0.5 cursor-pointer aria-expanded:bg-raised"
               :aria-label="r.w.name + ' ' + t('analysis.summonsN', { n: r.w.parts.length - 1 })"
-              ><span aria-hidden="true" class="inline-block">▸</span> {{ r.w.parts.length - 1 }}</CollapsibleTrigger
+              ><UiIcon name="chevron" :size="12" /> {{ r.w.parts.length - 1 }}</CollapsibleTrigger
             >
           </div>
           <span data-testid="damage" class="font-mono ml-auto" :title="fmt(r.damage)">{{ format(r.damage) }}</span>
@@ -371,14 +260,13 @@ function showAll() {
           >
             <td v-if="live" class="desktop text-chip">{{ index + 1 }}</td>
             <td v-else>
-              <CheckboxRoot
+              <GroupCheckbox
                 :value="r.w.id"
                 :aria-label="t('analysis.addToTrend', { name: r.w.name })"
                 :disabled="compared.length >= TEAM_LINES && !compared.includes(r.w.id)"
-                class="ctl-focus ctl-check grid place-items-center rounded-sm border border-muted cursor-pointer aria-checked:(bg-accent border-accent text-panel) disabled:(opacity-35 cursor-not-allowed)"
-              >
-                <CheckboxIndicator data-testid="compared" :data-name="r.w.name">✓</CheckboxIndicator>
-              </CheckboxRoot>
+                indicator-id="compared"
+                :indicator-name="r.w.name"
+              />
             </td>
             <Cells :row="r" />
           </tr>
@@ -417,9 +305,6 @@ function showAll() {
   </section>
 </template>
 <style scoped>
-.series-name {
-  color: color-mix(in srgb, var(--series-ink), var(--colors-strong) 45%);
-}
 [data-theme='warm'] .damage-line:hover .series-name {
   color: color-mix(in srgb, var(--series-ink), var(--colors-strong) 50%);
 }
@@ -453,8 +338,8 @@ td:not(:has(.identity)) {
 tr[data-viewing='true'] {
   background-color: var(--colors-selected);
 }
-[aria-expanded='true'] > span {
-  transform: rotate(90deg);
+.summons[aria-expanded='false'] > svg {
+  transform: rotate(-90deg);
 }
 @container (max-width:36rem) {
   .wide {

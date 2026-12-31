@@ -22,7 +22,7 @@ function mark(id: CombatantId) {
     v-model:range="range"
     @mark="mark"
   />
-  <p v-else class="h-full grid place-items-center text-muted">
+  <p v-else class="ui-empty-center">
     {{ !meter.view?.hits ? t('common.waitingFight') : detail ? t('analysis.noSkillData') : t('common.loading') }}
   </p>
 </template>

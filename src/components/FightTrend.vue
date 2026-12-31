@@ -166,7 +166,10 @@ useTimeGestures(canvas, {
     inspect(null)
   },
   pan: (dx) => {
-    view.value = panView([axis().from, axis().to], grid.value.duration, -dx * axis().perPx)
+    const { from, to, perPx } = axis()
+    // Keep the default full view when there is no room to pan.
+    if (to - from >= grid.value.duration) return
+    view.value = panView([from, to], grid.value.duration, -dx * perPx)
   },
   reset: () => {
     if (view.value) view.value = null

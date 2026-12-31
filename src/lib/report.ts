@@ -16,11 +16,15 @@ export function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
+/** Viewer connection failures already have a persistent prompt, or belong to a superseded connection. */
+export class ViewerConnectionError extends Error {}
+
 /** A handler for `.catch`: logs `where` and the error; with `show`, the status bar shows it too. */
 export function report(where: string, opts: { show?: boolean } = {}): (e: unknown) => undefined {
   return (e) => {
     console.warn(`[mmk] ${where}:`, e)
-    if (opts.show) problems.value = [...problems.value, { where, message: messageOf(e), at: Date.now() }].slice(-KEEP)
+    if (opts.show && !(e instanceof ViewerConnectionError))
+      problems.value = [...problems.value, { where, message: messageOf(e), at: Date.now() }].slice(-KEEP)
     return undefined
   }
 }

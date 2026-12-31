@@ -1,6 +1,8 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch, type Ref } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { dur, rate } from '@/lib/format'
+import { actorColors } from '@/lib/colors'
+import { theme } from '@/lib/theme'
 import type { useNamesStore } from '@/stores/names'
 import type { MapView, Notification, Ranking } from '@/types'
 import { api, iconUrl, listen, operationId, readOnly, inTauri, type OverlayWidget } from '@/lib/backend'
@@ -44,11 +46,12 @@ export type Facility = {
   name: string
   image?: string
   capacity?: number
+  displaySlots: number
   works: { name: string; image?: string; start: number; end: number }[]
 }
 export type WidgetData = {
   facilities: Facility[]
-  actors: { name: string; damage: number; job: string; image?: string; pet?: boolean; mine?: boolean }[]
+  actors: ReturnType<typeof rankActors>
   duration: string
   dps: string
   notices: { key?: number; title: string; detail: string; kind: 'hammer' | 'shop' | 'tasks' | 'list' }[]
@@ -127,6 +130,10 @@ export function applyWidgets(base: Config, change: WidgetChange) {
   return api.setConfig({ overlay: overlayDraft(base.overlay, change) }, base)
 }
 
+// Native begin replaces the current edit. Let a superseded begin and its
+// cancellation settle before opening the next handle on the same stage.
+let openingPlacement = Promise.resolve()
+
 // Subscribe before opening the stage. Cancelling while the listener is still
 // being installed must not open a handle after the settings window closed.
 export function nativePlacement(
@@ -138,31 +145,37 @@ export function nativePlacement(
   const panel = panels.find((p) => widgetNames[p] === widget)!
   const id = operationId()
   let active = true
-  let stop: (() => void) | undefined
+  const stops: Array<() => void> = []
   let started = false
-  // The transparent native stage never takes keyboard focus from the game.
-  // While the dialog owns focus forward only placement keys to this edit.
-  function keydown(event: KeyboardEvent) {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
-    if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter'].includes(event.key)) return
-    if (event.key === 'Enter' && event.target instanceof HTMLButtonElement) return
-    event.preventDefault()
-    const { key, shiftKey } = event
+  function send(event: 'overlay-key' | 'overlay-size', payload: object) {
+    if (!inTauri || !active || !started) return
     void import('@tauri-apps/api/event')
       .then(({ emitTo }) => {
-        if (active) return emitTo('ov-stage', 'overlay-key', { id, key, shiftKey })
+        if (active) return emitTo('ov-stage', event, { id, ...payload })
       })
-      .catch(report('placement key'))
+      .catch(report(event))
+  }
+  function resize() {
+    send('overlay-size', { size: draft[widget].size })
+  }
+  // The native stage never takes keyboard focus. Only its launch button
+  // forwards placement keys, leaving the other settings controls alone.
+  function keydown(event: KeyboardEvent) {
+    if (!inTauri || !active || !started || event.defaultPrevented || event.isComposing) return
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter'].includes(event.key)) return
+    event.preventDefault()
+    send('overlay-key', { key: event.key, shiftKey: event.shiftKey })
   }
   function close() {
     if (!active) return
     active = false
     window.removeEventListener('pagehide', close)
-    window.removeEventListener('keydown', keydown)
-    stop?.()
+    stops.forEach((stop) => stop())
     if (started) void api.overlayEdit(panel, id, null).catch(report('cancel placement'))
   }
   async function start() {
+    if (!active) return
     const unlisten = await listen<[string, OverlayFrame | null]>('overlay-placement', ([key, frame]) => {
       if (active && key === id) {
         started = false
@@ -172,46 +185,49 @@ export function nativePlacement(
       }
     })
     if (!active) return unlisten()
-    stop = unlisten
+    stops.push(unlisten)
+    if (inTauri) {
+      // The stage may still be opening when the slider first moves.
+      const ready = await listen<string>('overlay-ready', (key) => {
+        if (key === id) resize()
+      })
+      if (!active) return ready()
+      stops.push(ready, watch(() => draft[widget].size, resize))
+    }
     started = true
     await api.overlayEdit(panel, id, overlayDraft(base, draft))
     if (!active && started) await api.overlayEdit(panel, id, null)
-    if (active && inTauri) window.addEventListener('keydown', keydown)
   }
   window.addEventListener('pagehide', close)
-  void start().catch((e) => {
+  openingPlacement = openingPlacement.then(start).catch((e) => {
     report('start placement')(e)
     if (active) {
       close()
       finish()
     }
   })
-  return close
+  return { widget, close, keydown }
 }
 
 // The account board and the widget use the same clock and the same six queues.
 // Keep absolute timestamps so a delayed tick never accumulates drift.
 export function workBoard(progress: Progress, names: GameNames, icons: boolean, now: number) {
   const chars = progress.characters
-  const latest = latestAltering(
-    chars,
-    chars.find((c) => c.records?.altering),
-  )
+  const latest = latestAltering(chars, chars[0])
   const image = (kind: 'facility' | 'item', key: string) => (icons && key ? iconUrl(kind, key) : undefined)
   const board = facilities(latest?.altering ?? { queues: [] }, names, now)
-  const rows: Facility[] = latest
-    ? board.all.map((row) => ({
-        name: facilityName(names, row.facility),
-        image: image('facility', facilityIconName(names, row.facility)),
-        capacity: row.capacity,
-        works: row.works.map((job) => ({
-          name: job.name || String(job.item),
-          image: image('item', job.icon),
-          start: job.start,
-          end: job.end,
-        })),
-      }))
-    : []
+  const rows: Facility[] = board.all.map((row) => ({
+    name: facilityName(names, row.facility),
+    image: image('facility', facilityIconName(names, row.facility)),
+    capacity: row.capacity,
+    displaySlots: latest ? row.displaySlots : 0,
+    works: row.works.map((job) => ({
+      name: job.name || String(job.item),
+      image: image('item', job.icon),
+      start: job.start,
+      end: job.end,
+    })),
+  }))
   return { updated: latest?.updated, facilities: rows, elapsed: now, board, latest }
 }
 
@@ -302,6 +318,25 @@ export function widgetText(locale: Lang) {
   }
 }
 
+export function rankActors(fight: Ranking | undefined, names: ReturnType<typeof useNamesStore>) {
+  if (!fight) return []
+  const palette = theme()
+  const colors = actorColors(fight.actors, (actor) => actor.mine, palette)
+  return fight.rows.map((row) => {
+    const actor = fight.actors[row.actor]!
+    return {
+      id: actor.id,
+      name: row.name || '?',
+      damage: row.total,
+      pet: actor.kind === 'pet',
+      mine: actor.mine,
+      color: colors.get(actor.id) ?? palette.other,
+      job: row.job == null ? '?' : names.names.jobs[row.job] || '?',
+      image: names.jobIcon(row),
+    }
+  })
+}
+
 // One stream per native stage. Keep the most recent observations across
 // foreground changes and use the host clock carried by each work item.
 export function useStageData(
@@ -311,6 +346,7 @@ export function useStageData(
 ) {
   const progress = shallowRef<Progress>({ characters: [] })
   const ranking = shallowRef<Ranking>()
+  const actors = computed(() => rankActors(ranking.value, names))
   const map = shallowRef<MapView>()
   const notices = shallowRef<WidgetData['notices']>([])
   const now = ref(Date.now() / 1000)
@@ -438,14 +474,7 @@ export function useStageData(
       facilities: active.value.includes('workshop')
         ? workBoard(progress.value, names.names, names.iconsReady, now.value).facilities
         : [],
-      actors: (fight?.rows ?? []).map((row) => ({
-        name: row.name || '?',
-        damage: row.total,
-        pet: row.pet,
-        mine: row.mine,
-        job: row.job == null ? '?' : names.names.jobs[row.job] || '?',
-        image: names.jobIcon(row),
-      })),
+      actors: actors.value,
       duration: dur(fight?.duration ?? 0),
       dps: rate(fight?.dps ?? 0),
       notices: notices.value,

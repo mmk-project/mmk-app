@@ -3,9 +3,9 @@ import UiIcon from './UiIcon.vue'
 import { computed, ref, watch } from 'vue'
 import { AvatarRoot, AvatarImage, AvatarFallback, ToastProvider } from 'reka-ui'
 import { useIntervalFn } from '@vueuse/core'
-import Icon from './Icon.vue'
 import { TABLES, type Lang } from '@/lib/localeText'
 import { turnTo } from '@/lib/heading'
+import { damageLine } from './combat'
 import type { Widget, WidgetConfig, WidgetData } from './widgets'
 import WidgetNotices from './WidgetNotices.vue'
 import WorkSlots from './WorkSlots.vue'
@@ -43,8 +43,9 @@ const marks = computed(() =>
 </script>
 <template>
   <div
+    v-if="widget !== 'workshop' || !pinned || !config.compact || data.facilities.some((f) => f.works.length)"
     class="text-strong text-sm"
-    :class="{ workshop: widget === 'workshop' }"
+    :class="{ workshop: widget === 'workshop', 'rounded-lg overflow-hidden': widget === 'workshop' || widget === 'rank' }"
     :style="{
       '--widget-alpha': config[widget].opacity + '%',
       '--widget-bg': 'color-mix(in srgb,var(--colors-panel) var(--widget-alpha),transparent)',
@@ -64,8 +65,14 @@ const marks = computed(() =>
       <div class="flex justify-between text-xs text-muted" data-testid="rank-header">
         <span>{{ data.duration }}</span><span>{{ data.dps }}/s</span>
       </div>
-      <div v-for="(r, i) in rows" :key="i" data-testid="rank-row" class="relative flex items-center gap-1 pb-0.5">
-        <Icon v-if="r.pet" name="pet" class="text-chip" />
+      <div
+        v-for="r in rows"
+        :key="r.id"
+        data-testid="rank-row"
+        class="damage-line flex items-center gap-1 pb-0.5"
+        :style="damageLine(r.color, r.damage, rows[0]!.damage)"
+      >
+        <UiIcon v-if="r.pet" name="pet" class="text-chip" :size="16" />
         <AvatarRoot
           v-else
           class="job size-4 text-xs grid place-items-center"
@@ -76,18 +83,8 @@ const marks = computed(() =>
           <AvatarImage v-if="r.image" :src="r.image" :alt="r.job" class="size-full object-contain" />
           <AvatarFallback as-child><UiIcon name="person" class="!size-75% text-muted" /></AvatarFallback>
         </AvatarRoot>
-        <span
-          class="flex-1 truncate"
-          :class="r.mine ? 'text-accent font-semibold' : r.pet ? 'text-muted' : ''"
-          :title="r.name"
-          >{{ r.name }}</span
-        >
+        <span class="series-name flex-1 truncate" :class="{ 'font-semibold': r.mine }" :title="r.name">{{ r.name }}</span>
         <span>{{ r.damage.toLocaleString(locale, { maximumFractionDigits: 2 }) }}</span>
-        <span
-          class="absolute bottom-0 left-0 h-0.5"
-          :class="r.mine ? 'bg-accent' : 'bg-[var(--colors-info)]'"
-          :style="{ width: (r.damage / Math.max(rows[0]!.damage, 1)) * 100 + '%' }"
-        />
       </div>
     </div>
     <WorkSlots
@@ -154,7 +151,6 @@ const marks = computed(() =>
 </template>
 <style scoped>
 .workshop {
-  @apply rounded-lg overflow-hidden;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--colors-line-strong) var(--widget-alpha), transparent);
 }
 

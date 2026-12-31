@@ -67,6 +67,7 @@ test('host notification matrix covers seven event types, five channels, trial de
       return send(channels)
     }
   })
+  await by('tab-dev').click()
   await by('trial').click()
   await expect(by('trial-result')).toBeVisible()
   await by('trial-details').click()

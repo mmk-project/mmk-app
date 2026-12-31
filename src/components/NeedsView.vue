@@ -1,41 +1,30 @@
 <script setup lang="ts">
+import TabStrip from './TabStrip.vue'
+import SearchField from './SearchField.vue'
+import ChoiceSegments from './ChoiceSegments.vue'
+import OptionSwitch from './OptionSwitch.vue'
+import ChoiceSelect from './ChoiceSelect.vue'
 import HeaderCharacterSelect from './HeaderCharacterSelect.vue'
 import AutoFitText from './AutoFitText.vue'
 import InfoTip from './InfoTip.vue'
-import { countdown } from '@/lib/format'
+import RegionHeading from './RegionHeading.vue'
+import ShopHeading from './ShopHeading.vue'
 import { computed, ref, watch, useId } from 'vue'
-import { createReusableTemplate, useElementSize, useIntervalFn } from '@vueuse/core'
+import { useDisplayTime } from '@/lib/displayTime'
+import { createReusableTemplate, useElementSize } from '@vueuse/core'
 import {
   AccordionRoot,
   AccordionHeader,
   AccordionItem,
   AccordionTrigger,
   AccordionContent,
-  AvatarRoot,
-  AvatarImage,
-  AvatarFallback,
   CollapsibleRoot,
   CollapsibleTrigger,
   CollapsibleContent,
-  SelectRoot,
-  SelectTrigger,
-  SelectContent,
-  SelectViewport,
-  SelectValue,
-  SelectPortal,
-  SelectItem,
-  SelectItemText,
-  SelectItemIndicator,
-  SwitchRoot,
-  SwitchThumb,
   TabsRoot,
-  TabsList,
-  TabsTrigger,
   TabsContent,
-  ToggleGroupRoot,
-  ToggleGroupItem,
 } from 'reka-ui'
-import ItemTile from './ItemTile.vue'
+import InventoryArt from './InventoryArt.vue'
 import UiIcon from './UiIcon.vue'
 import MatchText from './MatchText.vue'
 import type { BarterTrack, CharacterProgress, InventoryCatalog, Recipe } from '@/types'
@@ -45,7 +34,6 @@ import { recipeId } from '@/lib/recipes'
 import type { TrackingTab } from '@/lib/trackingDraft'
 import { places, type Source, type StockIndex } from '@/lib/inventory'
 import { normalized, matchContents } from '@/lib/inventorySearch'
-import { tileClass } from '@/lib/rarity'
 import { TABLES, text, type Lang } from '@/lib/localeText'
 
 const props = defineProps<{
@@ -113,17 +101,12 @@ const copy = computed(
       },
     })[props.locale],
 )
-const menu =
-  'z-40 bg-panel border border-line-strong rounded-lg p-1.5 text-sm shadow-lg max-w-[92vw] overflow-auto max-h-[70dvh]'
-const [DefineTile, Tile] = createReusableTemplate<{ item: string; size: number; icon?: string }>({
-  inheritAttrs: false,
-})
 const [DefineCancel, Cancel] = createReusableTemplate<{ tab: TrackingTab; item: string; name: string }>({
   inheritAttrs: false,
 })
 const toolbar = ref<HTMLElement>(),
   root = ref<HTMLElement>(),
-  search = ref<HTMLInputElement>(),
+  search = ref<InstanceType<typeof SearchField>>(),
   list = ref<HTMLElement>()
 const { width } = useElementSize(root)
 const { width: toolWidth, height } = useElementSize(toolbar)
@@ -145,8 +128,7 @@ const mode = computed(() => (expanding.value && canExpand.value ? 'base' : 'dire
 const query = ref('')
 const ready = ref(false)
 const opened = ref<string[]>([])
-const now = ref(Date.now() / 1000)
-useIntervalFn(() => (now.value = Date.now() / 1000), 1000)
+const now = useDisplayTime()
 
 const regionOpen = ref<Record<string, boolean>>({})
 const shopOpen = ref<Record<number, boolean>>({})
@@ -203,9 +185,6 @@ function totals(row: MaterialRow) {
   const amounts = new Map<keyof typeof tags, number>()
   for (const s of row.sources) amounts.set(s.kind, (amounts.get(s.kind) ?? 0) + s.amount)
   return amounts
-}
-function artKey(id: string, icon?: string) {
-  return icon || props.catalog.entries[id]?.icon || ''
 }
 function name(id: string) {
   return props.catalog.entries[id]?.name || id
@@ -269,25 +248,12 @@ watch(
     opened.value = opened.value.filter((id) => ids.includes(id))
   },
 )
-function clear(reset = false) {
-  query.value = ''
-  if (reset) ready.value = false
-  search.value?.focus()
+function clearFilters() {
+  search.value?.clear()
+  ready.value = false
 }
 </script>
 <template>
-  <DefineTile v-slot="{ item, size, icon }">
-    <AvatarRoot
-      :as="ItemTile"
-      :data-icon="artKey(item, icon)"
-      :size="size"
-      :class="tileClass(catalog.entries[item]?.rarity)"
-      aria-hidden="true"
-    >
-      <AvatarImage v-if="image(artKey(item, icon))" :src="image(artKey(item, icon))!" alt="" class="object-contain" />
-      <AvatarFallback as-child><UiIcon name="box" class="!size-75% text-muted" /></AvatarFallback>
-    </AvatarRoot>
-  </DefineTile>
   <DefineCancel v-slot="{ tab: kind, item, name: title }">
     <button
       type="button"
@@ -306,23 +272,17 @@ function clear(reset = false) {
           <HeaderCharacterSelect v-model="owner" :people="characters" :locale="locale" />
           <div :id="toolsId" class="contents" />
           <Teleport defer :to="'#' + (wide ? tabsId : compactTabsId)" :disabled="!wide && !compactTabs">
-            <TabsList
+            <TabStrip
+              :tabs="tabs"
+              compact
               :aria-label="labels['barter.source']"
-              class="flex min-w-0 overflow-x-auto scrollbar-none ctl-tabs-compact"
+              class="min-w-0 overflow-x-auto scrollbar-none"
               :class="wide || compactTabs ? 'shrink-0' : 'flex-1 -mb-2'"
+              :button-class="compactTabs ? 'flex-1 !text-xs !px-1' : 'flex-1'"
+              v-slot="{ item: t }"
             >
-              <TabsTrigger
-                v-for="t in tabs"
-                :key="t.value"
-                :value="t.value"
-                class="ctl-tab flex-1"
-                :class="{ tiny: compactTabs }"
-                >{{ t.title
-                }}<span v-if="'count' in t && (wide || available > 415)" class="text-xs">{{
-                  t.count
-                }}</span></TabsTrigger
-              >
-            </TabsList>
+              {{ t.title }}<span v-if="'count' in t && (wide || available > 415)" class="text-xs">{{ t.count }}</span>
+            </TabStrip>
           </Teleport>
           <button
             data-testid="edit-tracking"
@@ -332,20 +292,7 @@ function clear(reset = false) {
             :aria-label="copy.edit"
             @click="emit('edit', source)"
           >
-            <svg
-              viewBox="0 0 24 24"
-              class="size-4.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.7"
-              stroke-linejoin="round"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <path
-                d="M13 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M7 7h4M7 11h2M18 3a2.12 2.12 0 0 1 3 3l-9 9-4 1 1-4ZM16.5 4.5l3 3"
-              />
-            </svg>
+            <UiIcon name="edit" :size="18" />
             <span v-if="available > 455">{{ copy.edit }}</span>
           </button>
         </div>
@@ -355,11 +302,11 @@ function clear(reset = false) {
         <div class="flex flex-col min-w-0 min-h-0" v-show="selected !== 'needs'">
           <div :id="tabsId" class="contents" />
           <TabsContent value="shops" class="ui-scroll flex-1">
-            <p v-if="!stocks.length" class="p-5 text-muted text-center">
+            <p v-if="!stocks.length" class="ui-empty-list">
               {{ labels[result.shopsPending ? 'barter.noStock' : 'barter.noShop'] }}
             </p>
             <template v-else>
-              <div class="product-grid ui-table-head ctl-row sticky top-0 z-2">
+              <div class="product-grid ui-product-head">
                 <span>{{ labels['items.name'] }}</span><span>{{ copy.left }}</span
                 ><span>{{ labels['barter.targetQty'] }}</span>
               </div>
@@ -370,13 +317,9 @@ function clear(reset = false) {
                 :open="regionOpen[k] ?? true"
                 @update:open="regionOpen[k] = $event"
               >
-                <CollapsibleTrigger class="heading bg-raised" data-testid="region"
-                  ><UiIcon name="pin" class="text-accent" />{{ shops[0]!.shop.region
-                  }}<span class="ml-auto text-xs text-muted">{{
-                    text(locale, 'barter.regionCount', { n: shops.length })
-                  }}</span
-                  ><UiIcon class="arrow" name="chevron"
-                /></CollapsibleTrigger>
+                <CollapsibleTrigger class="heading group/shop bg-raised" data-testid="region">
+                  <RegionHeading :name="shops[0]!.shop.region" :count="shops.length" :locale="locale" />
+                </CollapsibleTrigger>
                 <CollapsibleContent>
                   <CollapsibleRoot
                     v-for="{ shop, reset, rows: products } in shops"
@@ -384,32 +327,16 @@ function clear(reset = false) {
                     :open="shopOpen[shop.key] ?? true"
                     @update:open="shopOpen[shop.key] = $event"
                   >
-                    <CollapsibleTrigger class="heading bg-accent/10 border-l-3 border-l-accent" data-testid="shop">
-                      <AvatarRoot
-                        v-if="shop.npcIcon"
-                        :data-icon="'npc/' + shop.npcIcon"
-                        class="size-6 shrink-0 rounded-full overflow-hidden grid place-items-center bg-hover/70 text-xs"
-                        aria-hidden="true"
-                      >
-                        <AvatarImage
-                          v-if="image('npc/' + shop.npcIcon)"
-                          :src="image('npc/' + shop.npcIcon)!"
-                          alt=""
-                          class="size-full object-cover"
-                        />
-                        <AvatarFallback as-child><UiIcon name="person" class="!size-75% text-muted" /></AvatarFallback>
-                      </AvatarRoot>
-                      <UiIcon v-else name="shop" /><b>{{ shop.name }}</b
-                      ><span>{{ shop.npc }}</span>
-                      <span class="ml-auto">{{ reset ? countdown(reset - now) : '?' }}</span>
-                      <span class="text-xs">{{
-                        shop.cycle === 'unknown'
-                          ? '?'
-                          : text(locale, 'barter.reset', {
-                              cycle: labels[shop.cycle === 'daily' ? 'common.daily' : 'common.weekly'],
-                            })
-                      }}</span>
-                      <UiIcon name="chevron" class="arrow" />
+                    <CollapsibleTrigger
+                      class="heading group/shop bg-accent/10 border-l-3 border-l-accent"
+                      data-testid="shop"
+                    >
+                      <ShopHeading
+                        :shop="shop"
+                        :remaining="reset ? reset - now : null"
+                        :locale="locale"
+                        :image="image"
+                      />
                     </CollapsibleTrigger>
                     <CollapsibleContent>
                       <div
@@ -419,7 +346,12 @@ function clear(reset = false) {
                         data-testid="product"
                       >
                         <div class="flex min-w-0 items-center gap-2">
-                          <Tile :item="r.rewardId ?? ''" :icon="r.itemIcon" :size="32" />
+                          <InventoryArt
+                            :entry="catalog.entries[r.rewardId ?? '']"
+                            :image="image"
+                            :icon="r.itemIcon"
+                            :size="32"
+                          />
                           <div class="flex-1 min-w-0">
                             <AutoFitText
                               class="text-sm font-semibold leading-tight"
@@ -432,8 +364,11 @@ function clear(reset = false) {
                             >
                               <span class="flex items-center gap-0.5">
                                 <span class="flex shrink-0 size-[1.5em] [&>*]:!size-full">
-                                  <Tile
-                                    :item="r.priceKey ? 'item:' + r.priceKey : 'money:' + r.priceMoney"
+                                  <InventoryArt
+                                    :entry="
+                                      catalog.entries[r.priceKey ? 'item:' + r.priceKey : 'money:' + r.priceMoney]
+                                    "
+                                    :image="image"
                                     :icon="r.priceIcon"
                                     :size="18"
                                   />
@@ -464,14 +399,14 @@ function clear(reset = false) {
             </template>
           </TabsContent>
           <TabsContent value="items" class="ui-scroll flex-1">
-            <p v-if="!items.length" class="p-5 text-muted text-center">{{ labels['barter.noGoals'] }}</p>
+            <p v-if="!items.length" class="ui-empty-list">{{ labels['barter.noGoals'] }}</p>
             <template v-else>
-              <div class="product-grid ui-table-head ctl-row sticky top-0 z-2">
+              <div class="product-grid ui-product-head">
                 <span>{{ labels['items.name'] }}</span><span></span><span>{{ labels['barter.targetQty'] }}</span>
               </div>
               <div v-for="[id, n] in items" :key="id" class="product-grid ctl-target entry" data-testid="goal">
                 <div class="flex min-w-0 gap-2 items-center col-span-2">
-                  <Tile :item="id" :size="32" />
+                  <InventoryArt :entry="catalog.entries[id]" :image="image" :size="32" />
                   <div class="min-w-0 flex-1">
                     <AutoFitText class="font-medium" :text="name(id)" />
                     <p class="text-xs text-muted">
@@ -493,50 +428,32 @@ function clear(reset = false) {
         >
           <Teleport defer :to="'#' + toolsId" :disabled="!wide">
             <div class="flex items-center min-w-0 gap-2" :class="wide ? 'flex-1' : 'px-2 pt-2'">
-              <div class="ctl-field ctl-standard flex-1 px-1.5 gap-1">
-                <UiIcon name="search" class="text-muted" :size="16" />
-                <input
-                  ref="search"
-                  v-model="query"
-                  type="search"
-                  class="flex-1 min-w-0 outline-none"
-                  :placeholder="labels['items.search']"
-                  :aria-label="labels['barter.needSearch']"
-                  autocomplete="off"
-                />
-                <small v-if="q && wide" class="text-muted">{{ visible.length }} / {{ displayed.length }}</small>
-                <button
-                  v-if="query"
-                  class="ctl-icon-compact grid place-items-center ctl-focus cursor-pointer"
-                  :aria-label="labels['items.clear']"
-                  @mousedown.prevent
-                  @click="clear()"
-                >
-                  <UiIcon name="close" :size="16" />
-                </button>
-              </div>
-              <ToggleGroupRoot
-                type="single"
-                :model-value="mode"
-                @update:model-value="
-                  (v) => {
-                    if (v) expanding = v === 'base'
-                  }
-                "
-                class="ctl-segments ctl-standard shrink-0"
-                :aria-label="labels['barter.missingMaterials']"
+              <SearchField
+                ref="search"
+                v-model="query"
+                class="flex-1 px-1.5 gap-1"
+                :label="labels['barter.needSearch']"
+                :placeholder="labels['items.search']"
+                :clear-label="labels['items.clear']"
               >
-                <ToggleGroupItem
-                  v-for="v in ['direct', 'base'] as const"
-                  :key="v"
-                  :value="v"
-                  :disabled="!canExpand"
-                  :data-testid="v"
-                  class="ctl-segment whitespace-nowrap"
-                  :class="{ tiny: !wide }"
-                  >{{ labels[v === 'direct' ? 'barter.direct' : 'barter.base'] }}</ToggleGroupItem
+                <template #count
+                  ><small v-if="q && wide" class="text-muted"
+                    >{{ visible.length }} / {{ displayed.length }}</small
+                  ></template
                 >
-              </ToggleGroupRoot>
+              </SearchField>
+              <ChoiceSegments
+                :model-value="mode"
+                :disabled="!canExpand"
+                class="shrink-0"
+                :aria-label="labels['barter.missingMaterials']"
+                :item-class="wide ? 'whitespace-nowrap' : 'whitespace-nowrap !text-xs !px-1'"
+                :choices="[
+                  { value: 'direct', testId: 'direct', text: labels['barter.direct'] },
+                  { value: 'base', testId: 'base', text: labels['barter.base'] },
+                ]"
+                @update:model-value="expanding = $event === 'base'"
+              />
             </div>
           </Teleport>
           <div class="grid grid-cols-3 gap-1 px-2 py-1 ctl-row text-3.25 @min-[31rem]/needs:(flex gap-2 px-2.5)">
@@ -545,13 +462,12 @@ function clear(reset = false) {
               :key="s.key"
               class="flex items-center min-w-0 gap-1 cursor-pointer @min-[31rem]/needs:last:ml-auto"
             >
-              <SwitchRoot
+              <OptionSwitch
                 v-model="s.checked.value"
                 :data-testid="s.key"
                 :aria-label="labels[s.label]"
-                class="ctl-switch-medium"
-                ><SwitchThumb class="ctl-thumb" /></SwitchRoot
-              >
+                size="medium"
+              />
               <AutoFitText :text="labels[s.label]" class="leading-tight" />
             </label>
           </div>
@@ -603,7 +519,7 @@ function clear(reset = false) {
                     class="group/need cols ui-focus py-1 text-chip text-3.25 ctl-row enabled:hover:bg-hover enabled:cursor-pointer aria-expanded:bg-inventory-open"
                   >
                     <span class="flex min-w-0 gap-1.5 items-center text-left">
-                      <Tile :item="r.id" :icon="r.icon" :size="22" />
+                      <InventoryArt :entry="catalog.entries[r.id]" :image="image" :icon="r.icon" :size="22" />
                       <span class="min-w-0 flex-1"
                         ><AutoFitText :text="r.name"><MatchText :text="r.name" :query="query" /></AutoFitText>
                         <span v-if="r.made" class="ui-badge bg-accent/12 text-accent">{{
@@ -676,7 +592,9 @@ function clear(reset = false) {
                     >
                       <span class="label"
                         ><span class="flex min-w-0 flex-1 items-center gap-1"
-                          ><Tile :item="b.id" :size="18" /><AutoFitText class="flex-1" :text="b.label" /></span
+                          ><InventoryArt :entry="catalog.entries[b.id]" :image="image" :size="18" /><AutoFitText
+                            class="flex-1"
+                            :text="b.label" /></span
                         ><span v-if="b.other" class="text-muted">{{ b.name }}</span>
                         <span v-if="b.choice" class="text-hit-target">{{ labels['barter.choice'] }}</span>
                         <span v-else-if="b.open" class="text-muted">{{ copy.open(b.open) }}</span>
@@ -702,7 +620,7 @@ function clear(reset = false) {
                         : 'barter.enough'
                 ]
               }}
-              <button v-if="q" class="ctl-button ctl-standard" @click="clear(true)">
+              <button v-if="q" class="ctl-button ctl-standard" @click="clearFilters()">
                 {{ labels['items.clearFilters'] }}
               </button>
             </div>
@@ -717,30 +635,26 @@ function clear(reset = false) {
               >
               <CollapsibleContent>
                 <div v-for="r in result.recipes" :key="r.key" class="ui-row py-1">
-                  <Tile :item="'item:' + r.key" :size="24" /><AutoFitText
+                  <InventoryArt :entry="catalog.entries['item:' + r.key]" :image="image" :size="24" /><AutoFitText
                     class="flex-1"
                     :text="ingredients(r.ingredients) + ' → ' + name('item:' + r.key) + ' × ' + r.amount"
                   />
                 </div>
                 <div v-for="{ key, pick } in choices" :key="key" class="ui-row flex-wrap mt-2">
                   <AutoFitText class="max-w-full" :text="name('item:' + key) + ' ' + labels['barter.recipes']" />
-                  <SelectRoot :model-value="pick" @update:model-value="selectRecipe(key, $event)">
-                    <SelectTrigger
-                      data-testid="recipe"
-                      :aria-label="name('item:' + key) + labels['barter.recipes']"
-                      class="ctl-field ctl-standard max-w-full px-2 cursor-pointer"
-                      ><SelectValue class="min-w-0" /><UiIcon name="chevron" :size="16"
-                    /></SelectTrigger>
-                    <SelectPortal
-                      ><SelectContent :class="menu" position="popper" :side-offset="4"
-                        ><SelectViewport>
-                          <SelectItem v-for="(r, i) in recipes[key]" :key="i" :value="i" class="select-option"
-                            ><SelectItemText class="min-w-0"
-                              ><AutoFitText :text="ingredients(r.ingredients)" /></SelectItemText
-                            ><SelectItemIndicator><UiIcon name="check" :size="14" /></SelectItemIndicator
-                          ></SelectItem> </SelectViewport></SelectContent
-                    ></SelectPortal>
-                  </SelectRoot>
+                  <ChoiceSelect
+                    :model-value="pick"
+                    data-testid="recipe"
+                    menu-class="z-40 !max-w-[92vw] !max-h-[70dvh]"
+                    :collision-padding="10"
+                    :arrow-size="16"
+                    :aria-label="name('item:' + key) + labels['barter.recipes']"
+                    class="max-w-full px-2"
+                    :choices="(recipes[key] ?? []).map((r, value) => ({ value, text: ingredients(r.ingredients) }))"
+                    @update:model-value="selectRecipe(key, $event)"
+                  >
+                    <template #item="{ text }"><AutoFitText :text="text" /></template>
+                  </ChoiceSelect>
                 </div>
               </CollapsibleContent>
             </CollapsibleRoot>
@@ -760,15 +674,8 @@ function clear(reset = false) {
 .needs {
   container-type: inline-size;
 }
-.select-option {
-  @apply ctl-option flex justify-between items-center gap-3 px-2 cursor-pointer outline-none rounded data-[highlighted]:bg-hover;
-}
 .icon-only {
   padding: 0;
-}
-.tiny {
-  font-size: 0.75rem;
-  padding-inline: 0.25rem;
 }
 .heading {
   @apply ui-row w-full ctl-row ui-focus cursor-pointer border-b border-b-line px-2 text-chip;

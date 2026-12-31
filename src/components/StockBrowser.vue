@@ -1,18 +1,13 @@
 <script setup lang="ts">
+import SearchField from './SearchField.vue'
 import HeaderCharacterSelect from './HeaderCharacterSelect.vue'
 import AutoFitText from './AutoFitText.vue'
 import InfoTip from './InfoTip.vue'
 import { computed, nextTick, ref, shallowRef, useId, watch } from 'vue'
 import { useElementSize, useIntervalFn, useResizeObserver } from '@vueuse/core'
 import {
-  AvatarRoot,
-  AvatarImage,
-  AvatarFallback,
-  ScrollAreaRoot,
   ScrollAreaViewport,
   ScrollAreaVirtualizer,
-  ScrollAreaScrollbar,
-  ScrollAreaThumb,
   CollapsibleRoot,
   CollapsibleContent,
   CollapsibleTrigger,
@@ -26,21 +21,18 @@ import {
   ListboxRoot,
   ListboxContent,
   ListboxItem,
-  ToastRoot,
-  ToastTitle,
-  ToastDescription,
-  ToastClose,
   ToastAction,
 } from 'reka-ui'
-import ItemTile from './ItemTile.vue'
+import AppToast from './AppToast.vue'
+import InventoryArt from './InventoryArt.vue'
 import MatchText from './MatchText.vue'
+import ScrollPane from './ScrollPane.vue'
 import UiIcon from './UiIcon.vue'
 import DyeUnknownMark from './DyeUnknownMark.vue'
 import { inventoryRootIcons } from '@/lib/inventoryRootIcons'
 import type { CharacterProgress, InventoryCatalog, InventoryEntry } from '@/types'
 import { indexStock } from '@/lib/inventory'
 import { searchStock, stockColumns, byChoice } from '@/lib/inventorySearch'
-import { tileClass } from '@/lib/rarity'
 import { TABLES, text, type Lang } from '@/lib/localeText'
 
 const props = defineProps<{
@@ -65,7 +57,7 @@ const only = ref(false)
 const path = ref<string[]>([])
 const expanded = ref(false)
 const openRow = ref('')
-const field = ref<HTMLInputElement>()
+const field = ref<InstanceType<typeof SearchField>>()
 const viewport = ref<InstanceType<typeof ScrollAreaViewport>>()
 const list = computed(() => viewport.value?.viewportElement)
 const headerRow = ref<HTMLElement>()
@@ -199,14 +191,10 @@ const places = [
   { field: 'personal', label: 'items.characterStorage', icon: 'person' },
   { field: 'shared', label: 'items.accountStorage', icon: 'shared' },
 ] as const
-function clearQuery() {
-  query.value = ''
-  field.value?.focus()
-}
 function reset() {
   path.value = []
   only.value = false
-  clearQuery()
+  field.value?.clear()
 }
 watch([owner, query, path, only], () => {
   if (list.value) list.value.scrollTop = 0
@@ -320,28 +308,16 @@ async function favorite(change: Failure) {
         <HeaderCharacterSelect v-model="owner" :people="owners" :locale="locale" />
         <div :id="targets + '-bar'" class="contents"></div>
         <div :id="targets + '-count'" class="contents"></div>
-        <div class="ctl-field ctl-standard bg-bg grow shrink-0 basis-22 gap-1 px-1" @click.self="field?.focus()">
-          <UiIcon v-if="available >= 260" name="search" :size="16" class="text-muted shrink-0 pointer-events-none" />
-          <input
-            ref="field"
-            v-model="query"
-            type="search"
-            class="flex-1 w-0 outline-none"
-            :aria-label="labels['items.search']"
-            :placeholder="available >= 650 ? labels['items.find'] : labels['items.search']"
-            autocomplete="off"
-          />
-          <button
-            v-if="query"
-            data-testid="stock-clear-query"
-            :aria-label="labels['items.clear']"
-            class="ctl-focus ctl-icon-compact grid place-items-center hover:bg-hover rounded cursor-pointer"
-            @mousedown.prevent
-            @click="clearQuery"
-          >
-            <UiIcon name="close" :size="16" />
-          </button>
-        </div>
+        <SearchField
+          ref="field"
+          v-model="query"
+          class="bg-bg grow shrink-0 basis-22 gap-1 px-1"
+          :label="labels['items.search']"
+          :placeholder="available >= 650 ? labels['items.find'] : labels['items.search']"
+          :hide-icon="available < 260"
+          :clear-label="labels['items.clear']"
+          clear-id="stock-clear-query"
+        />
         <CollapsibleTrigger
           v-if="!inline"
           data-testid="stock-filter"
@@ -349,17 +325,7 @@ async function favorite(change: Failure) {
           :data-active="!!path.length"
           :aria-label="labels['items.category'] + ' ' + trail"
         >
-          <svg
-            class="size-5"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-            :fill="path.length ? 'currentColor' : 'none'"
-            stroke="currentColor"
-            stroke-width="1.8"
-            stroke-linejoin="round"
-          >
-            <path d="M3 4h18v2.3l-7 8V20l-4 1v-6.7l-7-8z" />
-          </svg>
+          <UiIcon name="filter" :size="20" :class="{ 'fill-current': path.length }" />
         </CollapsibleTrigger>
         <Toggle
           ref="onlyButton"
@@ -388,7 +354,7 @@ async function favorite(change: Failure) {
               class="ctl-focus ctl-standard text-3.25 font-semibold cursor-pointer px-1 focus-visible:-outline-offset-2"
               :aria-label="labels['items.back'] + ' · ' + nameOf(main)"
               @click="switchLevel('')"
-              >{{ nameOf(main) }} 》</ToolbarButton
+              >{{ nameOf(main) }} <UiIcon name="chevronsRight" :size="14" class="inline-block align-middle" /></ToolbarButton
             >
             <PopoverRoot
               v-slot="{ open, close }"
@@ -438,7 +404,7 @@ async function favorite(change: Failure) {
                   >
                     <ListboxContent @keydown.left.prevent="back">
                       <ListboxItem v-if="levels.length > 1" class="stock-option" value="__back" @select.prevent="back"
-                        >‹ {{ nameOf(parent) }}</ListboxItem
+                        ><UiIcon name="chevron" :size="14" class="rotate-90" />{{ nameOf(parent) }}</ListboxItem
                       >
                       <ListboxItem
                         v-for="c in options"
@@ -448,7 +414,7 @@ async function favorite(change: Failure) {
                         @select.prevent="pick(c.id)"
                         @keydown.right.prevent="children(c.id).length && pick(c.id)"
                       >
-                        {{ c.name }}<span v-if="children(c.id).length">›</span>
+                        {{ c.name }}<UiIcon v-if="children(c.id).length" name="chevron" :size="14" class="-rotate-90" />
                       </ListboxItem>
                     </ListboxContent>
                   </ListboxRoot>
@@ -480,8 +446,8 @@ async function favorite(change: Failure) {
       <span class="flex-1">{{ sharedPending ? copy.shared : copy.pending }}</span>
     </div>
 
-    <ScrollAreaRoot as="section" type="auto" class="flex-1 min-h-0">
-      <ScrollAreaViewport ref="viewport" data-testid="stock-list" class="size-full scroll-pt-8 overscroll-contain">
+    <ScrollPane as="section" class="flex-1 min-h-0">
+      <ScrollAreaViewport ref="viewport" data-testid="stock-list" class="ui-viewport scroll-pt-8">
         <div
           class="grid gap-x-1.5"
           :class="columns.length === 3 ? 'grid-cols-3' : columns.length === 2 ? 'grid-cols-2' : 'grid-cols-1'"
@@ -550,16 +516,14 @@ async function favorite(change: Failure) {
                       data-testid="stock-expand"
                     >
                       <span class="flex items-center gap-1.5 min-w-0 text-left pl-5.5">
-                        <AvatarRoot :as="ItemTile" :size="22" :class="tileClass(row.entry?.rarity)" aria-hidden="true">
-                          <AvatarImage
-                            v-if="row.entry && image(row.entry)"
-                            :src="image(row.entry)!"
-                            :alt="row.name"
-                            @load="emit('iconLoaded', ($event.target as HTMLImageElement).getAttribute('src')!)"
-                            @error="emit('iconBroken', ($event.target as HTMLImageElement).getAttribute('src')!)"
-                          />
-                          <AvatarFallback as-child><UiIcon name="box" class="!size-75% text-muted" /></AvatarFallback>
-                        </AvatarRoot>
+                        <InventoryArt
+                          :entry="row.entry"
+                          :size="22"
+                          :src="row.entry && image(row.entry)"
+                          :alt="row.name"
+                          @loaded="emit('iconLoaded', $event)"
+                          @broken="emit('iconBroken', $event)"
+                        />
                         <span class="flex-1 min-w-0 leading-tight">
                           <AutoFitText class="font-medium" :text="row.name"
                             ><MatchText :text="row.name" :query="query"
@@ -697,38 +661,18 @@ async function favorite(change: Failure) {
           </button>
         </div>
       </ScrollAreaViewport>
-      <ScrollAreaScrollbar orientation="vertical" class="w-1.5"
-        ><ScrollAreaThumb class="rounded-full bg-line-strong"
-      /></ScrollAreaScrollbar>
-    </ScrollAreaRoot>
+    </ScrollPane>
   </CollapsibleRoot>
-  <ToastRoot
+  <AppToast
     v-if="failure"
     :key="failure.id"
+    :locale="locale"
+    icon="error"
+    :title="failure.favorite ? copy.addFailure : copy.removeFailure"
+    :description="copy.unchanged(failure.name)"
     data-testid="stock-error"
-    class="relative rounded-lg bg-panel border border-line-strong shadow-lg p-3"
-    @update:open="!$event && (failure = undefined)"
+    @dismiss="failure = undefined"
   >
-    <ToastTitle class="flex items-center gap-2 text-bad font-semibold pr-7">
-      <svg
-        role="img"
-        :aria-label="labels['status.error']"
-        class="size-5"
-        viewBox="0 0 24 24"
-        stroke="currentColor"
-        fill="none"
-        stroke-width="2"
-      >
-        <path d="M8 2h8l6 6v8l-6 6H8l-6-6V8zM8 8l8 8M16 8l-8 8" />
-      </svg>
-      {{ failure.favorite ? copy.addFailure : copy.removeFailure }}
-    </ToastTitle>
-    <ToastClose
-      class="ctl-focus ctl-icon-compact absolute top-1 right-1 grid place-items-center rounded cursor-pointer hover:bg-hover"
-      :aria-label="labels['common.close']"
-      ><UiIcon name="close"
-    /></ToastClose>
-    <ToastDescription class="my-2 text-sm wrap-anywhere">{{ copy.unchanged(failure.name) }}</ToastDescription>
     <ToastAction
       :alt-text="copy.alternative"
       data-testid="stock-retry"
@@ -737,14 +681,10 @@ async function favorite(change: Failure) {
       @click="favorite(failure)"
       >{{ copy.retry }}</ToastAction
     >
-  </ToastRoot>
+  </AppToast>
 </template>
 
 <style scoped>
-input::-webkit-search-cancel-button {
-  display: none;
-}
-
 .stock-option {
   @apply ctl-option flex items-center justify-between gap-2 text-sm rounded px-2 cursor-pointer data-highlighted:bg-hover focus-visible:(outline-2 -outline-offset-2 outline-[var(--colors-focus)]);
 }

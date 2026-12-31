@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, watch, ref } from 'vue'
 import { useElementSize } from '@vueuse/core'
-import Icon from './Icon.vue'
-import { anchorAxis, cornerAt, fitPanel, restoreAxis, zoomOf, type Point } from '@/overlay/stage'
+import UiIcon from './UiIcon.vue'
+import { GRIP_HEIGHT, GRIP_MIN_WIDTH, anchorAxis, cornerAt, fitPanel, restoreAxis, zoomOf, type Point } from '@/overlay/stage'
 import { TABLES, type Lang } from '@/lib/localeText'
 import type { Anchor, Appearance, Widget } from './widgets'
 
@@ -16,18 +16,17 @@ const source = useElementSize(content)
 const l = computed(() => TABLES[props.locale])
 const desired = ref<Point>()
 const corners = { notice: 'topRight', rank: 'left', workshop: 'bottomLeft', map: 'right' } as const
-const gripH = 32
 const bounds = computed(() => {
   const w = area.width.value,
     h = area.height.value
   const saved = props.look.position
   const native = saved && 'right' in saved ? saved : undefined
-  const wanted = zoomOf({ scale: props.look.size, refH: native?.refH ?? null }, props.nativeHeight)
-  const scale = Math.min(
-    wanted,
-    (w - 20) / Math.max(1, source.width.value),
-    (h - gripH - 20) / Math.max(1, source.height.value),
-  )
+  const frame = { scale: props.look.size, refH: native?.refH ?? null }
+  const wanted = zoomOf(frame, props.nativeHeight)
+  const scale = zoomOf(frame, props.nativeHeight, {
+    area: { w, h },
+    source: { w: source.width.value, h: source.height.value },
+  })
   const size = { w: source.width.value * scale, h: source.height.value * scale }
   const ready = w > 0 && h > 0 && size.w > 0 && size.h > 0
   const clamp = (n: number, end: number) => Math.max(0, Math.min(end, n))
@@ -39,12 +38,13 @@ const bounds = computed(() => {
       : saved
         ? { x: saved.x * (w - size.w), y: saved.y * (h - size.h) }
         : cornerAt(corners[props.widget], { w, h }, size))
-  const width = Math.min(w, Math.max(size.w, 184))
+  const width = Math.max(source.width.value, GRIP_MIN_WIDTH)
+  const gripH = GRIP_HEIGHT * scale
   const pos = fitPanel(
     { x: clamp(p.x, w - size.w), y: clamp(p.y, h - size.h) },
     { w, h },
     size,
-    { left: 0, right: size.w - width, h: gripH, drag: 80, pin: 60, gap: 4 },
+    { left: 0, right: size.w - width * scale, h: gripH, drag: 80 * scale, pin: 60 * scale, gap: 4 * scale },
     false,
   )
   // Small panels have a wider control row. Keep it in view independently of their size.
@@ -56,6 +56,8 @@ const bounds = computed(() => {
     x: clamp(pos.x, w - size.w),
     y: pos.y,
     width,
+    gripH,
+    shift: pos.pinShift,
     above: pos.above,
     // The native cancellation controls stay at the end opposite the grip.
     gripNearTop: (pos.above ? pos.y - gripH : pos.y + size.h) < h / 2,
@@ -91,7 +93,7 @@ function nudge(e: KeyboardEvent) {
   if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return
   e.preventDefault()
   const step = e.shiftKey ? 10 : 1
-  const { x, y, size } = bounds.value
+  const { x, y, size, gripH } = bounds.value
   const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
   const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
   // A tall preview may leave no room for the grip on either side in the middle.
@@ -157,10 +159,10 @@ watch(
       </div>
       <div
         class="absolute pointer-events-auto ctl-standard flex gap-1 items-center bg-panel border border-line-strong px-1"
-        :class="bounds.above ? 'bottom-full' : 'top-full'"
+        :class="bounds.above ? 'bottom-full origin-bottom-left' : 'top-full origin-top-left'"
         data-testid="grip-row"
         :data-overlay-hit="nativeHeight || undefined"
-        :style="{ left: Math.min(0, area.width.value - bounds.x - bounds.width) + 'px', width: bounds.width + 'px' }"
+        :style="{ left: bounds.shift + 'px', width: bounds.width + 'px', transform: 'scale(' + bounds.scale + ')' }"
       >
         <button
           ref="grip"
@@ -174,11 +176,11 @@ watch(
           @lostpointercapture="stop"
           @keydown="nudge"
         >
-          <Icon name="grip" :size="14" />
+          <UiIcon name="grip" :size="14" />
           {{ l['common.dragMove'] }}
         </button>
         <button class="ctl-button ctl-compact" data-testid="pin" @click="pin">
-          <Icon name="pin" :size="12" />{{ l['common.pin'] }}
+          <UiIcon name="pin" :size="12" />{{ l['common.pin'] }}
         </button>
       </div>
     </div>

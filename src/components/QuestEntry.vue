@@ -2,9 +2,10 @@
 import InfoTip from './InfoTip.vue'
 import { countdown } from '@/lib/format'
 import { computed } from 'vue'
-import { AvatarRoot, AvatarImage, AvatarFallback, ProgressRoot, ProgressIndicator } from 'reka-ui'
+import { AvatarRoot, AvatarImage, AvatarFallback } from 'reka-ui'
 import { text, TABLES, type Lang } from '@/lib/localeText'
 import type { Piece, QuestRow, ArbeitRow } from '@/types'
+import ActivityMeter from './ActivityMeter.vue'
 import UiIcon, { type UiIconName } from './UiIcon.vue'
 const props = defineProps<{
   row: QuestRow | ArbeitRow
@@ -137,19 +138,14 @@ const rewardLabel = computed(() =>
                 >{{ goal.count }}<template v-if="goal.goal">/{{ goal.goal }}</template></span
               >
             </div>
-            <ProgressRoot
+            <ActivityMeter
               v-if="goal.goal"
-              :model-value="Math.min(goal.count, goal.goal)"
+              :count="goal.count"
               :max="goal.goal"
               :aria-label="words(goal.text)"
               class="h-0.75 mt-0.5 bg-raised rounded overflow-hidden"
-            >
-              <ProgressIndicator
-                class="h-full"
-                :class="goal.done ? 'bg-guaranteed' : 'bg-accent'"
-                :style="{ width: Math.min(goal.count / goal.goal, 1) * 100 + '%' }"
-              />
-            </ProgressRoot>
+              :done="goal.done"
+            />
           </li>
         </ul>
       </template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { ref, watch } from 'vue'
 import NeedsView from '@/components/NeedsView.vue'
 import TrackingEditor from '@/components/TrackingEditor.vue'
 import { lang } from '@/lib/i18n'
@@ -7,19 +7,14 @@ import { iconUrl } from '@/lib/backend'
 import { useNamesStore } from '@/stores/names'
 import { useBarterNeeds } from '@/lib/barterNeeds'
 import type { TrackingTab } from '@/lib/trackingDraft'
-import { usePickedCharacter } from '@/lib/pickedCharacter'
-import { useProgressStore } from '@/stores/progress'
+import { usePageCharacter } from '@/lib/activityPage'
 import { useBarterStore } from '@/stores/barter'
 
-const progress = useProgressStore()
+const { chars, pick, char } = usePageCharacter()
 const store = useBarterStore()
-onMounted(() => void progress.load())
-const chars = computed(() => progress.progress.characters)
-const { pick, char } = usePickedCharacter(chars)
 const {
   allStocks,
   stocks,
-
   index,
   catalog,
   calculation,

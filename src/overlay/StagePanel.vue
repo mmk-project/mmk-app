@@ -16,7 +16,12 @@ const stage = inject(STAGE)!
 const el = useTemplateRef<HTMLElement>('el')
 const frame = computed(() => (stage.config.value ? frameOf(stage.config.value, props.widget) : null))
 const pinned = computed(() => frame.value?.pinned ?? false)
-const zoom = computed(() => (frame.value ? zoomOf(frame.value, props.size.px) : 1))
+const source = ref({ w: 0, h: 0 })
+const zoom = computed(() => {
+  if (!frame.value) return 1
+  const fit = props.widget === 'altering' ? { area: props.size, source: source.value } : undefined
+  return zoomOf(frame.value, props.size.px, fit)
+})
 
 const drawn = ref({ w: 0, h: 0 })
 function measure() {
@@ -25,7 +30,13 @@ function measure() {
   drawn.value = { w: bounds.width, h: bounds.height }
   emit('resize')
 }
-const sizer = new ResizeObserver(measure)
+const sizer = new ResizeObserver(([entry]) => {
+  if (entry && props.widget === 'altering') {
+    // The content box ignores CSS transforms, so a fit never feeds its own result back into zoom.
+    source.value = { w: entry.contentRect.width, h: entry.contentRect.height }
+  }
+  measure()
+})
 onMounted(() => el.value && sizer.observe(el.value))
 onUnmounted(() => sizer.disconnect())
 watch([zoom, pinned], measure, { flush: 'post' })
@@ -34,9 +45,10 @@ const at = computed(() => {
   const f = frame.value
   const s = props.size
   if (f?.relX == null || f.relY == null) return cornerAt(props.corner, s, drawn.value)
+  const fitInside = props.widget === 'altering' && !stage.config.value?.altering.compact
   return {
-    x: restoreAxis(f.right ?? false, f.relX, drawn.value.w, s.w),
-    y: restoreAxis(f.bottom ?? false, f.relY, drawn.value.h, s.h),
+    x: restoreAxis(f.right ?? false, f.relX, drawn.value.w, s.w, fitInside),
+    y: restoreAxis(f.bottom ?? false, f.relY, drawn.value.h, s.h, fitInside),
   }
 })
 </script>
@@ -50,6 +62,7 @@ const at = computed(() => {
     left-0
     top-0
     origin-top-left
+    :class="{ 'w-max': widget === 'altering' }"
     :style="{ transform: `translate(${at.x}px, ${at.y}px) scale(${zoom})` }"
   >
     <slot />

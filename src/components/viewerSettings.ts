@@ -1,9 +1,9 @@
 import { computed } from 'vue'
-import { readOnly, switchLink } from '@/lib/backend'
+import { readOnly, switchLink, viewerConnection } from '@/lib/backend'
 import { askOnOpen, awake, canKeepAwake, setAwake } from '@/lib/awake'
 import { langPref, setLangPref, type LangPref } from '@/lib/i18n'
 import { usePush } from '@/lib/push'
-import { parseLink } from '@/lib/scanLink'
+import { adopt, parseLink, type ScannedLink } from '@/lib/scanLink'
 import { useSideNav, type NavMode } from '@/lib/sidenav'
 import { useNotifyStore } from '@/stores/notify'
 import { useChartViewStore } from '@/stores/chartView'
@@ -46,7 +46,11 @@ export function viewerSettings(owner: ReturnType<typeof hostSettings>) {
 
   async function refresh() {
     if (!readOnly()) return
-    await Promise.all([refreshPush(), owner.refresh()])
+    // A revoked viewer can still open this device's settings and stage a new link.
+    if (!app.admin && viewerConnection()?.issue) {
+      push.state.value = 'unknown'
+      settings.push = 'unknown'
+    } else await Promise.all([refreshPush(), owner.refresh()])
     Object.assign(settings, displaySettings(prefs.prefs()), {
       language: langPref.value,
       nav: nav.saved.value,
@@ -79,9 +83,10 @@ export function viewerSettings(owner: ReturnType<typeof hostSettings>) {
     try {
       if ('link' in v) {
         const link = parseLink(String(v.link))
-        const pending = owner.operations.recovery.host
-        if (!link || (pending && link.url.origin !== location.origin) || !(await switchLink(link, !!pending)))
-          return 'failed'
+        const pending = owner.hasPendingHostSettings()
+        const pendingPush = owner.operations.recovery.viewer
+        if (!link || ((pending || pendingPush) && link.url.origin !== location.origin)) return 'failed'
+        if (!(await switchLink(link, pending))) return 'failed'
         if (link.url.origin === location.origin) {
           // Keep other in-memory edits. A different site instead starts with its own settings.
           // Retain the host owner's original ticket, never the revoked form or its write payload.
@@ -91,7 +96,7 @@ export function viewerSettings(owner: ReturnType<typeof hostSettings>) {
               draft: createDraft('host', owner.settings.host),
               batch: { target: 'host', changes: {} },
             }
-          await refreshPush()
+          if (!pendingPush) await refreshPush()
           if (app.admin)
             await owner.refresh().catch(() => {
               app.admin = false
@@ -129,6 +134,13 @@ export function viewerSettings(owner: ReturnType<typeof hostSettings>) {
       busy = false
     }
   }
+  // A reload would lose the original host ticket or the device's outstanding push attempt.
+  async function reauthenticate(link: ScannedLink) {
+    if (!readOnly() || busy || push.busy.value) return false
+    if (!owner.hasPendingHostSettings() && !owner.operations.recovery.viewer) return adopt(link)
+    return (await submit('apply', { target: 'viewer', changes: { link: link.url.href } })) === 'ok'
+  }
+
   async function viewerAction(action: 'test-push' | 'resetZoom') {
     if (!readOnly() || busy) return false
     if (action === 'test-push') return push.state.value === 'on' && (await push.test())
@@ -142,6 +154,15 @@ export function viewerSettings(owner: ReturnType<typeof hostSettings>) {
     awake,
     setAwake,
     viewerAction,
-    operations: { ...owner.operations, submit, refreshPush },
+    reauthenticate,
+    operations: {
+      ...owner.operations,
+      submit,
+      refreshPush,
+      get recoverConnection() {
+        const pending = owner.operations.recovery.viewer
+        return viewerConnection()?.issue && typeof pending?.batch.changes.push === 'boolean' ? reauthenticate : undefined
+      },
+    },
   }
 }

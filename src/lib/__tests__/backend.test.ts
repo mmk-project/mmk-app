@@ -339,6 +339,93 @@ it('settings_recovery an untrusted read cannot unlock a previous receipt or subs
   expect(applyPrefs).not.toHaveBeenCalled()
 })
 
+it('dismisses only the toast for the current update across checks, keeping the offer until withdrawn', async () => {
+  const { createPinia } = await import('pinia')
+  const { useUpdateStore } = await import('@/stores/update')
+  let latest: string | null = '1.2.3'
+  useBackend({
+    ...backend(() => ''),
+    invoke: async (cmd) => {
+      if (cmd !== 'update_state' && cmd !== 'check_update') throw new Error(cmd)
+      return { latest, checked: true, checking: false, error: null } as never
+    },
+  })
+  const update = useUpdateStore(createPinia())
+  expect(update.reminder).toBeNull()
+  await update.follow()
+  expect(update.reminder).toEqual({ version: '1.2.3', showToast: true })
+  update.dismissReminder()
+  expect(update.reminder).toEqual({ version: '1.2.3', showToast: false })
+  await update.check()
+  expect(update.reminder).toEqual({ version: '1.2.3', showToast: false })
+  latest = 'v1.2.4'
+  await update.check()
+  expect(update.reminder).toEqual({ version: '1.2.4', showToast: true })
+  latest = null
+  await update.check()
+  expect(update.reminder).toBeNull()
+})
+
+it.each(['partial', 'unknown', 'untrusted'])('blocks a reminder update until local settings recover from %s', async (state) => {
+  const { DEFAULT_CONFIG, DEFAULT_PREFS } = await import('@/types')
+  const { createPinia } = await import('pinia')
+  const { useUpdateStore } = await import('@/stores/update')
+  const { hostSettings } = await import('@/components/settingsOperations')
+  const calls: string[] = []
+  let recovered = false
+  useBackend({
+    ...backend(() => ''),
+    invoke: async (cmd, args) => {
+      if (cmd === 'get_config') return structuredClone(DEFAULT_CONFIG) as never
+      if (cmd === 'get_prefs') return structuredClone(DEFAULT_PREFS) as never
+      if (cmd === 'list_devices') return [] as never
+      if (cmd === 'dev_recordings') return null as never
+      if (cmd === 'build_info') return { version: '1.0.0' } as never
+      if (cmd === 'command_result') return { next: 'v1', outcome: 'ok' } as never
+      if (cmd === 'set_config' && (args!.request as { operation: string }).operation === 'query') {
+        return {
+          next: 'ticket',
+          trusted: recovered || state !== 'untrusted',
+          outcome: recovered || state === 'untrusted' ? 'ok' : state,
+        } as never
+      }
+      calls.push(cmd)
+      if (cmd === 'install_update') {
+        expect(args).toMatchObject({ ticket: { version: 'v1' }, expected: '1.2.3' })
+        return { next: 'v2', outcome: 'ok', record: { applied: true, restart: 'ok' } } as never
+      }
+      throw new Error(cmd)
+    },
+  })
+  const update = useUpdateStore(createPinia())
+  update.latest = '1.2.3'
+  const owner = hostSettings({ admin: true, config: null }, { prefs: () => DEFAULT_PREFS, applyPrefs: vi.fn() }, update)
+  const { commands, run } = owner.operations
+  await owner.refresh()
+  expect(await run('update', null)).toBe('failed')
+  expect(calls).toEqual([])
+  recovered = true
+  await owner.refresh()
+  expect(commands.version).toBe('1.0.0')
+  expect(commands.available).toBe('1.2.3')
+  expect(calls).toEqual([])
+  expect(update.reminder?.showToast).toBe(true)
+  const install = run('update', null)
+  expect(update.reminder).toBeNull()
+  expect(await run('update', null)).toBe('unknown')
+  expect(await install).toBe('ok')
+  expect(calls).toEqual(['install_update'])
+})
+
+it('keeps desktop update reminders out of the viewer even if an offer is known', async () => {
+  const { createPinia } = await import('pinia')
+  const { useUpdateStore } = await import('@/stores/update')
+  useBackend({ ...backend(() => ''), readOnly: true })
+  const update = useUpdateStore(createPinia())
+  update.latest = '1.2.3'
+  expect(update.reminder).toBeNull()
+})
+
 it('command_once uses live host operations, checks the selected NIC and queries lost replies', async () => {
   const { DEFAULT_CONFIG, DEFAULT_PREFS } = await import('@/types')
   const { hostSettings } = await import('@/components/settingsOperations')
@@ -417,6 +504,7 @@ it('command_once uses live host operations, checks the selected NIC and queries 
   expect(op.commands.playing).toEqual({ file: 'isolated/file.pcap', speed: 2 })
   expect(await op.run('update', null)).toBe('partial')
   expect(update.reopen).toBe(true)
+  expect(update.reminder).toBeNull()
   expect(await op.query('update')).toBe('partial')
   await op.run('update', null)
   receipts.replay = { next: 'v3', record: null, outcome: 'unknown', ended: true, playing: null }
@@ -561,7 +649,7 @@ it.each(['notice', 'meter', 'altering', 'minimap'] as const)(
     const widget = widgetNames[panel]
     const start = async (config: typeof base) => {
       const finish = vi.fn((pin?: import('@/components/widgets').WidgetPin) => pin && applyWidgets(config, pin))
-      const cancel = nativePlacement(widget, draft.value, config.overlay, finish)
+      const { close: cancel } = nativePlacement(widget, draft.value, config.overlay, finish)
       const edit = await vi.waitUntil(async () => (await api.overlayStage()).placement)
       return { edit, finish, cancel }
     }

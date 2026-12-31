@@ -1187,6 +1187,33 @@ mod remote_tests {
     }
 
     #[test]
+    fn summon_hours_default_for_old_files_and_round_trip_through_both_forms() {
+        use serde_json::json;
+
+        let mut old = serde_json::to_value(Config::default()).unwrap();
+        let rules = old["notify"].as_object_mut().unwrap();
+        rules.remove("summonFirstHour");
+        rules.remove("summonLastHour");
+        let c: Config = serde_json::from_value(old).unwrap();
+        assert_eq!(c.notify, Config::default().notify);
+        let base = changes(json!({"notify":{"summonFirstHour":8,"summonLastHour":22}}));
+        let overnight = changes(json!({"notify":{"summonFirstHour":23,"summonLastHour":0}}));
+        for remote in [false, true] {
+            let updated = c.checked_changes(&base, &overnight, remote).unwrap();
+            let saved = serde_json::to_value(&updated).unwrap();
+            assert_eq!(saved["notify"]["summonFirstHour"], 23);
+            assert_eq!(saved["notify"]["summonLastHour"], 0);
+            let loaded: Config = serde_json::from_value(saved).unwrap();
+            assert_eq!(loaded.notify, updated.notify);
+            for (first, last) in [(24, 0), (0, 24), (-1, 0), (0, -1)] {
+                let patch =
+                    changes(json!({"notify":{"summonFirstHour":first,"summonLastHour":last}}));
+                assert!(c.checked_changes(&base, &patch, remote).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn cadence_and_frame_preferences() {
         let c = Config::default();
         assert_eq!(c.update_rate, UpdateRate::Hz10);

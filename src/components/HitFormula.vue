@@ -101,6 +101,7 @@ const lines = computed(() => {
   <AccordionItem value="receipt" data-testid="formula">
     <AccordionHeader
       ><AccordionTrigger class="hit-heading ctl-row-compact group/formula">
+        <UiIcon name="chevron" :size="12" class="hit-arrow text-muted" />
         <b>{{ t('analysis.damageBreakdown') }}</b><small class="ml-auto text-muted group-hover/formula:text-chip">{{
           t('analysis.baseTimesBonuses')
         }}</small>
@@ -113,6 +114,7 @@ const lines = computed(() => {
             <AccordionItem v-if="line.expand" :value="line.id" class="contents">
               <AccordionHeader
                 ><AccordionTrigger class="hit-row ctl-row-compact">
+                  <UiIcon name="chevron" :size="12" class="hit-arrow text-muted" />
                   <AvatarRoot v-if="line.id === 'base'" class="size-4 shrink-0" aria-hidden="true">
                     <AvatarImage
                       v-if="line.image"

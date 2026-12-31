@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import RadioOption from './RadioOption.vue'
+import OptionSwitch from './OptionSwitch.vue'
+import QuantityField from './QuantityField.vue'
+import ChoiceSelect from './ChoiceSelect.vue'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import {
   EditableRoot,
@@ -11,29 +15,11 @@ import {
   FieldError,
   FormRoot,
   RadioGroupRoot,
-  RadioGroupItem,
-  RadioGroupIndicator,
-  SwitchRoot,
-  SwitchThumb,
-  NumberFieldRoot,
-  NumberFieldInput,
-  NumberFieldIncrement,
-  NumberFieldDecrement,
-  SelectRoot,
-  SelectTrigger,
-  SelectValue,
-  SelectPortal,
-  SelectContent,
-  SelectViewport,
-  SelectItem,
-  SelectItemText,
-  SelectItemIndicator,
 } from 'reka-ui'
 import UiIcon from './UiIcon.vue'
-import Icon from './Icon.vue'
 import { TABLES, text, type Lang } from '@/lib/localeText'
 import { bounds, type Draft, type Tab } from './settingsDraft'
-import { numberKeys, settingsGroups, settingsNumbers, type Capabilities } from './settingsFields'
+import { settingsGroups, settingsNumbers, type Capabilities } from './settingsFields'
 import CommandActions from './CommandActions.vue'
 import NotificationFields from './NotificationFields.vue'
 import type { SettingsOperations } from './settingsOperations'
@@ -116,10 +102,10 @@ async function openFolder() {
   }
   emit('notify', String(props.draft.base.folder || t.value.folder))
 }
-const { numberValue, step, error } = settingsNumbers(props)
+const { numberField, error } = settingsNumbers(props, bounds)
 </script>
 <template>
-  <p v-if="locked" class="text-muted p-3">{{ l['settings.general.hostOnly'] }}</p>
+  <p v-if="locked" class="ui-empty">{{ l['settings.general.hostOnly'] }}</p>
   <component :is="tab === 'web' || locked ? 'div' : FormRoot" @submit.prevent>
     <fieldset
       v-for="group in groups"
@@ -129,8 +115,8 @@ const { numberValue, step, error } = settingsNumbers(props)
       class="min-w-0"
       :aria-label="group.title"
     >
-      <h2 class="flex gap-2 items-center bg-raised text-chip font-semibold py-1.5 px-3 border-b border-line">
-        <Icon :name="group.icon" class="text-accent" />{{ group.title }}
+      <h2 class="ctl-setting-title">
+        <UiIcon :name="group.icon" class="text-accent" :size="16" />{{ group.title }}
         <small v-if="group.deviceOnly" class="ml-auto text-xs font-normal text-muted">{{ t.deviceOnly }}</small>
       </h2>
       <template v-for="row in group.rows" :key="row.key">
@@ -147,11 +133,11 @@ const { numberValue, step, error } = settingsNumbers(props)
           :capturing="caps.capturing"
           @notify="emit('notify', $event)"
         />
-        <p v-else-if="row.key === 'push' && caps.push === 'unknown'" class="setting">
+        <p v-else-if="row.key === 'push' && caps.push === 'unknown'" class="ctl-setting-row">
           {{ row.label }} · {{ t.pushUnknown }}
         </p>
-        <label v-else-if="row.kind === 'switch'" class="setting cursor-pointer">
-          <span class="copy"
+        <label v-else-if="row.kind === 'switch'" class="ctl-setting-row cursor-pointer">
+          <span class="ctl-setting-copy"
             >{{ row.label
             }}<small v-if="row.key === 'allow' && forcedReplay">{{
               text(locale, forcedReplay.value ? 'settings.dev.forcedOn' : 'settings.dev.forcedOff', {
@@ -161,8 +147,8 @@ const { numberValue, step, error } = settingsNumbers(props)
             ><small v-else-if="row.key === 'allow' && conflict" role="alert" class="text-bad">{{ conflict }}</small
             ><small v-else-if="row.hint">{{ row.hint }}</small></span
           >
-          <SwitchRoot
-            class="ctl-switch ml-auto"
+          <OptionSwitch
+            class="ml-auto"
             :data-testid="row.key"
             :aria-label="row.label"
             :model-value="
@@ -179,18 +165,16 @@ const { numberValue, step, error } = settingsNumbers(props)
               (row.key !== 'awake' && !draft.enabled(row.key))
             "
             @update:model-value="row.key === 'awake' ? emit('awake', $event) : draft.set(row.key, $event)"
-          >
-            <SwitchThumb class="ctl-thumb" />
-          </SwitchRoot>
+          />
         </label>
         <component
           v-else-if="row.kind === 'select' || row.kind === 'number'"
           :is="row.key === 'webPort' ? 'div' : FieldRoot"
           :name="row.key"
           :invalid="row.kind === 'number' && !!draft.errors[row.key]"
-          class="setting"
+          class="ctl-setting-row"
         >
-          <div class="copy">
+          <div class="ctl-setting-copy">
             <span v-if="row.key === 'webPort'">{{ row.label }}</span>
             <FieldLabel v-else :for="'cfg-' + row.key">{{ row.label }}</FieldLabel>
             <small v-if="row.key === 'nic'" data-testid="nic-result" role="status">{{
@@ -226,82 +210,32 @@ const { numberValue, step, error } = settingsNumbers(props)
             >
               {{ l['settings.capture.nicTest'] }}
             </button>
-            <SelectRoot
-              :disabled="locked || !draft.enabled(row.key)"
-              :model-value="String(draft.value[row.key])"
-              @update:model-value="draft.set(row.key, String($event))"
-            >
-              <SelectTrigger
-                :id="'cfg-' + row.key"
-                :aria-label="row.label"
-                :data-testid="row.key"
-                class="ctl-field ctl-standard px-2 gap-1 w-39 cursor-pointer justify-between"
-              >
-                <SelectValue class="truncate" /><UiIcon name="chevron" />
-              </SelectTrigger>
-              <SelectPortal
-                ><SelectContent
-                  class="ui-panel shadow-lg z-80 text-sm text-strong min-w-[var(--reka-select-trigger-width)] max-w-[90vw] max-h-[var(--reka-select-content-available-height)] overflow-auto"
-                  position="popper"
-                  align="end"
-                  :side-offset="4"
-                  :collision-padding="8"
-                >
-                  <SelectViewport class="p-1">
-                    <SelectItem
-                      v-for="choice in row.choices"
-                      :key="choice.value"
-                      :value="choice.value"
-                      class="flex items-center justify-between gap-2 ctl-option px-2 cursor-pointer rounded data-[highlighted]:bg-hover data-[state=checked]:font-semibold outline-none wrap-anywhere"
-                    >
-                      <SelectItemText>{{ choice.text }}</SelectItemText><SelectItemIndicator>✓</SelectItemIndicator>
-                    </SelectItem>
-                  </SelectViewport>
-                </SelectContent></SelectPortal
-              >
-            </SelectRoot>
-          </div>
-          <NumberFieldRoot
-            v-else-if="row.kind === 'number'"
-            :id="'cfg-' + row.key"
-            :model-value="numberValue(row.key)"
-            :min="bounds[row.key][0]"
-            :max="bounds[row.key][1]"
-            :format-options="{ useGrouping: false, maximumFractionDigits: 0 }"
-            :locale="locale"
-            allow-invalid
-            disable-wheel-change
-            :readonly="locked"
-            :disabled="!locked && !draft.enabled(row.key)"
-            class="ctl-number-field ml-auto scroll-my-1"
-            :class="{ 'border-bad': draft.errors[row.key] }"
-            @update:model-value="step(row.key, $event)"
-          >
-            <NumberFieldDecrement
-              class="ctl-step border-r border-line-strong rounded-l-lg"
-              :aria-label="text(locale, 'barter.decrease', { name: row.label })"
-              >−</NumberFieldDecrement
-            >
-            <NumberFieldInput
-              :class="row.unit ? 'ctl-number-unit' : 'ctl-number'"
+            <ChoiceSelect
+              setting
+              :id="'cfg-' + row.key"
               :aria-label="row.label"
               :data-testid="row.key"
-              :aria-invalid="!!draft.errors[row.key]"
-              :aria-describedby="(draft.errors[row.key] ? 'err-' : 'help-') + row.key"
-              @input.capture="draft.input(row.key, ($event.target as HTMLInputElement).value)"
-              @blur.capture="draft.check(row.key)"
-              v-on="numberKeys(row.key, draft.check)"
+              class="px-2 gap-1 w-39 justify-between"
+              :disabled="locked || !draft.enabled(row.key)"
+              :model-value="String(draft.value[row.key])"
+              :choices="row.choices"
+              @update:model-value="draft.set(row.key, String($event))"
             />
-            <span v-if="row.unit" class="text-xs pr-2" aria-hidden="true">{{ row.unit }}</span>
-            <NumberFieldIncrement
-              class="ctl-step border-l border-line-strong rounded-r-lg"
-              :aria-label="text(locale, 'barter.increase', { name: row.label })"
-              >＋</NumberFieldIncrement
-            >
-          </NumberFieldRoot>
+          </div>
+          <QuantityField
+            v-else-if="row.kind === 'number'"
+            v-bind="numberField(row.key)"
+            :id="'cfg-' + row.key"
+            :name="row.label"
+            :unit="row.unit"
+            :description="(draft.errors[row.key] ? 'err-' : 'help-') + row.key"
+            :readonly="locked"
+            :disabled="!locked && !draft.enabled(row.key)"
+            class="ml-auto scroll-my-1"
+          />
         </component>
-        <div v-else class="setting">
-          <div class="copy">
+        <div v-else class="ctl-setting-row">
+          <div class="ctl-setting-copy">
             {{ row.label }}<small v-if="row.hint">{{ row.hint }}</small>
             <small v-if="row.key === 'reconnect' && draft.changed('link')">{{ t.staged }}</small>
           </div>
@@ -347,18 +281,7 @@ const { numberValue, step, error } = settingsNumbers(props)
             class="ml-auto flex items-center flex-wrap justify-end gap-x-4"
             @update:model-value="draft.set(row.key, String($event))"
           >
-            <label
-              v-for="opt in row.choices"
-              :key="opt.value"
-              class="flex items-center gap-1.5 ctl-option cursor-pointer"
-            >
-              <RadioGroupItem
-                :value="opt.value"
-                class="ctl-focus ctl-check grid place-items-center rounded-full border border-muted aria-checked:border-accent cursor-pointer"
-              >
-                <RadioGroupIndicator class="bg-accent rounded-full size-2.5" /> </RadioGroupItem
-              >{{ opt.text }}
-            </label>
+            <RadioOption v-for="opt in row.choices" :key="opt.value" :value="opt.value">{{ opt.text }} </RadioOption>
           </RadioGroupRoot>
           <button
             v-else-if="row.kind === 'action'"
@@ -374,7 +297,7 @@ const { numberValue, step, error } = settingsNumbers(props)
             row.key === 'version' && draft.target === 'local' ? operations.commands.version : row.value
           }}</span>
         </div>
-        <div v-if="row.key === 'push'" class="setting">
+        <div v-if="row.key === 'push'" class="ctl-setting-row">
           <button
             type="button"
             class="ml-auto ctl-button ctl-standard"
@@ -389,18 +312,3 @@ const { numberValue, step, error } = settingsNumbers(props)
     </fieldset>
   </component>
 </template>
-<style scoped>
-.setting {
-  @apply ctl-setting flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 border-b border-line;
-}
-.copy {
-  @apply min-w-0 flex-1 basis-30 max-sm:basis-24 text-base font-medium wrap-anywhere;
-}
-.copy small,
-.copy > div {
-  @apply block mt-0.5 text-xs font-normal;
-}
-.copy small:not(.text-bad) {
-  @apply text-muted;
-}
-</style>

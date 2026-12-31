@@ -89,7 +89,6 @@ export default {
   'analysis.others': '他人の',
   'analysis.ownerSkill': '{owner} のスキル',
   'analysis.pickPlayer': '上のリストからキャラクターを選択してください',
-  'analysis.players': 'プレイヤー',
   'analysis.plusNpcs': ' ＋NPC {n}',
   'analysis.plusSummons': ' ＋召喚物 {n}',
   'analysis.poison': '毒',
@@ -111,7 +110,6 @@ export default {
   'analysis.strongHit': '強打',
   'analysis.subtotal': '小計',
   'analysis.summonsN': '召喚物 {n} 体',
-  'analysis.summonsNpcs': '召喚物・NPC',
   'analysis.synergyBonus': 'シナジーボーナス',
   'analysis.synergyLargestOnly': 'シナジー系は最大の1つだけを計上（推定）',
   'analysis.tapSkillSeeEach': 'スキルをタップで各ヒットを表示',
@@ -124,7 +122,6 @@ export default {
   'analysis.teamAverage': 'チーム平均',
   'analysis.teamCombined': '{team} 合計',
   'analysis.trend': '戦況の推移',
-  'analysis.type': '種類',
   'analysis.gapManyCoefs': 'スキルに係数が複数あるため、最初の値を使用',
   'analysis.gapGradeNotInTable': '強化レベル {g} は表にないため ×1 で計算',
   'analysis.gapGradeUnknown': '強化レベル不明のため ×1 で計算',
@@ -232,7 +229,6 @@ export default {
   'common.questEndingSoon': 'クエストの期限間近',
   'common.regionJp': '日本版',
   'common.regionTw': '台湾版',
-  'common.scanQrCodeAgain': 'QR コードを再スキャン',
   'common.sep': '・',
   'common.share': '割合',
   'common.shopStock': '素材の準備',
@@ -593,7 +589,6 @@ export default {
   'settings.notify.channelRemote': 'リモート表示',
   'settings.notify.enable': '通知を有効にする',
   'settings.notify.minutesAhead': '{name}：何分前',
-  'settings.notify.noPhone': 'モバイル端末未登録',
   'settings.notify.overlay': 'オーバーレイ',
   'settings.notify.overlayAdjust': '位置を調整',
   'settings.notify.quiet': 'おやすみ時間',
@@ -680,7 +675,10 @@ export default {
   'tray.show': 'ウィンドウを表示',
 
   // viewer
-  'viewer.wrongKey': 'アクセスキーが正しくありません。QR コードを読み取り直してください',
+  'viewer.authRequired': '認証が必要です',
+  'viewer.connectionChanged': '接続が変更されました',
+  'viewer.reauthenticate': '再認証',
+  'viewer.wrongKey': 'アクセスキーが無効です。端末を再認証してください。',
 
   // viewerSettings
   'viewerSettings.askOnOpen': '開いたときに確認',
@@ -700,7 +698,7 @@ export default {
   'viewerSettings.pushUnsupported':
     'このブラウザーまたは接続ではプッシュ通知を使えません。HTTPS 接続（例：Tailscale のアドレス）が必要です。',
   'viewerSettings.pushWorksClosed': 'ページを閉じていても届きます。',
-  'viewerSettings.rescanHint': 'キーの変更や管理モードへの切り替え時に使います。',
+  'viewerSettings.rescanHint': 'ホストの QR コードを読み取るか、リンクを貼り付けて「接続」を押してください。',
   'viewerSettings.reset': 'リセット',
   'viewerSettings.scan': 'スキャン',
   'viewerSettings.sideMenu': 'サイドメニュー',

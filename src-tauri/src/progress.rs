@@ -9,6 +9,7 @@
 use crate::game::GearEffect;
 use mmk_proto::wire::{self, ActorKind, event::Kind};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 
 /// One mission: its mission key (names and goals are in `GameNames::missions`).
@@ -335,6 +336,68 @@ pub struct MoneyStockState {
 #[serde(rename_all = "camelCase")]
 pub struct AlterStationState {
     pub queues: Vec<AlteringQueueState>,
+    /// Only a layout lower bound, never a count of unlocked slots.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub observed_slots: Option<HashMap<AlterStation, usize>>,
+    /// Known capacities for facilities omitted from a later board (including an explicit clear).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub known_slots: Option<HashMap<AlterStation, u32>>,
+}
+
+impl AlterStationState {
+    /// Keep slot evidence independently of the jobs. A fresh capacity replaces either kind of evidence.
+    fn keep_slots(&mut self, old: &Self) {
+        let mut known = old.known_slots.clone().unwrap_or_default();
+        let mut observed = old.observed_slots.clone().unwrap_or_default();
+        for q in &old.queues {
+            if let Some(n) = q.capacity {
+                known.insert(q.facility, n);
+            } else if !q.works.is_empty() {
+                let count = observed.entry(q.facility).or_default();
+                *count = (*count).max(q.works.len());
+            }
+        }
+        known.extend(self.known_slots.take().unwrap_or_default());
+        for (facility, n) in self.observed_slots.take().unwrap_or_default() {
+            let count = observed.entry(facility).or_default();
+            *count = (*count).max(n);
+        }
+        observed.retain(|f, _| !known.contains_key(f));
+        for q in &mut self.queues {
+            q.capacity = q.capacity.or(known.remove(&q.facility));
+            if q.capacity.is_some()
+                || observed
+                    .get(&q.facility)
+                    .is_some_and(|&n| n <= q.works.len())
+            {
+                observed.remove(&q.facility);
+            }
+        }
+        self.known_slots = (!known.is_empty()).then_some(known);
+        self.observed_slots = (!observed.is_empty()).then_some(observed);
+    }
+}
+
+/// Old saves can have the newest queues on one character and the last level on another.
+/// Fold in board-time order before a join can discard either source.
+fn restore_slots<'a>(characters: impl Iterator<Item = &'a mut CharacterProgress>) {
+    let mut boards: Vec<_> = characters
+        .filter_map(|c| {
+            let account = crate::profile::account_of(c.id.parse().ok()?);
+            let r = c.records.as_mut()?;
+            Some((account, r.board_time(), r.altering.as_mut()?))
+        })
+        .collect();
+    boards.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut latest = HashMap::<u64, &AlterStationState>::new();
+    for (account, _, board) in boards {
+        if let Some(previous) = latest.get(&account) {
+            board.keep_slots(previous);
+        }
+        latest.insert(account, board);
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -746,6 +809,7 @@ impl From<&wire::Records> for Records {
             altering_updated: r.altering.as_ref().map(|_| r.t),
             altering: r.altering.as_ref().map(|a| AlterStationState {
                 queues: a.queues.iter().map(AlteringQueueState::from).collect(),
+                ..Default::default()
             }),
         }
     }
@@ -797,6 +861,7 @@ impl Book {
         self.received = Received::default();
         self.unreadable = !kept.writable();
         self.progress = kept.or_default();
+        restore_slots(self.progress.characters.iter_mut());
     }
 
     /// Whether what is kept may be written to the file it was read from.
@@ -1026,29 +1091,32 @@ impl Book {
         let (Some(id), Some(q)) = (self.me, &delta.queue) else {
             return false;
         };
-        let mut next = AlteringQueueState::from(q);
+        let next = AlteringQueueState::from(q);
         if next.facility == AlterStation::Unknown {
             return false;
         }
         // The queues are shared. Another character can have the newest state of the other stations.
-        let mut board = match self.latest_board(id) {
-            Some((t, _)) if delta.t < t => return false,
-            Some((_, board)) => board.clone(),
-            None => AlterStationState::default(),
-        };
-        self.received.altering = true;
+        let previous = self.latest_board(id);
+        if previous.is_some_and(|(t, _)| delta.t < t) {
+            return false;
+        }
+        let mut board = previous.map(|(_, b)| b.clone()).unwrap_or_default();
         if let Some(old) = board
             .queues
             .iter_mut()
             .find(|q| q.facility == next.facility)
         {
-            next.capacity = next.capacity.or(old.capacity);
-            if *old == next {
-                return false;
-            }
             *old = next;
         } else {
             board.queues.push(next);
+        }
+        if let Some((_, old)) = previous {
+            board.keep_slots(old);
+        }
+        let unchanged = previous.is_some_and(|(_, old)| board == *old);
+        self.received.altering = true;
+        if unchanged {
+            return false;
         }
         let records = self
             .character(id)
@@ -1065,11 +1133,18 @@ impl Book {
         self.received.quests |= r.quests.is_some() || r.arbeit.is_some();
         self.received.altering |= r.altering.is_some();
         let mut new = Records::from(r);
+        let previous = self.latest_board(id);
+        if let Some(board) = &mut new.altering
+            && let Some((t, latest)) = previous
+            && r.t >= t
+        {
+            board.keep_slots(latest);
+        }
         // Returning to a character can confirm a clear even when its own previous board was empty.
-        let unchanged = new.altering.as_ref().is_some_and(|board| {
-            self.latest_board(id)
-                .is_some_and(|(_, latest)| latest == board)
-        });
+        let unchanged = new
+            .altering
+            .as_ref()
+            .is_some_and(|board| previous.is_some_and(|(_, latest)| latest == board));
         let c = self.character(id);
         if let Some(old) = &c.records {
             new.keep_stock(old);
@@ -1135,7 +1210,8 @@ pub fn load(path: &Path, found: &crate::fs::Found) -> Kept {
 }
 
 /// Each character's progress (found by its key) from whichever told it last.
-pub fn join(a: Progress, b: Progress) -> Progress {
+pub fn join(mut a: Progress, mut b: Progress) -> Progress {
+    restore_slots(a.characters.iter_mut().chain(&mut b.characters));
     let mut all = a.characters;
     for c in b.characters {
         match all.iter().position(|x| x.id == c.id) {
@@ -1492,6 +1568,135 @@ mod tests {
         assert!(!b.event(&delta(3., vec![])));
         let r = b.progress.characters[0].records.as_ref().unwrap();
         assert_eq!(r.altering.as_ref().unwrap().queues[1].works.len(), 6);
+    }
+
+    fn processing_board(t: f64, capacity: Option<u32>, jobs: usize) -> wire::Records {
+        wire::Records {
+            t,
+            altering: Some(wire::AlteringBoard {
+                queues: vec![wire::AlteringQueue {
+                    facility: 5,
+                    capacity,
+                    works: vec![Default::default(); jobs],
+                }],
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn processing_full_boards_reuse_only_the_accounts_latest_station_capacity() {
+        let mut b = Book::default();
+        b.put_records(101, &processing_board(1., Some(6), 6));
+        b.put_records(70000, &processing_board(4., Some(7), 0));
+        b.put_records(102, &processing_board(2., None, 5));
+        let q = &b.latest_board(101).unwrap().1.queues[0];
+        assert_eq!((q.capacity, q.works.len()), (Some(6), 5));
+        b.put_records(102, &processing_board(3., Some(4), 0));
+        b.put_records(101, &processing_board(4., None, 0));
+        let q = &b.latest_board(101).unwrap().1.queues[0];
+        assert_eq!((q.capacity, q.works.len()), (Some(4), 0));
+        b.put_records(140000, &processing_board(5., None, 0));
+        assert_eq!(b.latest_board(140000).unwrap().1.queues[0].capacity, None);
+    }
+
+    #[test]
+    fn processing_observation_survives_collection_clear_and_reload_without_unlocking_slots() {
+        let mut b = Book::default();
+        b.put_records(101, &processing_board(1., None, 6));
+        b.event(&id(102));
+        let delta = |t, jobs| {
+            ev(Kind::AlteringChange(wire::AlteringChange {
+                t,
+                queue: processing_board(t, None, jobs)
+                    .altering
+                    .unwrap()
+                    .queues
+                    .pop(),
+            }))
+        };
+        assert!(b.event(&delta(2., 5)));
+        for jobs in [5, 0] {
+            if jobs == 0 {
+                b.put_records(101, &processing_board(3., None, jobs));
+            }
+            let board = b.latest_board(101).unwrap().1;
+            assert_eq!(board.queues[0].capacity, None);
+            assert_eq!(board.queues[0].works.len(), jobs);
+            assert_eq!(
+                serde_json::to_value(board).unwrap()["observedSlots"]["medicine"],
+                6
+            );
+            let saved = serde_json::to_vec(&b.progress).unwrap();
+            b = Book::new(Kept::Read(serde_json::from_slice(&saved).unwrap()));
+        }
+        let mut clear = processing_board(4., None, 0);
+        clear.altering.as_mut().unwrap().queues.clear();
+        b.put_records(101, &clear);
+        let board = b.latest_board(101).unwrap().1;
+        assert!(board.queues.is_empty());
+        assert_eq!(
+            serde_json::to_value(board).unwrap()["observedSlots"]["medicine"],
+            6
+        );
+        b.put_records(101, &processing_board(5., Some(3), 0));
+        let board = b.latest_board(101).unwrap().1;
+        assert!(board.observed_slots.is_none());
+    }
+
+    #[test]
+    fn processing_join_keeps_latest_capacity_but_never_restores_taken_jobs() {
+        let mut old = Book::default();
+        old.put_records(101, &processing_board(1., Some(5), 5));
+        old.put_records(102, &processing_board(2., Some(6), 6));
+        let mut next = Book::default();
+        next.put_records(101, &processing_board(3., None, 0));
+        next.progress = join(next.progress, old.progress);
+        let (t, board) = next.latest_board(101).unwrap();
+        assert_eq!(t, 3.);
+        assert_eq!(board.queues[0].capacity, Some(6));
+        assert!(board.queues[0].works.is_empty());
+    }
+
+    #[test]
+    fn processing_restore_and_delta_keep_capacity_only_for_the_correct_facility() {
+        let mut old = Book::default();
+        old.put_records(101, &processing_board(1., Some(6), 6));
+        let mut recent = Book::default();
+        recent.put_records(102, &processing_board(2., None, 5));
+        old.progress.characters.extend(recent.progress.characters);
+        let mut b = Book::new(Kept::Read(old.progress));
+        let q = &b.latest_board(101).unwrap().1.queues[0];
+        assert_eq!((q.capacity, q.works.len()), (Some(6), 5));
+        assert!(!b.received.altering);
+
+        let mut clear = processing_board(3., None, 0);
+        clear.altering.as_mut().unwrap().queues.clear();
+        b.put_records(101, &clear);
+        let board = b.latest_board(101).unwrap().1;
+        assert!(board.queues.is_empty());
+        assert_eq!(
+            board.known_slots.as_ref().unwrap()[&AlterStation::Medicine],
+            6
+        );
+
+        b.event(&id(102));
+        for (t, facility, capacity) in [(4., 1, None), (5., 5, None), (6., 5, Some(3))] {
+            assert!(b.event(&ev(Kind::AlteringChange(wire::AlteringChange {
+                t,
+                queue: Some(wire::AlteringQueue {
+                    facility,
+                    capacity,
+                    works: vec![]
+                }),
+            }))));
+            let board = b.latest_board(101).unwrap().1;
+            assert_eq!(board.queues[0].capacity, None);
+            if facility == 5 {
+                assert_eq!(board.queues[1].capacity, capacity.or(Some(6)));
+                assert!(board.queues[1].works.is_empty());
+            }
+        }
     }
 
     #[test]

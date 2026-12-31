@@ -1,23 +1,11 @@
 <script setup lang="ts">
+import ValueSlider from './ValueSlider.vue'
+import ChoiceSelect from './ChoiceSelect.vue'
 import { computed, ref } from 'vue'
 import {
   Toggle,
-  SliderRoot,
-  SliderTrack,
-  SliderRange,
-  SliderThumb,
-  SelectRoot,
-  SelectTrigger,
-  SelectValue,
-  SelectPortal,
-  SelectContent,
-  SelectViewport,
-  SelectItem,
-  SelectItemText,
-  SelectItemIndicator,
 } from 'reka-ui'
 import UiIcon from './UiIcon.vue'
-import Icon from './Icon.vue'
 import { t } from '@/lib/i18n'
 import { dur } from '@/lib/format'
 import type { Replay } from '@/lib/replayClock'
@@ -33,9 +21,9 @@ function done() {
   dragging = false
   preview.value = null
 }
-function commit([seconds]: number[]) {
+function commit(seconds: number) {
   done()
-  if (seconds != null) emit('seek', Math.min(end.value, seconds))
+  emit('seek', Math.min(end.value, seconds))
 }
 </script>
 <template>
@@ -53,74 +41,47 @@ function commit([seconds]: number[]) {
       :aria-label="t('replay.play')"
       @update:model-value="emit('toggle')"
     >
-      <Icon :name="replay.playing ? 'pause' : 'play'" :size="16" />
+      <UiIcon :name="replay.playing ? 'pause' : 'play'" :size="16" />
     </Toggle>
-    <SliderRoot
+    <ValueSlider
       data-testid="seek"
-      class="flex flex-1 touch-none items-center relative ctl-standard min-w-10"
+      class="min-w-10"
       :min="0"
       :max="Math.ceil(end * 10) / 10 || 1"
       :step="0.1"
       :disabled="!end"
-      :model-value="[position]"
+      :model-value="position"
+      thumb-id="position"
+      :label="t('replay.replayPosition')"
+      :value-text="clock"
       @pointerdown.capture="dragging = true"
       @pointercancel="done"
       @lostpointercapture="done"
       @update:model-value="
-        (values) => {
-          if (dragging) preview = values?.[0] ?? null
+        (seconds) => {
+          if (dragging) preview = seconds
         }
       "
       @value-commit="commit"
-    >
-      <SliderTrack class="relative h-1.5 rounded-full flex-1 bg-line-strong">
-        <SliderRange class="absolute h-full rounded-full bg-accent" />
-      </SliderTrack>
-      <SliderThumb
-        data-testid="position"
-        :aria-label="t('replay.replayPosition')"
-        :aria-valuetext="clock"
-        class="ctl-focus block rounded-full size-4 border-2 border-panel bg-accent"
-      />
-    </SliderRoot>
+    />
     <span data-testid="clock" class="font-mono whitespace-nowrap">{{ clock }}</span>
-    <SelectRoot :model-value="String(replay.speed)" @update:model-value="(v) => v && emit('speed', Number(v))">
-      <SelectTrigger
-        data-testid="speed"
-        class="ctl-field ctl-standard gap-1 px-1 text-xs cursor-pointer"
-        :aria-label="t('replay.replaySpeed')"
-      >
-        <SelectValue /><UiIcon name="chevron" :size="12" />
-      </SelectTrigger>
-      <SelectPortal
-        ><SelectContent
-          class="pop z-50 overflow-auto max-h-[var(--reka-select-content-available-height)]"
-          position="popper"
-          :side-offset="4"
-          :collision-padding="6"
-        >
-          <SelectViewport>
-            <SelectItem
-              v-for="n in [1, 2, 4, 8, 16]"
-              :key="n"
-              :value="String(n)"
-              class="ctl-option flex gap-2 items-center px-3 cursor-pointer data-[highlighted]:bg-hover"
-            >
-              <SelectItemText>{{ t('common.times', { n }) }}</SelectItemText><SelectItemIndicator
-                >✓</SelectItemIndicator
-              >
-            </SelectItem>
-          </SelectViewport>
-        </SelectContent></SelectPortal
-      >
-    </SelectRoot>
+    <ChoiceSelect
+      :model-value="String(replay.speed)"
+      menu-class="z-50"
+      :arrow-size="12"
+      data-testid="speed"
+      class="gap-1 px-1 text-xs"
+      :aria-label="t('replay.replaySpeed')"
+      :choices="[1, 2, 4, 8, 16].map((n) => ({ value: String(n), text: t('common.times', { n }) }))"
+      @update:model-value="(v) => v && emit('speed', Number(v))"
+    />
     <button
       :aria-label="t('replay.backLive')"
       :title="t('replay.backLive')"
       class="ctl-action max-sm:ctl-icon sm:(ctl-standard px-2)"
       @click="emit('follow')"
     >
-      <Icon name="stop" :size="14" /><span class="max-sm:hidden">{{ t('replay.backLive') }}</span>
+      <UiIcon name="stop" :size="14" /><span class="max-sm:hidden">{{ t('replay.backLive') }}</span>
     </button>
   </div>
 </template>

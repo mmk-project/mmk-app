@@ -1,48 +1,52 @@
-import { nextTick } from 'vue'
-import type { GlyphName } from './Icon.vue'
+import type { UiIconName } from './UiIcon.vue'
 import { LANGS, TABLES, text, type Lang } from '@/lib/localeText'
-import { bounds, type Draft, type Key, type Numeric, type Tab, type Target } from './settingsDraft'
+import type { Problem, Key, Numeric, Tab, Target } from './settingsDraft'
 import type { Command } from './settingsRisks'
 import { settingsText } from './settingsText'
 
-// Match NumberFieldInput's IME guard, including the commit key after compositionend
-// when the browser can already report isComposing=false. Track each input across renders.
-const composing = new WeakSet<EventTarget>()
-export function numberKeys<K extends string>(key: K, check: (key: K) => void) {
-  return {
-    compositionstart(event: CompositionEvent) {
-      if (event.target) composing.add(event.target)
-    },
-    compositionend(event: CompositionEvent) {
-      const input = event.target
-      if (input) void nextTick(() => composing.delete(input))
-    },
-    keydownCapture(event: KeyboardEvent) {
-      if (event.key !== 'Enter' || event.isComposing || (event.target && composing.has(event.target))) return
-      event.preventDefault()
-      check(key)
-    },
+// NumberField emits raw text during editing, but numeric commits on blur and when stepping.
+// Keep an invalid or empty draft intact until the value actually changes.
+export function settingsNumbers<K extends string>(
+  props: {
+    locale: Lang
+    draft: {
+      raw: Partial<Record<K, string>>
+      value: Record<K, unknown>
+      errors: Partial<Record<K, Problem>>
+      input(key: K, raw: string): void
+      check(key: K): void
+    }
+  },
+  bounds: Record<K, readonly [number, number, string]>,
+) {
+  function value(key: K) {
+    const raw = props.draft.raw[key]
+    return raw === '' ? null : Number(raw ?? props.draft.value[key])
   }
-}
-
-// NumberField emits numbers for its steppers and raw text for direct edits.
-// Both the regular settings rows and delivery rules keep invalid text until corrected.
-export function settingsNumbers(props: { draft: Draft; locale: Lang }) {
-  function numberValue(k: Numeric) {
-    const raw = props.draft.raw[k]
-    return raw === '' ? null : Number(raw ?? props.draft.value[k])
+  function numberField(key: K) {
+    return {
+      locale: props.locale,
+      inputId: key,
+      modelValue: value(key),
+      min: bounds[key][0],
+      max: bounds[key][1],
+      invalid: !!props.draft.errors[key],
+      allowInvalid: true,
+      onInput: (raw: string) => props.draft.input(key, raw),
+      onCheck: () => props.draft.check(key),
+      'onUpdate:modelValue': (next: number | undefined) => {
+        if (next === undefined || next === value(key)) return
+        props.draft.input(key, String(next))
+        props.draft.check(key)
+      },
+    }
   }
-  function step(k: Numeric, value: number | undefined) {
-    if (value === undefined || value === numberValue(k)) return
-    props.draft.input(k, String(value))
-    props.draft.check(k)
-  }
-  function error(k: Numeric) {
-    const issue = props.draft.errors[k]
+  function error(key: K) {
+    const issue = props.draft.errors[key]
     if (!issue) return ''
-    return settingsText(props.locale)[issue] + (issue === 'integer' ? '' : bounds[k][issue === 'min' ? 0 : 1])
+    return settingsText(props.locale)[issue] + (issue === 'integer' ? '' : bounds[key][issue === 'min' ? 0 : 1])
   }
-  return { numberValue, step, error }
+  return { numberField, error }
 }
 
 export type PushState = 'available' | 'denied' | 'install' | 'unsupported' | 'unknown'
@@ -66,7 +70,7 @@ type Row = { label: string; hint?: string } & (
   | { kind: 'openFolder'; key: 'openFolder' }
   | { kind: 'info'; key: string; value?: string }
 )
-type Group = { title: string; icon: GlyphName; rows: Row[]; deviceOnly?: boolean }
+type Group = { title: string; icon: UiIconName; rows: Row[]; deviceOnly?: boolean }
 
 export function settingsGroups(
   tab: Tab,
@@ -302,17 +306,8 @@ export function settingsGroups(
             icon: 'bell',
             rows: [
               toggle('notice', l['settings.notify.enable']),
-              info('phoneCount', l['settings.notify.channelPush'], l['settings.notify.noPhone']),
               toggle('quiet', l['settings.notify.quiet'], l['settings.notify.quietHint']),
               { kind: 'delivery', key: 'range', label: t.range },
-              {
-                kind: 'action',
-                key: 'trial',
-                label: l['settings.notify.testTitle'],
-                button: l['settings.notify.test'],
-                hint: canTrial ? t.trialHint : t.noChannels,
-                disabled: !canTrial,
-              },
             ],
           },
           {
@@ -364,13 +359,13 @@ export function settingsGroups(
     case 'link':
       return [
         {
-          title: t.reconnect,
+          title: t.link,
           icon: 'qr',
           rows: [
             {
               kind: 'action',
               key: 'reconnect',
-              label: l['common.scanQrCodeAgain'],
+              label: t.reconnect,
               button: l['viewerSettings.scan'],
               hint: l['viewerSettings.rescanHint'],
             },
@@ -414,6 +409,20 @@ export function settingsGroups(
             toggle('deadlock', l['settings.dev.deadlock'], l['settings.general.restartHint']),
             toggle('debug', l['settings.dev.webview'], l['settings.general.restartHint']),
             toggle('stderr', l['settings.dev.stderr']),
+          ],
+        },
+        {
+          title: t.notify,
+          icon: 'bell',
+          rows: [
+            {
+              kind: 'action',
+              key: 'trial',
+              label: l['settings.notify.testTitle'],
+              button: l['settings.notify.test'],
+              hint: canTrial ? t.trialHint : t.noChannels,
+              disabled: !canTrial,
+            },
           ],
         },
       ]

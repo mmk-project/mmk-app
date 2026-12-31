@@ -8,11 +8,12 @@ import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 
 import App from './App.vue'
-import { applyStoredZoom } from './lib/zoom'
+import { applyStoredZoom, preventPinchZoom } from './lib/zoom'
 import { inTauri, useBackend } from './lib/backend'
 
 // The window over the game (src/overlay/StageApp.vue; src-tauri/src/overlay.rs): its own page, with every panel on it.
 const overlay = location.hash === '#/overlay/stage'
+preventPinchZoom()
 initTheme(overlay, inTauri)
 // The page's size, before the first paint (the backend below may take a moment).
 if (!overlay) applyStoredZoom()
@@ -25,15 +26,17 @@ if (!inTauri) {
     useBackend(await (await import('./lib/web')).createWeb())
     ;(await import('./lib/awake')).keepAwake()
   }
-}
 
-// Opened from a phone's home screen. iOS reports it through navigator.standalone, not always through display-mode.
-if (!inTauri && (matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || (navigator as { standalone?: boolean }).standalone))
-{
-  document.documentElement.classList.add('app-mode')
-  // After the phone turns, the page can stay scrolled by the old system bar's height.
-  const top = () => setTimeout(() => window.scrollTo(0, 0), 300)
-  useEventListener(window, ['orientationchange', 'resize'], top)
+  // Opened from a phone's home screen. iOS reports it through navigator.standalone, not always through display-mode.
+  const standalone = (navigator as { standalone?: boolean }).standalone || matchMedia('(display-mode: standalone)').matches
+  if (standalone || matchMedia('(display-mode: fullscreen)').matches) {
+    const classes = document.documentElement.classList
+    classes.add('app-mode')
+    if (standalone && /(?:^|\()iPhone\b/i.test(navigator.userAgent)) classes.add('iphone-app')
+    // After the phone turns, the page can stay scrolled by the old system bar's height.
+    const top = () => setTimeout(() => window.scrollTo(0, 0), 300)
+    useEventListener(window, ['orientationchange', 'resize'], top)
+  }
 }
 
 if (overlay) {

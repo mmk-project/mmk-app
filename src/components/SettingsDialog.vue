@@ -1,35 +1,23 @@
 <script setup lang="ts">
+import DialogPanel from './DialogPanel.vue'
+import DialogHeader from './DialogHeader.vue'
+import ConfirmDialog from './ConfirmDialog.vue'
+import TabStrip from './TabStrip.vue'
 import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import {
   CollapsibleRoot,
   CollapsibleTrigger,
   CollapsibleContent,
   ToastAction,
-  ToastRoot,
   ToastViewport,
-  ToastTitle,
-  ToastClose,
   useToastManager,
-  AlertDialogRoot,
-  AlertDialogPortal,
-  AlertDialogContent,
-  AlertDialogOverlay,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogCancel,
   DialogRoot,
-  DialogPortal,
-  DialogOverlay,
-  DialogContent,
-  DialogTitle,
   DialogClose,
   TabsRoot,
-  TabsList,
-  TabsTrigger,
   TabsContent,
 } from 'reka-ui'
+import AppToast from './AppToast.vue'
 import UiIcon from './UiIcon.vue'
-import Icon from './Icon.vue'
 import { TABLES, text, type Lang } from '@/lib/localeText'
 import {
   createDraft,
@@ -88,7 +76,7 @@ watch(target, () => close())
 const forbidden = computed(() => target.value === 'host' && !props.caps.manage)
 const tabs = computed(() => settingsTabs(target.value, props.caps.awake))
 const tab = computed(() => (tabs.value.includes(props.tabs[target.value]) ? props.tabs[target.value] : 'system'))
-const connecting = ref(false)
+const connecting = shallowRef<{ activate?: SettingsOperations['recoverConnection'] }>()
 const pending = ref<'apply' | 'switch' | 'close' | 'revoked'>()
 const recovery = props.operations.recovery
 const unresolved = computed(() => recovery[target.value])
@@ -248,21 +236,13 @@ watch(forbidden, async (denied) => {
   pending.value = undefined
   result.value = undefined
   close('settings-result')
-  connecting.value = false
+  connecting.value = undefined
   await nextTick()
   root.value?.querySelector<HTMLElement>('button')?.focus()
 })
 function select(key: Tab) {
   emit('tab', target.value, key)
 }
-watch(
-  tab,
-  () =>
-    nextTick(() =>
-      root.value?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
-    ),
-  { immediate: true },
-)
 function leave(action: 'close' | 'switch') {
   if (connecting.value || pending.value || result.value) return
   if (unresolved.value) {
@@ -457,8 +437,9 @@ function action(name: 'resetZoom' | 'test-push' | 'reconnect' | 'trial' | 'qr-we
     if (props.canLink) emit('link')
     return
   }
-  if (target.value !== 'viewer' || pending.value || result.value || unresolved.value) return
-  if (name === 'reconnect') connecting.value = true
+  if (target.value !== 'viewer' || pending.value || result.value) return
+  if (unresolved.value && (name !== 'reconnect' || !props.operations.recoverConnection)) return
+  if (name === 'reconnect') connecting.value = { activate: props.operations.recoverConnection }
   else if (props.viewerAction) {
     void props.viewerAction(name).then((ok) => {
       if (root.value && target.value === 'viewer')
@@ -468,322 +449,236 @@ function action(name: 'resetZoom' | 'test-push' | 'reconnect' | 'trial' | 'qr-we
 }
 function connect(url: string) {
   draft.value.set('link', url)
-  connecting.value = false
+  connecting.value = undefined
 }
 defineExpose({requestClose: () => leave('close')})
 </script>
 <template>
   <DialogRoot :open="true" @update:open="!$event && !forbidden && leave('close')">
-    <DialogPortal>
-      <DialogOverlay class="fixed inset-0 z-50 bg-black/45" />
-      <DialogContent
-        :aria-describedby="undefined"
-        class="settings fixed inset-0 m-auto z-50 bg-panel border border-line-strong shadow-xl rounded-xl text-strong text-sm overflow-hidden outline-none"
-        @close-auto-focus.prevent
-      >
-        <div ref="root" class="flex flex-col h-full">
-          <header class="flex items-center gap-2 border-b border-line px-3 py-1.5 shrink-0">
-            <Icon name="settings" class="text-muted" />
-            <DialogTitle class="font-semibold flex-1 wrap-anywhere">{{ t[target] }}</DialogTitle>
-            <button
-              v-if="canLink"
-              :aria-label="l['common.openPhone']"
-              :title="l['common.openPhone']"
-              data-testid="qr-header"
-              class="ctl-action"
-              :class="phone ? 'ctl-icon' : 'ctl-standard px-2'"
-              @click="emit('link')"
-            >
-              <Icon name="qr" /><span v-if="!phone">{{ l['common.openPhone'] }}</span>
-            </button>
-            <button
-              v-if="target !== 'local' && caps.manage"
-              class="ctl-focus ctl-standard cursor-pointer text-accent"
-              data-testid="swap"
-              :disabled="!!unresolved || !!result"
-              @click="leave('switch')"
-            >
-              {{ target === 'viewer' ? t.manage : t.back }} →
-            </button>
-            <DialogClose
-              v-if="!forbidden"
-              class="ctl-focus ctl-icon grid place-items-center cursor-pointer text-muted hover:text-strong"
-              :aria-label="l['common.close']"
-              ><UiIcon name="close" :size="20"
-            /></DialogClose>
-          </header>
-          <div v-if="forbidden" class="flex-1 flex flex-col justify-center items-center gap-4 p-4 text-center">
-            <p>{{ l['settings.general.adminOnly'] }}</p>
-            <button class="ctl-button ctl-standard" data-testid="return" @click="leave('switch')">
-              {{ t.return }}
-            </button>
-          </div>
-          <template v-else>
-            <TabsRoot
-              :model-value="tab"
-              class="flex flex-col flex-1 min-h-0"
-              @update:model-value="select($event as Tab)"
-            >
-              <TabsList
-                class="flex ctl-tabs shrink-0 overflow-x-auto overflow-y-hidden [scrollbar-width:none] shadow-[inset_0_-1px_0_var(--colors-line)]"
-                :aria-label="l['settings.general.sections']"
-              >
-                <TabsTrigger
-                  v-for="id in tabs"
-                  :key="id"
-                  class="ctl-tab shrink-0"
-                  :value="id"
-                  :data-testid="'tab-' + id"
-                  >{{ t[id] }}</TabsTrigger
-                >
-              </TabsList>
-              <TabsContent v-for="id in tabs" :key="target + '-' + id" :value="id" class="ui-scroll flex-1 ui-focus">
-                <p v-if="receipt?.trusted === false" role="status" class="p-4">{{ l['err.config.unreadable'] }}</p>
-                <SettingsFields
-                  v-else
-                  :operations="operations"
-                  :can-trial="canTrial && !sending"
-                  :can-link="canLink"
-                  :frozen="!!unresolved || result === 'waiting'"
-                  :conflict="conflict"
-                  @notify="notify"
-                  :draft="draft"
-                  :locale="locale"
-                  :tab="id"
-                  :caps="caps"
-                  :awake="awake"
-                  :test-nic="testNic"
-                  :phone="phone"
-                  @action="action"
-                  @awake="emit('awake', $event)"
-                />
-              </TabsContent>
-            </TabsRoot>
-            <div
-              v-if="target === 'viewer' && caps.push === 'unknown' && !unresolved"
-              role="status"
-              class="px-3 py-1 flex items-center gap-2 text-xs"
-            >
-              <span class="flex-1 text-warn">{{ t.pushUnknown }}</span>
-              <button
-                class="ctl-button ctl-standard"
-                data-testid="refresh-push"
-                :disabled="refreshingPush || !!result"
-                @click="refreshPush"
-              >
-                {{ t.query }}
-              </button>
-            </div>
-            <p
-              v-if="target === 'viewer' && pushReminder"
-              data-testid="push-reminder"
-              role="status"
-              class="px-3 py-1 text-warn text-xs"
-            >
-              {{ t.pushReminder }}
-            </p>
-            <div
-              v-if="order && order !== 'choose'"
-              role="status"
-              class="px-3 py-1 flex gap-2 items-center text-chip text-xs"
-            >
-              <span class="flex-1 wrap-anywhere"
-                >{{ order === 'link' ? t.onlyLink : t.onlyPush }} ·
-                {{ order === 'link' ? destination : currentOrigin }}</span
-              >
-              <button class="ctl-button ctl-standard" data-testid="order-back" @click="order = undefined">
-                {{ t.continue }}
-              </button>
-            </div>
-            <footer class="flex items-center gap-2 shrink-0 px-3 py-2 border-t border-line">
-              <p
-                data-testid="changes"
-                class="flex-1 text-xs wrap-anywhere"
-                :class="draft.count ? 'text-accent' : 'text-muted'"
-              >
-                <span v-if="receipt?.ended && summary" role="status" class="block">{{ summary }}</span>
-                {{
-                  unresolved
-                    ? target === 'viewer' && unresolved.status === 'partial'
-                      ? t.pushPartial
-                      : devicePending
-                        ? t.devicePending
-                        : restart
-                          ? t.restartNeeded
-                          : t[unresolved.status]
-                    : draft.count
-                      ? text(locale, 'barter.changed', { n: draft.count })
-                      : t.unchanged
-                }}
-              </p>
-              <button
-                class="ctl-primary ctl-standard"
-                data-testid="apply"
-                :disabled="(!draft.count && !unresolved) || !!result || refreshingPush"
-                @click="requestApply()"
-              >
-                {{ l['barter.apply'] }}
-              </button>
-              <DialogClose class="ctl-button ctl-standard" data-testid="close-settings">{{
-                l['common.close']
-              }}</DialogClose>
-            </footer>
-          </template>
-        </div>
-        <ToastRoot
-          v-for="toast in toasts"
-          :key="toast.id"
-          :toast="toast"
-          :data-testid="toast.data ? 'trial-result' : 'settings-result'"
-          class="flex flex-col gap-1 p-2 bg-panel border border-line-strong rounded-lg shadow-lg max-h-[min(16rem,65dvh)]"
-        >
-          <div class="flex items-start gap-2">
-            <svg
-              v-if="toast.status === 'error'"
-              viewBox="0 0 24 24"
-              class="size-5 shrink-0 text-bad"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              :aria-label="l['status.error']"
-              role="img"
-            >
-              <circle cx="12" cy="12" r="9" />
-              <path d="m9 9 6 6m0-6-6 6" />
-            </svg>
-            <svg
-              v-else
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-              class="size-5 text-[var(--colors-info)] shrink-0"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-            >
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 11v5m0-9v.1" />
-            </svg>
-            <ToastTitle class="flex-1">{{ toast.title }}</ToastTitle>
-            <ToastClose
-              :data-testid="toast.data ? 'trial-close' : undefined"
-              class="ctl-action ctl-icon-compact"
-              :aria-label="l['common.close']"
-              ><UiIcon name="close"
-            /></ToastClose>
-          </div>
-          <CollapsibleRoot
-            v-if="toast.data"
-            :open="expanded"
-            @update:open="details"
-            class="min-h-0 flex flex-col gap-1"
+    <DialogPanel @close-auto-focus.prevent>
+      <div ref="root" class="flex flex-col h-full">
+        <DialogHeader icon="settings" :title="t[target]" :close-label="forbidden ? undefined : l['common.close']">
+          <button
+            v-if="target !== 'local' && caps.manage"
+            class="ctl-focus ctl-standard cursor-pointer text-accent"
+            data-testid="swap"
+            :disabled="!!unresolved || !!result"
+            @click="leave('switch')"
           >
-            <p class="ml-7 text-xs text-chip">
+            {{ target === 'viewer' ? t.manage : t.back }}
+            <UiIcon name="arrowRight" :size="14" class="inline-block align-middle" />
+          </button>
+        </DialogHeader>
+        <div v-if="forbidden" class="flex-1 flex flex-col justify-center items-center gap-4 p-4 text-center">
+          <p>{{ l['settings.general.adminOnly'] }}</p>
+          <button class="ctl-button ctl-standard" data-testid="return" @click="leave('switch')">
+            {{ t.return }}
+          </button>
+        </div>
+        <template v-else>
+          <TabsRoot :model-value="tab" class="flex flex-col flex-1 min-h-0" @update:model-value="select($event as Tab)">
+            <TabStrip :tabs="tabs" :settings-tab="tab" :aria-label="l['settings.general.sections']" v-slot="{ item }">
+              {{ t[item] }}
+            </TabStrip>
+            <TabsContent v-for="id in tabs" :key="target + '-' + id" :value="id" class="ui-scroll flex-1 ui-focus">
+              <p v-if="receipt?.trusted === false" role="status" class="p-4">{{ l['err.config.unreadable'] }}</p>
+              <SettingsFields
+                v-else
+                :operations="operations"
+                :can-trial="canTrial && !sending"
+                :can-link="canLink"
+                :frozen="result === 'waiting' || (!!unresolved && !(id === 'link' && operations.recoverConnection))"
+                :conflict="conflict"
+                @notify="notify"
+                :draft="draft"
+                :locale="locale"
+                :tab="id"
+                :caps="caps"
+                :awake="awake"
+                :test-nic="testNic"
+                :phone="phone"
+                @action="action"
+                @awake="emit('awake', $event)"
+              />
+            </TabsContent>
+          </TabsRoot>
+          <div
+            v-if="target === 'viewer' && caps.push === 'unknown' && !unresolved"
+            role="status"
+            class="px-3 py-1 flex items-center gap-2 text-xs"
+          >
+            <span class="flex-1 text-warn">{{ t.pushUnknown }}</span>
+            <button
+              class="ctl-button ctl-standard"
+              data-testid="refresh-push"
+              :disabled="refreshingPush || !!result"
+              @click="refreshPush"
+            >
+              {{ t.query }}
+            </button>
+          </div>
+          <p
+            v-if="target === 'viewer' && pushReminder"
+            data-testid="push-reminder"
+            role="status"
+            class="px-3 py-1 text-warn text-xs"
+          >
+            {{ t.pushReminder }}
+          </p>
+          <div
+            v-if="order && order !== 'choose'"
+            role="status"
+            class="px-3 py-1 flex gap-2 items-center text-chip text-xs"
+          >
+            <span class="flex-1 wrap-anywhere"
+              >{{ order === 'link' ? t.onlyLink : t.onlyPush }} ·
+              {{ order === 'link' ? destination : currentOrigin }}</span
+            >
+            <button class="ctl-button ctl-standard" data-testid="order-back" @click="order = undefined">
+              {{ t.continue }}
+            </button>
+          </div>
+          <footer class="ui-dialog-footer">
+            <p
+              data-testid="changes"
+              class="flex-1 text-xs wrap-anywhere"
+              :class="draft.count ? 'text-accent' : 'text-muted'"
+            >
+              <span v-if="receipt?.ended && summary" role="status" class="block">{{ summary }}</span>
               {{
-                toast.data.failed
-                  ? channelNames(toast.data.failed)
-                  : channelNames(toast.data.selection.reduce((all, mask) => all | mask, 0))
+                unresolved
+                  ? target === 'viewer' && unresolved.status === 'partial'
+                    ? t.pushPartial
+                    : devicePending
+                      ? t.devicePending
+                      : restart
+                        ? t.restartNeeded
+                        : t[unresolved.status]
+                  : draft.count
+                    ? text(locale, 'barter.changed', { n: draft.count })
+                    : t.unchanged
               }}
             </p>
-            <div class="flex items-center">
-              <CollapsibleTrigger
-                data-testid="trial-details"
-                class="ctl-focus ctl-standard text-accent text-xs cursor-pointer"
-              >
-                {{ l[expanded ? 'barter.collapseDetails' : 'barter.expandDetails'] }}
-              </CollapsibleTrigger>
-              <ToastAction
-                v-if="toast.status === 'error' && !toast.data.unknown"
-                :disabled="sending"
-                data-testid="trial-retry"
-                :alt-text="l['settings.notify.testTitle']"
-                class="ml-auto ctl-button ctl-compact"
-                :close-on-click="false"
-                @click="trial()"
-                >{{ t.retry }}</ToastAction
-              >
-            </div>
-            <CollapsibleContent class="ui-scroll" data-testid="trial-rows">
-              <ul>
-                <li v-for="(rule, index) in deliveries" :key="rule.key" class="border-t border-line text-xs py-1">
-                  {{ l[rule.name]
-                  }}<span class="block text-chip">{{ channelNames(toast.data.selection[index]!) }}</span>
-                  <span v-if="toast.data.failed & toast.data.selection[index]!" class="block text-bad">
-                    {{ t.undelivered }} · {{ channelNames(toast.data.failed & toast.data.selection[index]!) }}
-                  </span>
-                </li>
-              </ul>
-            </CollapsibleContent>
-          </CollapsibleRoot>
-        </ToastRoot>
-        <ToastViewport
-          class="fixed bottom-18 sm:(top-17 bottom-auto) right-3 z-55 flex flex-col gap-2 w-80 max-w-[90vw]"
-        />
-        <slot name="links" />
-        <AlertDialogRoot v-if="order === 'choose'" :open="true" @update:open="!$event && (order = undefined)">
-          <AlertDialogPortal>
-            <AlertDialogOverlay class="fixed inset-0 z-70 bg-black/50" />
-            <AlertDialogContent
-              class="fixed z-70 inset-0 m-auto h-fit max-h-[90dvh] ui-scroll ui-panel w-108 max-w-[calc(100vw-2rem)] shadow-xl p-4 text-sm text-strong"
+            <button
+              class="ctl-primary ctl-standard"
+              data-testid="apply"
+              :disabled="(!draft.count && !unresolved) || !!result || refreshingPush"
+              @click="requestApply()"
             >
-              <AlertDialogTitle class="font-semibold text-base">{{
-                draft.changed('push') ? t.order : t.onlyLink
-              }}</AlertDialogTitle>
-              <AlertDialogDescription class="my-2 text-chip wrap-anywhere">
-                {{ currentOrigin }} → {{ destination }}
-                <span v-if="crossSite" class="block mt-2">{{ t.leaveSite }}</span>
-                <span class="block mt-2">{{ t.other }} · {{ draft.count - 1 }}</span>
-              </AlertDialogDescription>
-              <footer class="flex flex-wrap gap-2 justify-end">
-                <AlertDialogCancel class="ctl-button ctl-standard" data-testid="order-cancel">{{
-                  t.continue
-                }}</AlertDialogCancel>
-                <button
-                  v-if="draft.changed('push')"
-                  class="ctl-button ctl-standard"
-                  data-testid="first-push"
-                  @click="order = 'push'"
-                >
-                  {{ t.onlyPush }}
-                </button>
-                <button class="ctl-button ctl-standard" data-testid="first-link" @click="order = 'link'">
-                  {{ t.onlyLink }}
-                </button>
-              </footer>
-            </AlertDialogContent>
-          </AlertDialogPortal>
-        </AlertDialogRoot>
-        <SettingsConnection
-          v-if="connecting && target === 'viewer'"
-          :locale="locale"
-          @close="connecting = false"
-          @connect="connect"
-        />
-        <SettingsRecovery
-          v-if="result && !forbidden"
-          :key="result"
-          :status="result"
-          :locale="locale"
-          :label="[target === 'local' ? l['common.hostSettings'] : t[target], summary].join(' ')"
-          :restart="result === 'partial' ? restart : undefined"
-          :device="result === 'partial' && devicePending"
-          :push="result === 'partial' && target === 'viewer'"
-          @cancel="result = undefined"
-          @resume="resume"
-        />
-        <SettingsConfirm
-          v-if="pending && (!forbidden || pending === 'revoked')"
-          :draft="draft"
-          :locale="locale"
-          :request="pending"
-          :risks="risks"
-          :automatic="automatic"
-          :devices="operations.devices"
-          @cancel="pending = undefined"
-          @confirm="confirm"
-        />
-      </DialogContent>
-    </DialogPortal>
+              {{ l['barter.apply'] }}
+            </button>
+            <DialogClose class="ctl-button ctl-standard" data-testid="close-settings">{{
+              l['common.close']
+            }}</DialogClose>
+          </footer>
+        </template>
+      </div>
+      <AppToast
+        v-for="toast in toasts"
+        :key="toast.id"
+        :toast="toast"
+        :locale="locale"
+        :icon="toast.status === 'error' ? 'error' : 'info'"
+        :description="
+          toast.data
+            ? channelNames(toast.data.failed || toast.data.selection.reduce((all, mask) => all | mask, 0))
+            : undefined
+        "
+        :data-testid="toast.data ? 'trial-result' : 'settings-result'"
+        :close-test-id="toast.data ? 'trial-close' : undefined"
+        class="max-h-[min(16rem,65dvh)]"
+      >
+        <CollapsibleRoot v-if="toast.data" :open="expanded" @update:open="details" class="min-h-0 flex flex-col gap-1">
+          <div class="flex items-center">
+            <CollapsibleTrigger
+              data-testid="trial-details"
+              class="ctl-focus ctl-standard text-accent text-xs cursor-pointer"
+            >
+              {{ l[expanded ? 'barter.collapseDetails' : 'barter.expandDetails'] }}
+            </CollapsibleTrigger>
+            <ToastAction
+              v-if="toast.status === 'error' && !toast.data.unknown"
+              :disabled="sending"
+              data-testid="trial-retry"
+              :alt-text="l['settings.notify.testTitle']"
+              class="ml-auto ctl-button ctl-compact"
+              :close-on-click="false"
+              @click="trial()"
+              >{{ t.retry }}</ToastAction
+            >
+          </div>
+          <CollapsibleContent class="ui-scroll" data-testid="trial-rows">
+            <ul>
+              <li v-for="(rule, index) in deliveries" :key="rule.key" class="border-t border-line text-xs py-1">
+                {{ l[rule.name] }}<span class="block text-chip">{{ channelNames(toast.data.selection[index]!) }}</span>
+                <span v-if="toast.data.failed & toast.data.selection[index]!" class="block text-bad">
+                  {{ t.undelivered }} · {{ channelNames(toast.data.failed & toast.data.selection[index]!) }}
+                </span>
+              </li>
+            </ul>
+          </CollapsibleContent>
+        </CollapsibleRoot>
+      </AppToast>
+      <ToastViewport
+        class="fixed bottom-18 sm:(top-17 bottom-auto) right-3 z-55 flex flex-col gap-2 w-80 max-w-[90vw]"
+      />
+      <slot name="links" />
+      <ConfirmDialog
+        v-if="order === 'choose'"
+        :title="draft.changed('push') ? t.order : t.onlyLink"
+        :cancel="t.continue"
+        cancel-test-id="order-cancel"
+        @cancel="order = undefined"
+      >
+        <template #description>
+          {{ currentOrigin }} → {{ destination }}
+          <span v-if="crossSite" class="block mt-2">{{ t.leaveSite }}</span>
+          <span class="block mt-2">{{ t.other }} · {{ draft.count - 1 }}</span>
+        </template>
+        <template #actions>
+          <button
+            v-if="draft.changed('push')"
+            class="ctl-button ctl-standard"
+            data-testid="first-push"
+            @click="order = 'push'"
+          >
+            {{ t.onlyPush }}
+          </button>
+          <button class="ctl-button ctl-standard" data-testid="first-link" @click="order = 'link'">
+            {{ t.onlyLink }}
+          </button>
+        </template>
+      </ConfirmDialog>
+      <SettingsConnection
+        v-if="connecting && target === 'viewer'"
+        :locale="locale"
+        :activate="connecting.activate"
+        @close="connecting = undefined"
+        @connect="connect"
+      />
+      <SettingsRecovery
+        v-if="result && !forbidden"
+        :key="result"
+        :status="result"
+        :locale="locale"
+        :label="[target === 'local' ? l['common.hostSettings'] : t[target], summary].join(' ')"
+        :restart="result === 'partial' ? restart : undefined"
+        :device="result === 'partial' && devicePending"
+        :push="result === 'partial' && target === 'viewer'"
+        @cancel="result = undefined"
+        @resume="resume"
+      />
+      <SettingsConfirm
+        v-if="pending && (!forbidden || pending === 'revoked')"
+        :draft="draft"
+        :locale="locale"
+        :request="pending"
+        :risks="risks"
+        :automatic="automatic"
+        :devices="operations.devices"
+        @cancel="pending = undefined"
+        @confirm="confirm"
+      />
+    </DialogPanel>
   </DialogRoot>
 </template>
-<style scoped src="./settingsWindow.css"></style>

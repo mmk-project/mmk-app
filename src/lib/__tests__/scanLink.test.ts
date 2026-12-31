@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { adopt, parseLink, verifyLink } from '@/lib/scanLink'
+import { onMounted, onBeforeUnmount } from 'vue'
+import { adopt, parseLink, verifyLink, useScanner } from '@/lib/scanLink'
 
 describe('scanLink', () => {
   const here = { origin: 'https://host.example:16800', reload: vi.fn(), href: '' } as unknown as Location
@@ -128,4 +129,39 @@ it('leaves the old connection intact when the target does not respond', async ()
     vi.useRealTimers()
     vi.unstubAllGlobals()
   }
+})
+
+vi.mock('vue', async (original) => ({
+  ...(await original<typeof import('vue')>()),
+  onMounted: vi.fn(),
+  onBeforeUnmount: vi.fn(),
+}))
+
+describe('viewer scanner', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.clearAllMocks()
+  })
+  it('starts on mount, permits retry after denial and stops a late grant on unmount', async () => {
+    const grant = Promise.withResolvers<MediaStream>()
+    const stop = vi.fn()
+    const getUserMedia = vi.fn().mockRejectedValueOnce(new Error('denied')).mockReturnValueOnce(grant.promise)
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } })
+    const scanner = useScanner(() => false)
+    expect(getUserMedia).not.toHaveBeenCalled()
+    await vi.mocked(onMounted).mock.calls[0]![0]()
+    expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({
+      video: { facingMode: { ideal: 'environment' } },
+      audio: false,
+    })
+    expect(scanner.error.value).toBe('scan.cameraDenied')
+    expect(scanner.active.value).toBe(false)
+    const retry = scanner.start()
+    expect(scanner.active.value).toBe(true)
+    vi.mocked(onBeforeUnmount).mock.calls[0]![0]()
+    grant.resolve({ getTracks: () => [{ stop }] } as unknown as MediaStream)
+    await retry
+    expect(stop).toHaveBeenCalledOnce()
+    expect(scanner.active.value).toBe(false)
+  })
 })

@@ -1,22 +1,11 @@
 <script setup lang="ts">
+import SearchField from './SearchField.vue'
+import ChoiceSelect from './ChoiceSelect.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import {
-  SelectRoot,
-  SelectTrigger,
-  SelectValue,
-  SelectPortal,
-  SelectContent,
-  SelectViewport,
-  SelectItem,
-  SelectItemText,
-  SelectItemIndicator,
   FormRoot,
   FieldRoot,
   FieldControl,
-  ToastRoot,
-  ToastTitle,
-  ToastDescription,
-  ToastClose,
   ToastViewport,
   useToastManager,
   DatePickerRoot,
@@ -38,6 +27,7 @@ import {
   DatePickerCell,
   DatePickerCellTrigger,
 } from 'reka-ui'
+import AppToast from './AppToast.vue'
 import { parseDate, type DateValue } from '@internationalized/date'
 import MatchText from './MatchText.vue'
 import UiIcon from './UiIcon.vue'
@@ -45,7 +35,6 @@ import type { ChatLine, ChatPage, ChatQuery } from '@/types'
 import { text, TABLES, type Lang } from '@/lib/localeText'
 import { rows, dayRange, nameHue, join } from '@/lib/chat'
 import { chatKey } from '@/stores/chat'
-import { menu, option } from './activity'
 import { guildText } from './guildText'
 
 const props = defineProps<{
@@ -81,7 +70,7 @@ function setDay(value: string) {
   day.value = value
   void load()
 }
-const input = ref<HTMLInputElement>()
+const input = ref<InstanceType<typeof SearchField>>()
 const draft = ref(props.search)
 const search = ref(props.search)
 const pending = computed(() => draft.value.trim() !== search.value)
@@ -98,13 +87,10 @@ function guard(event: KeyboardEvent) {
 watch(draft, (value) => {
   if (!value && !composing.value && search.value) submit()
 })
-function clear(all = false) {
-  draft.value = ''
-  input.value?.focus()
-  if (all) {
-    search.value = day.value = ''
-    void load()
-  }
+function clearFilters() {
+  input.value?.clear()
+  search.value = day.value = ''
+  void load()
 }
 
 const result = shallowRef<ChatPage>()
@@ -228,63 +214,43 @@ onBeforeUnmount(() => {
 <template>
   <Teleport defer :to="header">
     <div class="flex items-center w-full gap-1 min-w-0 @container/chat">
-      <SelectRoot v-model="guild">
-        <SelectTrigger
-          class="ctl-field ctl-standard px-1.5 gap-1 max-w-30% shrink-0 cursor-pointer"
-          :aria-label="l['chat.guild'] + ' · ' + label"
+      <ChoiceSelect
+        v-model="guild"
+        class="px-1.5 gap-1 max-w-30% shrink-0 text-3.25"
+        :aria-label="l['chat.guild'] + ' · ' + label"
+        :choices="choices.map((g) => ({ value: g.key, text: g.name + l['common.sep'] + g.service }))"
+      >
+        <template #value
+          ><span data-testid="guild">{{ scope.name }}</span
+          >{{ l['common.sep'] + scope.service }}</template
         >
-          <SelectValue class="min-w-0 truncate text-3.25"
-            ><span data-testid="guild">{{ scope.name }}</span
-            >{{ l['common.sep'] + scope.service }}</SelectValue
-          ><UiIcon name="chevron" :size="14" />
-        </SelectTrigger>
-        <SelectPortal
-          ><SelectContent :class="menu" position="popper" :side-offset="4" :collision-padding="6"
-            ><SelectViewport>
-              <SelectItem v-for="choice in choices" :key="choice.key" :value="choice.key" :class="option"
-                ><SelectItemText>{{ choice.name + l['common.sep'] + choice.service }}</SelectItemText
-                ><SelectItemIndicator aria-hidden="true">✓</SelectItemIndicator></SelectItem
-              >
-            </SelectViewport></SelectContent
-          ></SelectPortal
-        >
-      </SelectRoot>
+      </ChoiceSelect>
       <FormRoot role="search" class="min-w-0 flex-1" @submit.prevent="submit">
-        <FieldRoot name="query" class="ctl-standard ctl-field w-full">
-          <button
-            type="submit"
-            data-testid="submit"
-            :aria-label="copy.search"
-            class="ctl-icon-compact ctl-focus shrink-0 grid place-items-center cursor-pointer disabled:(cursor-default text-muted)"
-            :disabled="!pending"
-          >
-            <UiIcon name="search" :size="16" />
-          </button>
-          <FieldControl as-child
-            ><input
-              ref="input"
-              type="search"
-              v-model="draft"
-              :aria-label="l['chat.searchPlaceholder']"
-              :placeholder="l['chat.searchPlaceholder']"
-              autocomplete="off"
-              enterkeyhint="search"
-              class="flex-1 min-w-0 text-sm outline-none truncate"
-              @compositionstart="composing = true"
-              @compositionend="composing = false"
-              @keydown.enter="guard"
-          /></FieldControl>
-          <button
-            v-if="draft"
-            type="button"
-            data-testid="clear-query"
-            :aria-label="copy.clear"
-            class="ctl-icon-compact ctl-focus grid place-items-center shrink-0 cursor-pointer"
-            @mousedown.prevent
-            @click="clear()"
-          >
-            <UiIcon name="close" :size="16" />
-          </button>
+        <FieldRoot name="query" as-child>
+          <SearchField ref="input" v-model="draft" class="w-full" :clear-label="copy.clear" clear-id="clear-query">
+            <button
+              type="submit"
+              data-testid="submit"
+              :aria-label="copy.search"
+              class="ctl-icon-compact ctl-focus shrink-0 grid place-items-center cursor-pointer disabled:(cursor-default text-muted)"
+              :disabled="!pending"
+            >
+              <UiIcon name="search" :size="16" />
+            </button>
+            <FieldControl as-child
+              ><input
+                type="search"
+                v-model="draft"
+                :aria-label="l['chat.searchPlaceholder']"
+                :placeholder="l['chat.searchPlaceholder']"
+                autocomplete="off"
+                enterkeyhint="search"
+                class="flex-1 min-w-0 text-sm outline-none truncate"
+                @compositionstart="composing = true"
+                @compositionend="composing = false"
+                @keydown.enter="guard"
+            /></FieldControl>
+          </SearchField>
         </FieldRoot>
       </FormRoot>
       <DatePickerRoot
@@ -396,7 +362,7 @@ onBeforeUnmount(() => {
         v-if="filtered && !failed && !busy && shown.length"
         class="ctl-focus ctl-standard text-accent ml-auto cursor-pointer"
         data-testid="clear-filters"
-        @click="clear(true)"
+        @click="clearFilters()"
       >
         {{ l['items.clearFilters'] }}
       </button>
@@ -417,7 +383,7 @@ onBeforeUnmount(() => {
         class="flex flex-1 flex-col items-center justify-center gap-2 p-3 text-sm"
       >
         <p>{{ filtered ? l['chat.noMatches'] : l['chat.empty'] }}</p>
-        <button v-if="filtered" data-testid="clear-filters" class="ctl-button ctl-standard" @click="clear(true)">
+        <button v-if="filtered" data-testid="clear-filters" class="ctl-button ctl-standard" @click="clearFilters()">
           {{ l['items.clearFilters'] }}
         </button>
       </div>
@@ -486,35 +452,15 @@ onBeforeUnmount(() => {
     :label="l['common.notifications']"
     class="fixed bottom-9 right-3 sm:(top-16 bottom-auto) short:(top-auto bottom-9) z-60 flex flex-col gap-2 w-80 max-w-[calc(100vw-1.5rem)]"
   />
-  <ToastRoot
+  <AppToast
     v-for="toast in toasts"
     :key="toast.id"
     :toast="toast"
+    :locale="locale"
+    icon="error"
     data-testid="chat-error"
-    class="relative ui-panel p-3 pr-10 shadow-lg"
-  >
-    <ToastTitle class="flex items-center gap-2 text-bad font-semibold text-sm">
-      <svg
-        role="img"
-        :aria-label="l['status.error']"
-        class="size-5 shrink-0"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-      >
-        <path d="M8 2h8l6 6v8l-6 6H8l-6-6V8zM8 8l8 8M16 8l-8 8" />
-      </svg>
-      {{ toast.title }}
-    </ToastTitle>
-    <ToastDescription class="ml-7 text-xs text-chip mt-1 wrap-anywhere">{{ toast.description }}</ToastDescription>
-    <ToastClose
-      data-testid="close-chat-toast"
-      class="ctl-focus ctl-icon-compact absolute top-1 right-1 grid place-items-center text-muted cursor-pointer"
-      :aria-label="l['common.close']"
-      ><UiIcon name="close"
-    /></ToastClose>
-  </ToastRoot>
+    close-test-id="close-chat-toast"
+  />
 </template>
 <style scoped>
 [data-sender] {

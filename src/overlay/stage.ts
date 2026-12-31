@@ -25,6 +25,8 @@ export const PANELS: ReadonlyArray<{ widget: OverlayWidget; needsGame: boolean; 
 
 /** How far a panel that is not placed yet starts from the edge (css pixels). */
 const MARGIN = 16
+export const GRIP_HEIGHT = 32
+export const GRIP_MIN_WIDTH = 184
 
 export function frameOf(c: OverlayConfig, w: OverlayWidget): OverlayFrame {
   return w === 'notice' ? c.notice : c[w].frame
@@ -36,10 +38,22 @@ export function isOn(c: OverlayConfig, w: OverlayWidget): boolean {
 }
 
 /** A panel's zoom: its scale, grown or shrunk with the drawing area's height against what it was when placed. */
-export function zoomOf(f: Pick<OverlayFrame, 'scale' | 'refH'>, heightPx: number): number {
+export function zoomOf(
+  f: Pick<OverlayFrame, 'scale' | 'refH'>,
+  heightPx: number,
+  fit?: { area: Size; source: Size },
+): number {
   const own = f.scale / 100
   const z = f.refH && heightPx > 0 ? (own * heightPx) / f.refH : own
-  return Math.min(4, Math.max(Math.min(own, 0.3), z))
+  const wanted = Math.min(4, Math.max(Math.min(own, 0.3), z))
+  if (!fit) return wanted
+  // A fixed workshop should occupy the same space as its placement preview.
+  const { area, source } = fit
+  return Math.max(0, Math.min(
+    wanted,
+    (area.w - 20) / Math.max(GRIP_MIN_WIDTH, source.w),
+    (area.h - 20) / (source.h + GRIP_HEIGHT),
+  ))
 }
 
 type Size = { w: number; h: number }
@@ -65,8 +79,10 @@ export function anchorAxis(pos: number, size: number, span: number): { end: bool
   return { end, ratio: (end ? far : pos) / span }
 }
 
-export function restoreAxis(end: boolean, ratio: number, size: number, span: number): number {
-  return end ? span - size - ratio * span : ratio * span
+export function restoreAxis(end: boolean, ratio: number, size: number, span: number, fitInside = false): number {
+  const position = end ? span - size - ratio * span : ratio * span
+  // Negative distances deliberately cross the edge. Never write a temporary fit back to the anchor.
+  return fitInside && ratio >= 0 ? clamp(position, 0, span - size) : position
 }
 
 export type Point = { x: number; y: number }
@@ -80,7 +96,11 @@ export function fitPanel(p: Point, stage: Size, content: Size, grip: Grip, above
   const drag = Math.min(stage.w, grip.drag * 0.2)
   const hidePin = stage.w < drag + grip.gap + grip.pin
   const keep = drag + (hidePin ? 0 : grip.gap + grip.pin)
-  const x = clamp(p.x, grip.right + keep - content.w, stage.w - keep - grip.left)
+  // A wider grip can slide left independently. Let the content reach
+  // the edge first, then compute the grip offset from that position.
+  const x = grip.right < 0
+    ? clamp(p.x, 0, stage.w - content.w)
+    : clamp(p.x, grip.right + keep - content.w, stage.w - keep - grip.left)
   const pinShift = Math.min(0, stage.w - (x + content.w - grip.right))
 
   // Project onto the nearest legal handle position. For very tall content the two ranges can be disjoint.
@@ -109,4 +129,10 @@ export function showsNow(c: OverlayConfig, p: (typeof PANELS)[number], now: Now)
   if (!frameOf(c, p.widget).pinned) return true
   if (p.needsGame && !now.front && (c.hideInBackground || !now.hasGameWindow)) return false
   return p.widget !== 'meter' || (!now.untracked && (!c.meter.combatOnly || now.combat))
+}
+
+/** Keep empty rankings subscribed so the first row can bring the panel back. */
+export function panelsToRender(shown: typeof PANELS, config: OverlayConfig | null, rankRows: number) {
+  if (!config?.meter.frame.pinned || rankRows > 0) return shown
+  return shown.filter((p) => p.widget !== 'meter')
 }

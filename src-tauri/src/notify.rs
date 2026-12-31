@@ -150,6 +150,14 @@ impl QuietHours {
     }
 }
 
+fn default_summon_first_hour() -> u32 {
+    8
+}
+
+fn default_summon_last_hour() -> u32 {
+    22
+}
+
 /// The host's notification settings: which notices are made, and when (kept in `Config`; a viewer with the admin key
 /// may change them too). What a device does with them is its own (`DevicePrefs`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -168,6 +176,11 @@ pub struct NotifyConfig {
     /// Empty allows any current character. IDs stay decimal strings across the UI boundary.
     #[serde(default)]
     pub summon_characters: Vec<String>,
+    /// First and last local hours to remind, inclusive. A later first hour spans midnight.
+    #[serde(default = "default_summon_first_hour")]
+    pub summon_first_hour: u32,
+    #[serde(default = "default_summon_last_hour")]
+    pub summon_last_hour: u32,
     pub quiet: QuietHours,
 }
 
@@ -183,6 +196,8 @@ impl Default for NotifyConfig {
             quest: NotifyRule::new(30),
             summon_circle: NotifyRule::default(),
             summon_characters: Vec::new(),
+            summon_first_hour: default_summon_first_hour(),
+            summon_last_hour: default_summon_last_hour(),
             quiet: QuietHours::default(),
         }
     }
@@ -206,9 +221,20 @@ impl NotifyConfig {
             r.channels.dedup();
         }
         self.summon_circle.lead_mins = 0;
+        self.summon_first_hour = self.summon_first_hour.min(23);
+        self.summon_last_hour = self.summon_last_hour.min(23);
         self.quiet.from %= 24 * 60;
         self.quiet.to %= 24 * 60;
         self
+    }
+
+    fn allows_summon_hour(&self, hour: u32) -> bool {
+        let (first, last) = (self.summon_first_hour, self.summon_last_hour);
+        if first <= last {
+            (first..=last).contains(&hour)
+        } else {
+            hour >= first || hour <= last
+        }
     }
 
     pub fn rule(&self, k: NoticeKind) -> &NotifyRule {
@@ -377,7 +403,10 @@ pub fn plan(
         let hour = (now / 60.).floor() * 60. - f64::from(minute) * 60.;
         for at in [hour, hour + 3600.] {
             let until = at + 2. * TICK.as_secs_f64();
-            if at >= since && now < until {
+            if at >= since
+                && now < until
+                && rules.allows_summon_hour(crate::engine::local_minute(at) / 60)
+            {
                 out.push(Planned {
                     key: format!("summonCircle:{region}:{}:{}", c.id, at as i64),
                     at,
@@ -1704,6 +1733,7 @@ mod tests {
                     end: NOW + 600.0,
                 }],
             }],
+            ..Default::default()
         };
         let p = Progress {
             characters: vec![with_records(
@@ -1768,6 +1798,7 @@ mod tests {
                                 })
                                 .collect(),
                         }],
+                        ..Default::default()
                     }),
                     ..Default::default()
                 },
@@ -2032,9 +2063,66 @@ mod tests {
             "まもなく加工すべて完了：金屬加工"
         );
     }
+
+    #[test]
+    fn hourly_summon_checks_each_planned_hour_in_local_time() {
+        let progress = Progress {
+            characters: vec![with_records(
+                character("甲"),
+                Records {
+                    summon_circle_rewards: Some(1),
+                    ..Default::default()
+                },
+            )],
+        };
+        let midnight = NOW - f64::from(crate::engine::local_minute(NOW)) * 60.;
+        let at = |hour: u32| midnight + f64::from(hour) * 3600.;
+        let login = Some(("101", midnight - 3600.));
+        let events = |cfg: &NotifyConfig, now| {
+            plan("tw", login, &progress, &names(), None, cfg, now)
+                .into_iter()
+                .filter(|n| n.subject.kind() == NoticeKind::HourlySummon)
+                .map(|n| n.at)
+                .collect::<Vec<_>>()
+        };
+        let cfg = NotifyConfig::default();
+        assert!(events(&cfg, at(0)).is_empty());
+        assert_eq!(events(&cfg, at(7)), [at(8)]);
+        assert_eq!(events(&cfg, at(8) - 1.), [at(8)]);
+        assert_eq!(events(&cfg, at(8)), [at(8), at(9)]);
+        assert_eq!(events(&cfg, at(22)), [at(22)]);
+        assert!(events(&cfg, at(23)).is_empty());
+
+        let mut cfg = NotifyConfig {
+            summon_first_hour: 23,
+            summon_last_hour: 1,
+            ..cfg
+        };
+        assert_eq!(events(&cfg, at(22)), [at(23)]);
+        assert_eq!(events(&cfg, at(23)), [at(23), at(24)]);
+        assert_eq!(events(&cfg, at(0)), [at(0), at(1)]);
+        assert_eq!(events(&cfg, at(1)), [at(1)]);
+        assert!(events(&cfg, at(2)).is_empty());
+
+        cfg.summon_first_hour = 0;
+        cfg.summon_last_hour = 0;
+        assert_eq!(events(&cfg, at(23)), [at(24)]);
+        assert_eq!(events(&cfg, at(0)), [at(0)]);
+        assert!(events(&cfg, at(1)).is_empty());
+
+        cfg.summon_last_hour = 23;
+        for hour in 0..24 {
+            assert_eq!(events(&cfg, at(hour)), [at(hour), at(hour + 1)]);
+        }
+    }
+
     #[test]
     fn hourly_summon_checks_current_character_and_deduplicates_the_hour() {
-        let mut cfg = NotifyConfig::default();
+        let mut cfg = NotifyConfig {
+            summon_first_hour: 0,
+            summon_last_hour: 23,
+            ..NotifyConfig::default()
+        };
         let mut progress = Progress {
             characters: vec![
                 with_records(
@@ -2765,6 +2853,7 @@ mod tests {
                     end: NOW + 600.0,
                 }],
             }],
+            ..Default::default()
         };
         let p = Progress {
             characters: vec![with_records(

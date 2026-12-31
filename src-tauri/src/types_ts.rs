@@ -24,8 +24,8 @@ use crate::notify::{
     QuietHours,
 };
 use crate::overlay::{
-    AlteringConfig, Fps, MeterConfig, MinimapConfig, OverlayConfig, OverlayFrame, RankRow, Ranking,
-    StageView,
+    AlteringConfig, Fps, MeterConfig, MinimapConfig, OverlayConfig, OverlayFrame, RankActor,
+    RankRow, Ranking, StageView,
 };
 use crate::profile::ProfileInfo;
 use crate::progress::{
@@ -137,6 +137,7 @@ fn generate() -> String {
         AlteringConfig,
         MeterConfig,
         Ranking,
+        RankActor,
         RankRow,
         StageView,
         MapView,

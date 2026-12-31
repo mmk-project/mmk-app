@@ -1,17 +1,13 @@
 <script setup lang="ts">
+import TabStrip from './TabStrip.vue'
+import ValueSlider from './ValueSlider.vue'
 import UiIcon from './UiIcon.vue'
 import { computed, shallowRef, ref, watch, useTemplateRef } from 'vue'
 import {
   TabsRoot,
-  TabsList,
-  TabsTrigger,
   TabsContent,
   ToolbarRoot,
   ToolbarButton,
-  SliderRoot,
-  SliderRange,
-  SliderThumb,
-  SliderTrack,
   AccordionRoot,
   AccordionItem,
   AccordionHeader,
@@ -171,8 +167,8 @@ const effects = computed(() => {
     <section class="flex flex-col min-w-0 min-h-0">
       <div class="flex items-center gap-2 px-2 flex-wrap ctl-row">
         <b>{{ t('analysis.hitAnalysis') }}</b>
-        <span class="text-xs text-[var(--colors-stock-trial)]">● {{ t('analysis.hitSource') }}</span>
-        <span class="text-xs text-hit-target">◆ {{ t('analysis.hitTarget') }}</span>
+        <span class="text-xs text-[var(--colors-stock-trial)]"><UiIcon name="dot" :size="12" class="inline-block align-middle" /> {{ t('analysis.hitSource') }}</span>
+        <span class="text-xs text-hit-target"><UiIcon name="diamond" :size="12" class="inline-block align-middle" /> {{ t('analysis.hitTarget') }}</span>
         <span v-if="range" class="text-xs text-muted">{{ range.map(dur).join('–') }}</span>
       </div>
       <div v-if="skill" class="flex items-center gap-2 px-2 text-xs">
@@ -195,23 +191,15 @@ const effects = computed(() => {
         class="flex gap-2 px-2 items-center text-xs border-t border-line tabular-nums"
       >
         <span>{{ copy.current }} {{ index + 1 }} {{ lang === 'zh-TW' ? '擊' : '' }}</span>
-        <SliderRoot
-          class="flex flex-1 touch-none items-center relative ctl-standard"
+        <ValueSlider
           :min="1"
           :max="hits.length"
-          :model-value="[index + 1]"
-          @update:model-value="(v) => v && show(hits[v[0]! - 1])"
-        >
-          <SliderTrack class="relative h-1.5 rounded-full flex-1 bg-line-strong"
-            ><SliderRange class="absolute h-full rounded-full bg-accent"
-          /></SliderTrack>
-          <SliderThumb
-            data-testid="hit-index"
-            class="ctl-focus block rounded-full size-4 border-2 border-panel bg-accent"
-            :aria-label="copy.index"
-            :aria-valuetext="index + 1 + ' / ' + hits.length"
-          />
-        </SliderRoot>
+          :model-value="index + 1"
+          thumb-id="hit-index"
+          :label="copy.index"
+          :value-text="index + 1 + ' / ' + hits.length"
+          @update:model-value="show(hits[$event - 1])"
+        />
         <span>{{ copy.count }} {{ t('analysis.hitsN', { n: hits.length }) }}</span>
       </div>
       <p v-if="log?.hitsLeftOut" class="text-xs">{{ t('analysis.hitsLeftOut', { n: fmt(log.hitsLeftOut) }) }}</p>
@@ -233,7 +221,7 @@ const effects = computed(() => {
             :aria-label="t('analysis.hitPrev')"
             :disabled="index <= 0"
             @click="show(hits[index - 1])"
-            >‹</ToolbarButton
+            ><UiIcon name="chevron" :size="16" class="rotate-90" /></ToolbarButton
           >
           <span class="font-mono text-xs">{{ dur(picked.t) }}</span>
           <ToolbarButton
@@ -241,7 +229,7 @@ const effects = computed(() => {
             :aria-label="t('analysis.hitNext')"
             :disabled="index >= hits.length - 1"
             @click="show(hits[index + 1])"
-            >›</ToolbarButton
+            ><UiIcon name="chevron" :size="16" class="-rotate-90" /></ToolbarButton
           >
         </ToolbarRoot>
         <b class="text-accent ml-auto text-base font-mono" data-testid="total">{{ fmt(picked.amount) }}</b>
@@ -274,11 +262,16 @@ const effects = computed(() => {
         </div>
       </div>
       <TabsRoot v-model="tab" class="flex flex-col min-h-0 flex-1">
-        <TabsList class="flex ctl-tabs-compact shrink-0" :aria-label="t('analysis.hitDetails')">
-          <TabsTrigger v-for="name in tabs" :key="name" :value="name" class="ctl-tab flex-1 px-1">{{
-            copy[name]
-          }}</TabsTrigger>
-        </TabsList>
+        <TabStrip
+          :tabs="tabs"
+          compact
+          class="shrink-0"
+          button-class="flex-1 px-1"
+          :aria-label="t('analysis.hitDetails')"
+          v-slot="{ item }"
+        >
+          {{ copy[item] }}
+        </TabStrip>
         <div ref="detail" :key="tab" class="flex-1 overflow-auto min-h-0 border-t border-line">
           <TabsContent value="damage" :key="picked.seq">
             <AccordionRoot type="multiple" :default-value="defaults">
@@ -291,6 +284,7 @@ const effects = computed(() => {
                       :class="g.source ? 'text-[var(--colors-stock-trial)]' : 'text-hit-target'"
                       :data-testid="g.source ? 'stack-source' : 'stack-target'"
                     >
+                      <UiIcon name="chevron" :size="12" class="hit-arrow text-muted" />
                       <b>{{ g.label }}</b><span class="ml-auto text-right">{{ g.summary }}</span>
                     </AccordionTrigger>
                   </AccordionHeader>
@@ -305,6 +299,7 @@ const effects = computed(() => {
                         <div class="flex items-center">
                           <AccordionHeader class="flex-1 min-w-0">
                             <AccordionTrigger class="hit-row ctl-row-compact" data-testid="stack-row">
+                              <UiIcon name="chevron" :size="12" class="hit-arrow text-muted" />
                               <b
                                 class="font-mono"
                                 :class="g.source ? 'text-[var(--colors-stock-trial)]' : 'text-hit-target'"
@@ -325,7 +320,7 @@ const effects = computed(() => {
                             @click="show(link.hit)"
                             :aria-label="g.label + ' ' + art.skillName(link.hit.skill) + ' ' + dur(link.hit.t)"
                           >
-                            ↗
+                            <UiIcon name="arrowRight" :size="16" class="-rotate-45" />
                           </button>
                         </div>
                         <AccordionContent>
@@ -357,7 +352,7 @@ const effects = computed(() => {
               <AccordionItem v-for="g in effects" :key="g.id" :value="g.id">
                 <AccordionHeader
                   ><AccordionTrigger class="hit-heading ctl-row-compact"
-                    ><b>{{ g.label }}</b
+                    ><UiIcon name="chevron" :size="12" class="hit-arrow text-muted" /><b>{{ g.label }}</b
                     ><span class="ml-auto">{{ g.rows.length }}</span></AccordionTrigger
                   ></AccordionHeader
                 >
@@ -371,6 +366,7 @@ const effects = computed(() => {
                     >
                       <AccordionHeader>
                         <AccordionTrigger class="hit-row ctl-row-compact" data-testid="hit-effect">
+                          <UiIcon name="chevron" :size="12" class="hit-arrow text-muted" />
                           <AvatarRoot class="size-5 grid place-items-center shrink-0" aria-hidden="true">
                             <AvatarImage
                               v-if="art.buff(effect.key)"
@@ -432,7 +428,7 @@ const effects = computed(() => {
   color: var(--colors-selected-text);
 }
 .step {
-  @apply ctl-icon-compact ctl-focus rounded cursor-pointer enabled:hover:bg-hover disabled:(opacity-50 cursor-default);
+  @apply ctl-icon-compact ctl-focus grid place-items-center rounded cursor-pointer enabled:hover:bg-hover disabled:(opacity-50 cursor-default);
 }
 .inspector :deep(.hit-row),
 .inspector :deep(.hit-heading) {
@@ -441,13 +437,8 @@ const effects = computed(() => {
 .inspector :deep(.hit-heading) {
   @apply bg-raised border-b border-line-strong;
 }
-.inspector :deep(.hit-row)::before,
-.inspector :deep(.hit-heading)::before {
-  content: '›';
-  @apply text-sm text-muted;
-}
-.inspector :deep([aria-expanded='true'])::before {
-  transform: rotate(90deg);
+.inspector :deep([aria-expanded='false'] > .hit-arrow) {
+  transform: rotate(-90deg);
 }
 .inspector :deep(.hit-leaf) {
   @apply flex gap-1 items-center pl-6 pr-2 py-1.5 bg-bg/50 text-xs text-muted break-words;

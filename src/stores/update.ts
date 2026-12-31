@@ -2,8 +2,8 @@
 // and keeps what it found; the window reads that (a window made again from the tray does not look again).
 // Installed from the settings.
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
-import { api, listen, operationId, type CommandTicket } from '@/lib/backend'
+import { computed, ref } from 'vue'
+import { api, listen, operationId, readOnly, type CommandTicket } from '@/lib/backend'
 import { asMsg } from '@/lib/i18n'
 import type { BuildInfo, Msg, UpdaterState, CommandReply } from '@/types'
 import { report } from '@/lib/report'
@@ -21,6 +21,17 @@ export const useUpdateStore = defineStore('update', () => {
   /** Share downloaded while installing, 0–1; null while the size is unknown. */
   const progress = ref<number | null>(null)
   const error = ref<Msg | ''>('')
+
+  // Dismissing a toast does not withdraw the offer or mute a different release.
+  const dismissedVersion = ref<string>()
+  const reminder = computed(() => {
+    if (readOnly() || !latest.value || installing.value || reopen.value) return null
+    const version = latest.value.replace(/^v/, '')
+    return { version, showToast: version !== dismissedVersion.value }
+  })
+  function dismissReminder() {
+    dismissedVersion.value = reminder.value?.version
+  }
 
   function apply(s: UpdaterState) {
     // The latest offer is independent of what an earlier installation put on disk.
@@ -93,6 +104,8 @@ export const useUpdateStore = defineStore('update', () => {
   return {
     build,
     latest,
+    reminder,
+    dismissReminder,
     checked,
     checking,
     installing,
