@@ -135,3 +135,36 @@ test('viewer deep link shows host times without changing device notification pre
   await expect(rift).toContainText('開放中')
   await expect(dialog.getByTestId('channels')).toHaveCount(0)
 })
+
+for (const saved of [true, false]) {
+  test(`progress keeps one readable rift countdown while waiting ${saved ? 'with a saved character' : 'without a character'}`, async ({
+    page,
+  }) => {
+    await open(page, { hash: '#/progress', rift: 'open' })
+    const rift = page.getByTestId('rift')
+    const clock = rift.locator('[data-countdown]')
+    const mask = page.locator('[data-waiting]')
+    await expect(page.getByTestId('daily')).toContainText('6/10')
+    if (!saved) await emit(page, 'progress', { characters: [] })
+    await emit(page, 'status', { state: 'idle', received: {} })
+    await expect(mask).toBeVisible()
+    await expect(page.getByTestId('character')).toHaveCount(saved ? 1 : 0)
+    await expect(page.locator('main')).toHaveJSProperty('inert', true)
+    await expect(page.locator('#page-header')).toHaveJSProperty('inert', true)
+    await expect(rift).toHaveCount(1)
+    await expect(mask.getByTestId('rift')).toBeVisible()
+    await expect(page.locator('[inert] [data-testid="rift"]')).toHaveCount(0)
+    const before = await clock.innerText()
+    await expect(clock).not.toHaveText(before)
+    const during = await clock.innerText()
+    expect(during < before).toBe(true)
+    await emit(page, 'status', { state: 'idle', received: { missions: true } })
+    await expect(mask).toHaveCount(0)
+    await expect(rift).toHaveCount(1)
+    await expect((saved ? page.getByTestId('dungeons') : page.locator('main')).getByTestId('rift')).toBeVisible()
+    await expect(page.locator('main')).toHaveJSProperty('inert', false)
+    await expect(page.locator('#page-header')).toHaveJSProperty('inert', false)
+    await expect(clock).not.toHaveText(during)
+    expect((await clock.innerText()) < during).toBe(true)
+  })
+}

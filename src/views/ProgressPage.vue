@@ -10,7 +10,7 @@ import { useNamesStore } from '@/stores/names'
 import { usePrefsStore } from '@/stores/prefs'
 import { useActivityPage } from '@/lib/activityPage'
 
-defineProps<{ phone: boolean }>()
+defineProps<{ phone: boolean; waiting: boolean }>()
 const { chars, pick, char, charNow, now } = useActivityPage()
 const names = useNamesStore()
 
@@ -51,10 +51,10 @@ const records = computed(() => dungeonRecords(char.value?.records, names.names, 
     :image="image"
     :records="records"
   >
-    <template #rift><RiftSchedule compact /></template>
+    <template v-if="!waiting" #rift><RiftSchedule compact /></template>
   </ProgressOverview>
   <template v-else>
-    <RiftSchedule compact class="p-3" />
+    <RiftSchedule v-if="!waiting" compact class="p-3" />
     <p class="ui-empty">{{ t('common.noMissionData') }}</p>
   </template>
 </template>
