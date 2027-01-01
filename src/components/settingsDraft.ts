@@ -65,7 +65,6 @@ const server = [
   'updateRate',
 ] as const
 const local = [
-  'abyssSubscribe',
   'abyssShare',
   'nic',
   'web',
@@ -260,7 +259,6 @@ const minutes = (input: Settings[Key]) => {
 }
 
 const fields = {
-  abyssSubscribe: 'abyssSubscribe',
   abyssShare: 'abyssShare',
   language: 'language',
   tray: 'startInTray',

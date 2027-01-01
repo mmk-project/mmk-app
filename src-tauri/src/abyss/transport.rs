@@ -182,6 +182,11 @@ pub(super) struct Consent {
 }
 
 impl Consent {
+    pub(super) fn configure(&mut self, config: &Config) {
+        self.share = config.first_start && config.abyss_share;
+        self.subscribe = config.notify.enabled && !config.notify.abyss.channels.is_empty();
+    }
+
     pub(super) fn receiving(&self) -> bool {
         self.subscribe && !self.replay
     }
@@ -272,7 +277,10 @@ pub(crate) struct Host {
 impl Host {
     pub(crate) fn new(region: &'static str, inbox: Inbox, status: Arc<Mutex<Status>>) -> Self {
         let (subscription, prefs) = Subscription::new(inbox.clone());
-        tauri::async_runtime::spawn(Subscription::run(region, prefs, inbox, connect));
+        // Isolated desktop fixtures and test hosts never open a live socket.
+        if !cfg!(test) && !tauri::is_dev() && crate::dev::dev_data_dir().is_none() {
+            tauri::async_runtime::spawn(Subscription::run(region, prefs, inbox, connect));
+        }
         Self {
             region,
             consent: Arc::default(),
@@ -282,10 +290,7 @@ impl Host {
     }
 
     pub(crate) fn configure(app: &AppHandle, config: &Config) {
-        Self::update(app, |p| {
-            p.share = config.abyss_share;
-            p.subscribe = config.abyss_subscribe;
-        });
+        Self::update(app, |p| p.configure(config));
     }
 
     pub(crate) fn refresh(app: &AppHandle) {

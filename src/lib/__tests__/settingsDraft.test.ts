@@ -28,7 +28,6 @@ describe('settings drafts', () => {
         'quiet',
         'range',
         'channels',
-        ...(target === 'local' ? ['abyssSubscribe', 'abyssShare', 'abyssReporting'] : []),
       ])
       for (const canTrial of [true, false]) {
         const advanced = settingsGroups('dev', target, 'zh-TW', caps, true, canTrial)
@@ -77,21 +76,30 @@ describe('settings drafts', () => {
   })
   it('requires independent desktop consent, including when notifications are off', () => {
     const local = createDraft('local', settings())
-    expect(local.value).toMatchObject({ abyssSubscribe: false, abyssShare: false })
+    expect(local.value).toMatchObject({ abyssShare: false })
+    expect(local.value).not.toHaveProperty('abyssSubscribe')
+    const caps = { manage: true, push: 'unknown' as const, awake: false, capturing: true }
+    for (const target of ['local', 'host', 'viewer'] as const) {
+      const groups = settingsGroups('system', target, 'zh-TW', caps, false)
+      const switches = groups.flatMap((g) => g.rows.filter((r) => r.key === 'abyssShare'))
+      expect(switches).toHaveLength(target === 'local' ? 1 : 0)
+      if (target === 'local') {
+        expect(groups[0]!.rows).toContain(switches[0])
+        expect(switches[0]).toMatchObject({ kind: 'switch', label: '共享遊戲事件' })
+        expect(switches[0]?.hint).toContain('分享遊戲資訊（如：紫洞）給其他玩家')
+      }
+    }
     local.set('abyssShare', true)
     expect(configPatch(local.batch()!.changes, [])).toEqual({ abyssShare: true })
     local.accept()
     local.set('notice', false)
     local.set('abyssShare', false)
-    local.set('abyssSubscribe', true)
     expect(configPatch(local.batch()!.changes, [])).toEqual({
       abyssShare: false,
-      abyssSubscribe: true,
       notify: { enabled: false },
     })
     for (const target of ['host', 'viewer'] as const) {
       const remote = createDraft(target, settings())
-      remote.set('abyssSubscribe', true)
       remote.set('abyssShare', true)
       expect(remote.batch()?.changes).toEqual({})
     }
@@ -104,11 +112,7 @@ describe('settings drafts', () => {
     const caps = { manage: true, push: 'unknown' as const, awake: false, capturing: true }
     for (const target of ['local', 'host'] as const) {
       const groups = settingsGroups('notify', target, 'zh-TW', caps, true)
-      expect(groups.map((g) => g.title)).toEqual([
-        '通知設定',
-        '通知細項',
-        ...(target === 'local' ? ['紫洞時間共享'] : []),
-      ])
+      expect(groups.map((g) => g.title)).toEqual(['通知設定', '通知細項'])
       expect(groups[0]!.rows[0]!.key).toBe('notice')
       const draft = createDraft(target, settings())
       expect(draft.value.summonCharacters).toBe('')

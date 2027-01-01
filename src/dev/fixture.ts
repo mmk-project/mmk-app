@@ -4,6 +4,7 @@ import { sampleCatalog, withStock } from './inventory'
 // ?fixture=102,123     the saved fights there are
 // &live=106            this one played as the live fight, from its start (&speed=4: four times its pace)
 // &viewer              a page opened from another device (the phone's remote view)
+// &firstRun            ask about sharing on the desktop as on the first launch
 // &hostSettings        the viewer has the admin key (changes the host's settings)
 // &oldui               the viewer's page is of an older build than its host
 // &captures            as if recordings were left in their folder
@@ -159,6 +160,7 @@ export async function createFixture(source?: {
   ;(window as unknown as { __fixtureEmit: typeof emit }).__fixtureEmit = emit
   let config: Config = {
     ...DEFAULT_CONFIG,
+    firstStart: !params.has('firstRun'),
     device: 'fixture',
     deviceDescription: 'Fixture',
     saveCaptures: false,

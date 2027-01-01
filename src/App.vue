@@ -5,6 +5,7 @@ import { DialogRoot, DialogTrigger, DialogTitle, DialogDescription, ToastProvide
 import UiIcon from '@/components/UiIcon.vue'
 import AppFrame from '@/components/AppFrame.vue'
 import CommandActions from '@/components/CommandActions.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import HistorySelection from '@/components/HistorySelection.vue'
 import ReplayTransport from '@/components/ReplayTransport.vue'
 import SettingsConnection from '@/components/SettingsConnection.vue'
@@ -195,7 +196,26 @@ const applying = ref<'apply' | 'pin'>()
 let pendingPin: WidgetPin | undefined
 const opening = ref(false)
 const updateDialog = ref<InstanceType<typeof CommandActions>>()
-const dialogBusy = computed(() => !!(scanning.value || opening.value || widgets.value || target.value || link.value || updateDialog.value?.active))
+const historyOpen = ref(false)
+const sharingText = computed(() => settingsText(lang.value))
+const sharingDismissed = ref(false)
+const sharingBusy = ref(false)
+const sharingError = ref<'failed' | 'unknown'>()
+const otherDialog = computed(() => !!(scanning.value || opening.value || widgets.value || target.value || link.value || updateDialog.value?.active))
+const askingSharing = computed(
+  () => !viewer && !sharingDismissed.value && !otherDialog.value && !historyOpen.value &&
+    (sharingBusy.value || (!!app.config && !app.config.firstStart)),
+)
+async function answerSharing(share: boolean) {
+  if (!askingSharing.value || sharingBusy.value) return
+  sharingError.value = undefined
+  sharingBusy.value = true
+  const result = await local.answerSharing(share)
+  if (result === 'ok') sharingDismissed.value = true
+  else sharingError.value = result === 'failed' ? 'failed' : 'unknown'
+  sharingBusy.value = false
+}
+const dialogBusy = computed(() => otherDialog.value || askingSharing.value)
 const updateDisabled = computed(() => dialogBusy.value || update.checking)
 // Keep focus on the prompt so Safari does not ring its first button on open.
 function focusSelf(event: Event) {
@@ -321,8 +341,8 @@ const pages = computed(
 )
 
 const ready = ref(false)
-watch([ready, () => route.query.dialog], async ([connected, dialog]) => {
-  if (!connected || dialog !== 'notify') return
+watch([ready, () => route.query.dialog, askingSharing], async ([connected, dialog, asking]) => {
+  if (!connected || dialog !== 'notify' || asking) return
   await router.replace({ query: {} })
   await openDialog('notify')
 })
@@ -371,7 +391,7 @@ onMounted(async () => {
     >
       <template #header>
         <ToastProvider v-if="route.meta.combat" :duration="8000" :limit="3">
-          <DialogRoot>
+          <DialogRoot v-model:open="historyOpen">
             <DialogTrigger
               data-testid="history"
               class="ctl-button ctl-standard min-w-0 max-w-full max-sm:shrink"
@@ -500,6 +520,30 @@ onMounted(async () => {
       @notify="frame?.notify($event)"
     />
   </ToastProvider>
+  <ConfirmDialog
+    v-if="askingSharing"
+    :title="sharingText.askSharing"
+    :cancel="sharingText.later"
+    :busy="sharingBusy"
+    cancel-test-id="sharing-later"
+    @cancel="sharingDismissed = true"
+  >
+    <template #description>
+      {{ sharingText.sharingData }}
+      <span class="block mt-2">{{ sharingText.sharingRetention }}</span>
+      <span class="block mt-2">{{ sharingText.sharingChoice }}</span>
+      <span class="block mt-2">{{ app.status.abyssReporting === 'unavailable' ? sharingText.sharingUnavailable : sharingText.sharingSupport }}</span>
+    </template>
+    <template #actions>
+      <span v-if="sharingError" class="basis-full text-bad" role="alert">{{ sharingText[sharingError] }}</span>
+      <button class="ctl-button ctl-standard" data-testid="sharing-decline" :disabled="sharingBusy" @click="answerSharing(false)">
+        {{ sharingText.declineSharing }}
+      </button>
+      <button class="ctl-primary ctl-standard" data-testid="sharing-allow" :disabled="sharingBusy" @click="answerSharing(true)">
+        {{ sharingText.allowSharing }}
+      </button>
+    </template>
+  </ConfirmDialog>
   <!-- Opened from another device: the screen stays on only from a tap (src/lib/awake.ts). -->
   <DialogRoot v-model:open="askingAwake">
     <DialogPanel variant="prompt" @open-auto-focus.prevent="focusSelf">

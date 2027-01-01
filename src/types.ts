@@ -762,9 +762,9 @@ export type Config = {
    */
   notify: NotifyConfig
   /**
-   * Receive community times on this desktop, independently of sharing.
+   * The desktop user has answered the first-start sharing question.
    */
-  abyssSubscribe: boolean
+  firstStart: boolean
   /**
    * Allow the core to share direct observations during live capture.
    */
@@ -2945,7 +2945,7 @@ export const DEFAULT_CONFIG: Config = {
       to: 480,
     },
   },
-  abyssSubscribe: false,
+  firstStart: false,
   abyssShare: false,
   overlay: {
     noticeOn: true,

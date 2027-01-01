@@ -174,7 +174,7 @@ fn open_settings(
 ) -> [config::OperationLog; 2] {
     let mut logs = ["local", "host"]
         .map(|scope| config::OperationLog::open(dir.join(format!("settings-{scope}.json"))));
-    // Only the desktop may have changed either permission.
+    // Only the desktop may have changed sharing permission.
     logs[0].recover_consent(config);
     logs
 }
@@ -260,8 +260,12 @@ fn get_barter(state: State<'_, App>) -> tracking::TrackSnapshot {
 #[tauri::command]
 async fn set_config(
     app: AppHandle,
+    window: tauri::WebviewWindow,
     request: config::SettingsRequest,
 ) -> Result<config::SettingsReply, Msg> {
+    if window.label() != web::MAIN_WINDOW {
+        return Err(Msg::key("err.web.adminKeyNeeded"));
+    }
     change_config(app, request, None).await
 }
 
@@ -352,6 +356,10 @@ async fn change_config(
 
         let before_prefs = state.prefs.lock().clone();
         let changing = request.operation == config::Operation::Apply;
+        let first_answer = request.changes.contains_key("firstStart");
+        let granting = !first_answer
+            && request.changes.get("abyssShare").and_then(|v| v.as_bool()) == Some(true);
+        let saving = request.operation == config::Operation::Save;
         let id = request.id.clone();
         let version = request.version.clone();
         let reply = submit_settings(
@@ -361,7 +369,19 @@ async fn change_config(
             remote.as_ref(),
             live,
             |config, retention| {
-                abyss::transport::Host::configure(&app, config);
+                // Stop immediately on revocation. A new grant waits for a
+                // successful save, including a later save-only retry.
+                if granting {
+                    let mut pending = config.clone();
+                    pending.abyss_share = false;
+                    abyss::transport::Host::configure(&app, &pending);
+                } else {
+                    abyss::transport::Host::configure(&app, config);
+                }
+                if first_answer {
+                    web::emit(&app, "config", ());
+                    return None;
+                }
                 let work = if retention {
                     state.engine.apply(config, &state.default_captures_dir)
                 } else {
@@ -449,6 +469,14 @@ async fn change_config(
                 }
             },
         );
+        if (granting || saving)
+            && reply.record.as_ref().is_some_and(|r| {
+                r.applied && r.config == "ok" && r.fields.iter().any(|k| k == "abyssShare")
+            })
+        {
+            let saved = state.config.lock().clone();
+            abyss::transport::Host::configure(&app, &saved);
+        }
         // A later manager may have superseded a local change or vice versa.
         // Never make the old save valid again when the value later changes back.
         let now = state.prefs.lock().clone();
@@ -542,7 +570,9 @@ fn submit_settings(
                 !lookup && request.version != log.next,
             );
         }
-        if !request.changes.is_empty() && config.reserved()
+        let first_answer = request.changes.contains_key("firstStart");
+        if first_answer && (request.changes.len() != 2 || !request.prefs.is_empty())
+            || !request.changes.is_empty() && config.reserved()
             || !request.prefs.is_empty() && prefs.reserved()
             || request.changes.is_empty() && request.prefs.is_empty()
             || log.record.as_ref().is_some_and(|r| {
@@ -589,6 +619,22 @@ fn submit_settings(
         };
         if !log.begin_settings(record.clone(), config) {
             return failed(log);
+        }
+        // The first answer is a single immediate edit. Never publish an
+        // unsaved permission, reserve an unsuccessful choice, or apply a draft.
+        if first_answer {
+            let Some(saved) = config.answer_sharing(next.abyss_share) else {
+                record.rejected = true;
+                record.config.clear();
+                log.finish(record);
+                return failed(log);
+            };
+            log.expected = Some((request.changes, request.prefs));
+            record.applied = true;
+            record.config = "ok".into();
+            log.finish(record.clone());
+            apply(&saved, false);
+            return reply(log, record.outcome(), Some(record), false);
         }
         // A system change (adapter detection, window movement, --web)
         // may have happened during the durable reservation.
@@ -2359,6 +2405,87 @@ mod tests {
     }
 
     #[test]
+    fn first_start_requires_an_answer_and_only_publishes_saved_choices() {
+        use serde_json::json;
+        for first in [None, Some(json!(null)), Some(json!(false))] {
+            for share in [true, false] {
+                let temp = tempfile::tempdir().unwrap();
+                let dir = temp.path();
+                let path = dir.join("config.json");
+                let mut old = serde_json::to_value(Config::default()).unwrap();
+                old["idleSecs"] = json!(71);
+                old["abyssShare"] = json!(true);
+                old["abyssSubscribe"] = json!(false);
+                old.as_object_mut().unwrap().remove("firstStart");
+                if let Some(value) = first.clone() {
+                    old["firstStart"] = value;
+                }
+                std::fs::write(&path, old.to_string()).unwrap();
+                let open = || {
+                    config::KeptFile::<Config>::load(path.clone(), "config", &fs::Found::default())
+                };
+                let file = open();
+                let mut logs = open_settings(dir, &file);
+                let pending = serde_json::to_value(file.lock().clone()).unwrap();
+                assert_eq!(pending["idleSecs"], 71.0);
+                assert_eq!(pending["firstStart"], false);
+                assert_eq!(pending["abyssShare"], false);
+                assert!(pending.get("abyssSubscribe").is_none());
+                let prefs = config::KeptFile::<Option<Prefs>>::load(
+                    dir.join("prefs.json"),
+                    "prefs",
+                    &fs::Found::default(),
+                );
+                let submit = |log: &mut config::OperationLog| {
+                    let request = json!({"operation":"apply","id":"0123456789abcdef0123456789abcdef","version":log.next,
+                        "base":{"firstStart":false, "abyssShare":false},"changes":{"firstStart":true,"abyssShare":share}});
+                    submit_settings(
+                        log,
+                        (&file, &prefs),
+                        serde_json::from_value(request).unwrap(),
+                        None,
+                        SettingsLive {
+                            active: "tw",
+                            automatic: "tw",
+                            live_port: None,
+                            capturing: false,
+                            follows: false,
+                        },
+                        |c, _| {
+                            let saved: serde_json::Value =
+                                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                            assert_eq!(saved["firstStart"], true);
+                            assert_eq!(saved["abyssShare"], share);
+                            assert_eq!(c.abyss_share, share);
+                            None
+                        },
+                        |_| panic!(),
+                    )
+                };
+                std::fs::rename(&path, dir.join("old")).unwrap();
+                std::fs::create_dir(&path).unwrap();
+                assert_eq!(submit(&mut logs[0]).outcome, "failed");
+                assert_eq!(serde_json::to_value(file.lock().clone()).unwrap(), pending);
+                assert!(!file.reserved());
+                std::fs::remove_dir(&path).unwrap();
+                std::fs::rename(dir.join("old"), &path).unwrap();
+                let retry = open();
+                let _ = open_settings(dir, &retry);
+                assert!(!retry.lock().abyss_share);
+                assert_eq!(submit(&mut logs[0]).outcome, "ok");
+                let again = open();
+                let _ = open_settings(dir, &again);
+                let saved = serde_json::to_value(again.lock().clone()).unwrap();
+                assert_eq!(saved["firstStart"], true);
+                assert_eq!(saved["abyssShare"], share);
+                assert_eq!(saved["idleSecs"], 71.0);
+                assert_eq!(saved["notify"], pending["notify"]);
+                assert!(!prefs.path().exists());
+            }
+        }
+    }
+
+    #[test]
     fn settings_recovery_failed_consent_save_cannot_reenable_after_restart() {
         use serde_json::json;
         let temp = tempfile::tempdir().unwrap();
@@ -2372,7 +2499,7 @@ mod tests {
         };
         let file = open();
         file.lock().abyss_share = true;
-        file.lock().abyss_subscribe = true;
+        file.lock().first_start = true;
         file.save().unwrap();
         let prefs = config::KeptFile::<Option<Prefs>>::load(
             dir.join("prefs.json"),
@@ -2399,7 +2526,7 @@ mod tests {
         };
         let id = "0123456789abcdef0123456789abcdef";
         let revoke = json!({"operation":"apply","id":id,"version":logs[0].next,
-            "base":{"abyssShare":true,"abyssSubscribe":true},"changes":{"abyssShare":false,"abyssSubscribe":false}});
+            "base":{"abyssShare":true},"changes":{"abyssShare":false}});
         std::fs::rename(file.path(), dir.join("old")).unwrap();
         std::fs::create_dir(file.path()).unwrap();
         assert_eq!(submit(&mut logs[0], &file, revoke).outcome, "partial");
@@ -2409,9 +2536,9 @@ mod tests {
         assert!(reopened.lock().abyss_share);
         let mut logs = open_settings(dir, &reopened);
         assert!(!reopened.lock().abyss_share);
-        assert!(!reopened.lock().abyss_subscribe);
+        assert!(reopened.lock().first_start);
         // Replacing the only receipt with an unrelated preferences edit
-        // must not resurrect either previous value on a second restart.
+        // must not resurrect the previous grant on a second restart.
         let edit = json!({"operation":"apply","id":id,"version":logs[0].next,
             "prefsBase":{"showPets":true},"prefs":{"showPets":false}});
         std::fs::rename(reopened.path(), dir.join("old")).unwrap();
@@ -2427,7 +2554,7 @@ mod tests {
         let again = open();
         let _ = open_settings(dir, &again);
         assert!(!again.lock().abyss_share);
-        assert!(!again.lock().abyss_subscribe);
+        assert!(again.lock().first_start);
     }
 
     #[test]
@@ -2445,18 +2572,18 @@ mod tests {
             (true, "ok", true),
         ] {
             file.lock().abyss_share = true;
-            file.lock().abyss_subscribe = true;
+            file.lock().first_start = true;
             let log = config::OperationLog::open(dir.join("settings-local.json"));
             assert!(log.write(&config::OperationRecord {
                 target: "local".into(),
-                fields: vec!["abyssSubscribe".into()],
+                fields: vec!["abyssShare".into()],
                 applied,
                 config: result.into(),
                 ..Default::default()
             }));
             let _ = open_settings(dir, &file);
-            assert!(file.lock().abyss_share);
-            assert_eq!(file.lock().abyss_subscribe, expected);
+            assert!(file.lock().first_start);
+            assert_eq!(file.lock().abyss_share, expected);
         }
     }
 
