@@ -85,7 +85,7 @@ describe('settings drafts', () => {
       expect(switches).toHaveLength(target === 'local' ? 1 : 0)
       if (target === 'local') {
         expect(groups[0]!.rows).toContain(switches[0])
-        expect(switches[0]).toMatchObject({ kind: 'switch', label: '共享遊戲事件' })
+        expect(switches[0]).toMatchObject({ kind: 'switch', label: '匿名共享遊戲資訊' })
         expect(switches[0]?.hint).toContain('分享遊戲資訊（如：紫洞）給其他玩家')
       }
     }
