@@ -158,6 +158,9 @@ pub struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub display_hz: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(inline, optional))]
+    pub abyss_reporting: Option<crate::abyss::transport::Reporting>,
     pub state: State,
     pub source: Msg,
     pub error: Option<Msg>,
@@ -198,6 +201,7 @@ impl Status {
             source,
             usage: self.usage,
             display_hz: self.display_hz,
+            abyss_reporting: self.abyss_reporting,
             ..Default::default()
         };
     }
@@ -1131,6 +1135,10 @@ impl Ctx {
         match started {
             Ok(rx) => {
                 // Both Tracker::connect and the actual device start succeeded.
+                let live = device.is_some()
+                    && source_warning.is_none()
+                    && !self.stop.load(Ordering::Relaxed);
+                crate::abyss::transport::Host::capture(&self.app, live);
                 if let Some(attempt) = self.startup.lock().take() {
                     attempt.finish(true)
                 }
@@ -1139,6 +1147,7 @@ impl Ctx {
             Err(e) => self.set_error(Msg::text(e)),
         }
         // `count` also ends by an early return: the loop is not running, whichever way it ended.
+        crate::abyss::transport::Host::capture(&self.app, false);
         self.heartbeat.pause();
         let _ = self
             .app
@@ -1205,6 +1214,7 @@ impl Ctx {
                 // What the core still has comes in after it stops capturing; fed packets (a replay) are ended
                 // instead, so what the core held back for packets to come is handed over.
                 stopping = true;
+                crate::abyss::transport::Host::capture(&self.app, false);
                 let _ = self
                     .app
                     .state::<crate::abyss::Inbox>()

@@ -592,6 +592,7 @@ export type Status = {
    * Refresh rate of the host display.
    */
   displayHz?: number
+  abyssReporting?: 'off' | 'waiting' | 'active' | 'unavailable'
   state: EngineState
   source: Msg
   error: Msg | null
@@ -760,6 +761,14 @@ export type Config = {
    * Which notifications are made, and when (src/notify.rs).
    */
   notify: NotifyConfig
+  /**
+   * Receive community times on this desktop, independently of sharing.
+   */
+  abyssSubscribe: boolean
+  /**
+   * Allow the core to share direct observations during live capture.
+   */
+  abyssShare: boolean
   /**
    * The floating windows over the game (src/overlay.rs).
    */
@@ -2945,6 +2954,8 @@ export const DEFAULT_CONFIG: Config = {
       to: 480,
     },
   },
+  abyssSubscribe: false,
+  abyssShare: false,
   overlay: {
     noticeOn: true,
     noticeOpacity: 100,

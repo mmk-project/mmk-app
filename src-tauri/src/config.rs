@@ -117,6 +117,12 @@ pub struct Config {
     pub language: Language,
     /// Which notifications are made, and when (src/notify.rs).
     pub notify: crate::notify::NotifyConfig,
+    /// Receive community times on this desktop, independently of sharing.
+    #[serde(default)]
+    pub abyss_subscribe: bool,
+    /// Allow the core to share direct observations during live capture.
+    #[serde(default)]
+    pub abyss_share: bool,
     /// The floating windows over the game (src/overlay.rs).
     pub overlay: crate::overlay::OverlayConfig,
 }
@@ -283,6 +289,8 @@ impl Default for Config {
             start_in_tray: false,
             language: Language::Auto,
             notify: Default::default(),
+            abyss_subscribe: false,
+            abyss_share: false,
             overlay: Default::default(),
         }
     }
@@ -615,6 +623,8 @@ pub const SETTINGS: &[Setting] = &[
     s("startInTray", true, false),
     s("language", true, false),
     s("notify", true, false),
+    s("abyssSubscribe", false, false),
+    s("abyssShare", false, false),
     s("overlay", false, false),
 ];
 

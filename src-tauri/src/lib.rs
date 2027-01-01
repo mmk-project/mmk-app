@@ -350,6 +350,7 @@ async fn change_config(
             remote.as_ref(),
             live,
             |config, retention| {
+                abyss::transport::Host::configure(&app, config);
                 let work = if retention {
                     state.engine.apply(config, &state.default_captures_dir)
                 } else {
@@ -855,6 +856,7 @@ mod capture {
     /// Ok(false): not started yet (no game, or no game traffic seen); worth retrying.
     fn begin(app: &AppHandle) -> Result<bool, Msg> {
         let st = app.state::<App>();
+        crate::abyss::transport::Host::refresh(app);
         let port = st.config.lock().port;
         if let Some((path, speed)) = replay() {
             st.engine
@@ -1781,7 +1783,6 @@ fn region_info(state: State<'_, App>) -> RegionInfo {
 /// found, detection is retried every few seconds; after an error, when the game starts again (or when a setting
 /// capture uses is saved, `change_config`). With `MMK_REPLAY`, the recording plays once instead.
 fn watch_game(app: AppHandle) {
-    dev::replay_from_env();
     std::thread::spawn(move || {
         let mut was = None;
         loop {
@@ -2013,6 +2014,15 @@ pub fn run() {
                 found.clone(),
             );
             let engine = Engine::with_settings(store, &config, &default_captures_dir);
+            dev::replay_from_env();
+            let (notices, inbox) = std::sync::mpsc::channel::<Vec<abyss::Input>>();
+            app.manage(abyss::transport::Host::new(
+                dirs.region,
+                notices.clone(),
+                engine.status.clone(),
+            ));
+            app.manage(notices);
+            abyss::transport::Host::configure(app.handle(), &config);
             let views = app.state::<sysstat::WebViews>().inner().clone();
             match sysstat::start(engine.status.clone(), views) {
                 Ok(worker) => {
@@ -2031,6 +2041,7 @@ pub fn run() {
                     dirs.region,
                 );
                 core_dl::start(data_dir.join("core"), move || {
+                    abyss::transport::Host::refresh(&a);
                     game::load_game(
                         a.clone(),
                         game.clone(),
@@ -2084,8 +2095,6 @@ pub fn run() {
                 drift: Default::default(),
                 starter: Default::default(),
             };
-            let (notices, inbox) = std::sync::mpsc::channel::<Vec<abyss::Input>>();
-            app.manage(notices);
             app.manage(st);
             // The window's thread, which runs the windows, the tray and the commands that are not async, is watched:
             // stuck, the log says so with the locks held then, and a dump shows where every thread is.

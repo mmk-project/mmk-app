@@ -9,6 +9,9 @@ use mmk_proto::wire::{AbyssSignal, abyss_signal::Kind};
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
+mod protocol;
+pub(crate) mod transport;
+
 const DURATION: i64 = 900_000;
 const INTERVAL: i64 = 130_500_000;
 const CORRECTION: u64 = 60_000;
@@ -112,16 +115,19 @@ pub enum Origin {
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Snapshot {
     pub schema_version: u32,
     pub region: String,
     pub revision: u64,
     pub server_now_ms: i64,
     pub mode: Mode,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub confirmed: Option<Window>,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub next: Option<Window>,
     pub source: Source,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub source_updated_at: Option<i64>,
 }
 
@@ -148,7 +154,6 @@ pub enum Input {
     Synced,
     Reset,
     Signal(AbyssSignal, Origin),
-    #[allow(dead_code)] // Used by the subscription client.
     Snapshot(Option<Snapshot>),
 }
 
@@ -402,7 +407,7 @@ impl AbyssState {
         effects
     }
 
-    pub fn merge_snapshot(&mut self, s: Snapshot, now: Clock) {
+    pub fn merge_snapshot(&mut self, s: Snapshot, now: Clock) -> bool {
         if s.schema_version != 1
             || s.region != "TW"
             || s.server_now_ms <= 0
@@ -411,14 +416,21 @@ impl AbyssState {
                 .is_some_and(|w| !w.valid() || s.source != Source::Mmk)
             || s.next
                 .is_some_and(|w| !w.valid() || s.source == Source::None)
-            || self
-                .community
-                .as_ref()
-                .is_some_and(|(_, old)| old.revision >= s.revision)
         {
-            return;
+            return false;
+        }
+        if let Some((received, old)) = &mut self.community
+            && old.revision >= s.revision
+        {
+            if old.revision == s.revision && s.server_now_ms > old.server_now_ms {
+                *received = now;
+                old.server_now_ms = s.server_now_ms;
+                return true;
+            }
+            return false;
         }
         self.community = Some((now, s));
+        true
     }
 
     pub fn clear_snapshot(&mut self) {
@@ -463,7 +475,12 @@ impl AbyssState {
             Input::Synced => self.session.synced = true,
             Input::Reset if self.session == Session::default() => return Effects::default(),
             Input::Reset => persist = self.end_session(now),
-            Input::Snapshot(Some(s)) => self.merge_snapshot(s, now),
+            Input::Snapshot(Some(s)) => {
+                return Effects {
+                    wake: self.merge_snapshot(s, now),
+                    persist: false,
+                };
+            }
             Input::Snapshot(None) => self.clear_snapshot(),
         }
         Effects {
@@ -648,3 +665,6 @@ pub fn plan_abyss(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod transport_tests;
