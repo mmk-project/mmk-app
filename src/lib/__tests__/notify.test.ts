@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLangPref } from '@/lib/i18n'
 import { ago, channelNames, popsUp, unreadCount, upcomingAt, withNotice } from '@/lib/notify'
-import type { Notification } from '@/types'
+import type { Notification, NotifyList, RiftSchedule } from '@/types'
 
 const n = (id: number, over: Partial<Notification> = {}): Notification => ({
   id,
@@ -18,6 +18,84 @@ const n = (id: number, over: Partial<Notification> = {}): Notification => ({
 
 describe('notify', () => {
   beforeEach(() => setLangPref('zh-TW'))
+
+  it('uses the host clock, expires openings and never promotes predictions when no notice arrives', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(9_000_000)
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+    try {
+      const { createPinia } = await import('pinia')
+      const { api } = await import('@/lib/backend')
+      const { useNotifyStore } = await import('@/stores/notify')
+      const store = useNotifyStore(createPinia())
+      const next = { startsAt: 131_500_000, expiresAt: 132_400_000 }
+      const rift: RiftSchedule = {
+        state: 'open',
+        nowMs: 1_809_000,
+        measured: { startsAt: 1_000_000, expiresAt: 1_900_000 },
+        openUntil: 1_810_000,
+        next,
+      }
+      vi.spyOn(api, 'notifications').mockResolvedValue({ items: [], upcoming: [], rift })
+      await store.load()
+      const current = () => store.riftAt(Date.now() / 1000)
+      expect(current()).toMatchObject({ state: 'open', nowMs: 1_809_000, next })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(current()?.state).toBe('forecast')
+      await vi.advanceTimersByTimeAsync(129_690_000)
+      expect(current()).toMatchObject({ state: 'forecast', nowMs: 131_500_000, next })
+      await vi.advanceTimersByTimeAsync(900_000)
+      expect(current()).toMatchObject({ state: 'expired', next: null })
+      expect(api.notifications).toHaveBeenCalledTimes(1)
+      const late = Promise.withResolvers<NotifyList>()
+      vi.mocked(api.notifications).mockReturnValueOnce(late.promise)
+      const loading = store.load()
+      await vi.advanceTimersByTimeAsync(2_000)
+      late.resolve({ items: [], upcoming: [], rift })
+      await loading
+      expect(current()?.state).not.toBe('open')
+      store.$dispose()
+    } finally {
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('keeps a newer rift event across an older list and drops stale data on disconnect or a region change', async () => {
+    vi.stubGlobal('window', {})
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
+    try {
+      const { createPinia } = await import('pinia')
+      const { api } = await import('@/lib/backend')
+      const { useNotifyStore } = await import('@/stores/notify')
+      const { setGameRegion } = await import('@/lib/i18n')
+      const store = useNotifyStore(createPinia())
+      const old = Promise.withResolvers<NotifyList>()
+      const rift: RiftSchedule = { state: 'unknown', nowMs: 1_000_000, measured: null, next: null, openUntil: null }
+      const list: NotifyList = { items: [], upcoming: [], rift }
+      vi.spyOn(api, 'notifications').mockReturnValueOnce(old.promise).mockResolvedValue(list)
+      const loading = store.load()
+      store.updateRift({ ...rift, state: 'maintenance' })
+      old.resolve(list)
+      await loading
+      const current = () => store.riftAt(Date.now() / 1000)
+      expect(current()?.state).toBe('maintenance')
+      store.updateRift(null)
+      expect(current()).toBeNull()
+      await store.load()
+      expect(current()?.state).toBe('unknown')
+      setGameRegion('jp')
+      expect(current()).toBeNull()
+      setGameRegion('tw')
+      expect(current()).toBeNull()
+      store.$dispose()
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
 
   it('pops up only what this device wants, and nothing of quiet hours', () => {
     const prefs = { toasts: true, muted: ['daily' as const] }

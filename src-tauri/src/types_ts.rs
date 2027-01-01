@@ -150,6 +150,8 @@ fn generate() -> String {
         QuietHours,
         NoticeKind,
         Notification,
+        crate::abyss::Window,
+        crate::abyss::RiftSchedule,
         NotifyList,
         DevicePrefs,
         Subscription,

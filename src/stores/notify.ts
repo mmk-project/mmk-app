@@ -1,12 +1,12 @@
 // The notices: those sent and those to come (in this device's language, as the host puts them), the ones popped up
 // now, and what this device does with them (its own: lib/notify.ts).
 import { defineStore } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { api, readOnly } from '@/lib/backend'
-import { lang, langPref } from '@/lib/i18n'
+import { gameRegion, lang, langPref } from '@/lib/i18n'
 import { browserTag, DEFAULT_PREFS, deviceId, popsUp, unreadCount, withNotice } from '@/lib/notify'
 import { usePersisted } from '@/lib/persisted'
-import type { DevicePrefs, Notification } from '@/types'
+import type { DevicePrefs, Notification, RiftSchedule } from '@/types'
 import { report } from '@/lib/report'
 
 /** How long a pop-up stays (ms), and how many show at once. */
@@ -22,6 +22,35 @@ export const useNotifyStore = defineStore('notify', () => {
   const seen = usePersisted<number>('mmk.notify.seen', 0)
   const prefs = usePersisted<DevicePrefs>('mmk.notify.prefs', DEFAULT_PREFS)
   const unread = computed(() => unreadCount(items.value, seen.value))
+
+  const sample = shallowRef<{ data: RiftSchedule; received: number; mono: number } | null>(null)
+  let riftVersion = 0
+  const clock = () => ({ received: Date.now(), mono: performance.now() })
+  function updateRift(data: RiftSchedule | null, at = clock()) {
+    riftVersion++
+    sample.value = data ? { data, ...at } : null
+  }
+  watch(
+    gameRegion,
+    (region) => {
+      if (region === 'jp') updateRift(null)
+    },
+    { flush: 'sync' },
+  )
+
+  /** Share the page's display clock (Unix seconds). Only the host can confirm an opening. */
+  function riftAt(seconds: number): RiftSchedule | null {
+    if (!sample.value || gameRegion.value === 'jp') return null
+    const { data, received, mono } = sample.value
+    // Count through sleep or a wall-clock rollback, regardless of this device's clock offset.
+    const elapsed = Math.max(seconds * 1000 - received, performance.now() - mono, 0)
+    const nowMs = data.nowMs + Math.floor(elapsed)
+    const next = data.next && nowMs < data.next.expiresAt ? data.next : null
+    const open = data.state === 'open' && data.measured && data.openUntil && nowMs < data.openUntil
+    let state = data.state
+    if (!open && (state === 'open' || state === 'forecast')) state = next ? 'forecast' : 'expired'
+    return { ...data, nowMs, next, state, openUntil: open ? data.openUntil : null }
+  }
 
   // Refresh the displayed time immediately on opening or hearing a notice, then again when the list arrives.
   const asOf = ref(Date.now() / 1000)
@@ -42,9 +71,13 @@ export const useNotifyStore = defineStore('notify', () => {
   async function load() {
     asOf.value = Date.now() / 1000
     const current = ++request
+    const version = riftVersion
+    // Count the round trip conservatively. A delayed list must not extend an opening.
+    const sent = clock()
     try {
       const l = await api.notifications(deviceId())
       if (current !== request) return
+      if (version === riftVersion) updateRift(l.rift ?? null, sent)
       asOf.value = Date.now() / 1000
       items.value = l.items.filter((n) => n.at > asOf.value - DAY)
       upcoming.value = l.upcoming
@@ -53,6 +86,7 @@ export const useNotifyStore = defineStore('notify', () => {
       if (top < seen.value) seen.value = top
     } catch (e) {
       // Asked again on the next reconnect.
+      if (current === request && version === riftVersion) updateRift(null)
       report('notifications')(e)
     }
   }
@@ -107,5 +141,20 @@ export const useNotifyStore = defineStore('notify', () => {
     })
   }
 
-  return { items, upcoming, asOf, toasts, seen, prefs, unread, load, hear, dismiss, markRead, start }
+  return {
+    items,
+    upcoming,
+    asOf,
+    toasts,
+    seen,
+    prefs,
+    unread,
+    riftAt,
+    updateRift,
+    load,
+    hear,
+    dismiss,
+    markRead,
+    start,
+  }
 })

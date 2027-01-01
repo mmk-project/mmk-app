@@ -802,6 +802,9 @@ pub struct Notification {
 pub struct NotifyList {
     pub items: Vec<Notification>,
     pub upcoming: Vec<Notification>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub rift: Option<crate::abyss::RiftSchedule>,
 }
 
 /// Time left when the reminder was scheduled, in the same format as the live countdown.
@@ -1378,7 +1381,11 @@ impl Store {
             .take(UPCOMING_MAX)
             .map(|p| p.shown(lang))
             .collect();
-        NotifyList { items, upcoming }
+        NotifyList {
+            items,
+            upcoming,
+            rift: None,
+        }
     }
 }
 

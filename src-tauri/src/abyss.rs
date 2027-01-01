@@ -22,6 +22,7 @@ const UNCERTAINTY: i64 = 90_000;
 const SAMPLE_LIFETIME: i64 = 300_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RiftWindow"))]
 #[serde(rename_all = "camelCase")]
 pub struct Window {
     pub starts_at: i64,
@@ -44,6 +45,50 @@ impl Window {
 
     fn contains(self, at: i64) -> bool {
         (self.starts_at..self.expires_at).contains(&at)
+    }
+
+    fn safe_until(self, trusted: bool) -> i64 {
+        self.expires_at - if trusted { 0 } else { UNCERTAINTY }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub enum RiftState {
+    Open,
+    Forecast,
+    Expired,
+    Maintenance,
+    Unknown,
+}
+
+/// TW purple rift. All times are Unix milliseconds on the host's corrected clock.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct RiftSchedule {
+    pub now_ms: i64,
+    pub measured: Option<Window>,
+    pub next: Option<Window>,
+    #[cfg_attr(test, ts(inline))]
+    pub state: RiftState,
+    /// Stop showing an opening by this time even without another host event.
+    pub open_until: Option<i64>,
+    #[serde(skip)]
+    sources: (bool, Option<Source>),
+    #[serde(skip)]
+    offset_ms: i64,
+}
+
+impl RiftSchedule {
+    pub fn changed_since(&self, prior: &Self) -> bool {
+        self.measured != prior.measured
+            || self.next != prior.next
+            || self.state != prior.state
+            || self.open_until != prior.open_until
+            || self.sources != prior.sources
+            || self.offset_ms.abs_diff(prior.offset_ms) >= 1_000
     }
 }
 
@@ -159,6 +204,8 @@ pub enum Input {
     Signal(AbyssSignal, Origin),
     /// Keep the socket receipt time even if the delivery thread is busy.
     Snapshot(Option<(Snapshot, Clock)>),
+    /// Hide disconnected data from viewers but keep the dispatcher's cache.
+    Disconnected,
 }
 
 pub type Inbox = std::sync::mpsc::Sender<Vec<Input>>;
@@ -238,6 +285,8 @@ pub struct AbyssState {
     lower_bound: Option<(Instant, i64)>,
     #[serde(skip)]
     community: Option<(Clock, Snapshot)>,
+    #[serde(skip)]
+    offline: bool,
 }
 
 #[derive(Default)]
@@ -260,17 +309,103 @@ impl AbyssState {
     }
 
     fn time(&self, now: Clock) -> (i64, bool) {
+        self.time_with(now, self.community.as_ref())
+    }
+
+    fn time_with(&self, now: Clock, community: Option<&(Clock, Snapshot)>) -> (i64, bool) {
         if let Some((sample, utc)) = self.session.game
             && sample.elapsed(now) <= SAMPLE_LIFETIME
         {
             return (utc + sample.elapsed(now), true);
         }
         let floor = self.earliest_utc(now);
-        if let Some((received, s)) = &self.community {
+        if let Some((received, s)) = community {
             let time = s.server_now_ms + received.elapsed(now);
             return (time.max(floor), time >= floor);
         }
         (now.ms.max(floor), false)
+    }
+
+    fn current(&self, measured: Option<Window>, utc: i64) -> Option<Window> {
+        measured.filter(|w| w.contains(utc) && w.expires_at > self.closed_through)
+    }
+
+    /// A read never arms a notice, changes a receipt or reveals who entered.
+    pub fn rift(
+        &self,
+        region: &str,
+        replay: bool,
+        rules: &NotifyConfig,
+        now: Clock,
+    ) -> Option<RiftSchedule> {
+        if region != "tw" || replay {
+            return None;
+        }
+        let connected = self
+            .community
+            .as_ref()
+            .filter(|_| !self.offline && rules.enabled && !rules.abyss.channels.is_empty());
+        let (utc, trusted) = self.time_with(now, connected);
+        let snapshot = connected.map(|(_, s)| s);
+        let (measured, next) = windows_with(self.local, snapshot, utc);
+        let open_until = self
+            .current(measured, utc)
+            // The subscription clock can lag behind a previously verified game
+            // sample. In that case only an independent local window is usable.
+            .filter(|w| trusted || Some(*w) == self.local)
+            .filter(|w| {
+                !self.matching_slot(*w).is_some_and(|i| {
+                    let slot = &self.slots[i];
+                    slot.closed && slot.measured
+                })
+            })
+            .map(|w| w.safe_until(trusted))
+            .filter(|&end| utc < end);
+        let state = if open_until.is_some() {
+            RiftState::Open
+        } else if next.is_some() {
+            RiftState::Forecast
+        } else if snapshot.is_some_and(|s| s.mode == Mode::Maintenance) {
+            RiftState::Maintenance
+        } else if measured.is_some_and(|w| utc >= w.expires_at)
+            || snapshot
+                .and_then(|s| s.next)
+                .is_some_and(|w| utc >= w.expires_at)
+        {
+            RiftState::Expired
+        } else {
+            RiftState::Unknown
+        };
+        Some(RiftSchedule {
+            now_ms: utc,
+            measured,
+            next,
+            state,
+            open_until,
+            sources: (
+                measured.is_some() && measured == self.local,
+                snapshot.map(|s| s.source),
+            ),
+            offset_ms: utc - now.ms,
+        })
+    }
+
+    fn matching_slot(&self, window: Window) -> Option<usize> {
+        self.slots
+            .iter()
+            // A replacement for a still-open, overlapping measurement
+            // corrects the existing slot. Adjacent windows remain distinct.
+            .position(|s| {
+                s.start
+                    .is_some_and(|t| t.abs_diff(window.starts_at) <= CORRECTION)
+            })
+            .or_else(|| {
+                self.slots.iter().position(|s| {
+                    !s.closed
+                        && s.start
+                            .is_some_and(|t| t.abs_diff(window.starts_at) < DURATION as u64)
+                })
+            })
     }
 
     fn slot(&mut self, window: Window, measured: bool) -> &mut Slot {
@@ -282,16 +417,7 @@ impl AbyssState {
                     .is_some_and(|t| window.contains(t) || (t < start && start - t <= UNCERTAINTY))
         };
         let same = self
-            .slots
-            .iter()
-            // A replacement for a still-open, overlapping measurement
-            // corrects the existing slot. Adjacent windows remain distinct.
-            .position(|s| s.start.is_some_and(|t| t.abs_diff(start) <= CORRECTION))
-            .or_else(|| {
-                self.slots.iter().position(|s| {
-                    !s.closed && s.start.is_some_and(|t| t.abs_diff(start) < DURATION as u64)
-                })
-            })
+            .matching_slot(window)
             .or_else(|| self.slots.iter().position(alias));
         if let Some(mut i) = same {
             let slot = &mut self.slots[i];
@@ -437,16 +563,19 @@ impl AbyssState {
             if old.revision == s.revision && s.server_now_ms > old.server_now_ms {
                 *received = now;
                 old.server_now_ms = s.server_now_ms;
+                self.offline = false;
                 return true;
             }
             return false;
         }
         self.community = Some((now, s));
+        self.offline = false;
         true
     }
 
     pub fn clear_snapshot(&mut self) {
         self.community = None;
+        self.offline = false;
     }
 
     // A single ordered batch can end or switch sessions before planning.
@@ -492,6 +621,7 @@ impl AbyssState {
                 };
             }
             Input::Snapshot(None) => self.clear_snapshot(),
+            Input::Disconnected => self.offline = true,
         }
         Effects {
             wake: true,
@@ -528,19 +658,23 @@ impl AbyssState {
 /// Choose one authoritative measured interval and at most its immediate
 /// successor. Predictions are never promoted by the passage of time.
 fn windows(state: &AbyssState, utc: i64) -> (Option<Window>, Option<Window>) {
-    let snapshot = state
-        .community
-        .as_ref()
-        .map(|(_, s)| s)
-        .filter(|s| s.mode == Mode::Ready);
+    windows_with(state.local, state.community.as_ref().map(|(_, s)| s), utc)
+}
+
+fn windows_with(
+    local: Option<Window>,
+    snapshot: Option<&Snapshot>,
+    utc: i64,
+) -> (Option<Window>, Option<Window>) {
+    let snapshot = snapshot.filter(|s| s.mode == Mode::Ready);
     let community = snapshot.and_then(|s| s.confirmed);
-    let measured = match (state.local, community) {
+    let measured = match (local, community) {
         (Some(local), Some(remote)) if remote.starts_at >= local.expires_at => Some(remote),
         (local, remote) => local.or(remote),
     };
     let estimate = measured.map(Window::next).filter(|w| utc < w.expires_at);
     let published = snapshot.and_then(|s| s.next).filter(|w| utc < w.expires_at);
-    let next = if measured == state.local && estimate.is_some() {
+    let next = if measured == local && estimate.is_some() {
         estimate
     } else if snapshot.is_some_and(|s| s.source == Source::Mmk) {
         published.or(estimate)
@@ -560,7 +694,7 @@ pub fn plan_abyss(
 ) -> Vec<Planned> {
     let (utc, trusted) = state.time(now);
     let (measured, next) = windows(state, utc);
-    let current = measured.filter(|w| w.contains(utc) && w.expires_at > state.closed_through);
+    let current = state.current(measured, utc);
     state.slots.retain(|s| s.end().saturating_add(KEEP) > utc);
     for slot in &mut state.slots {
         slot.closed |= utc >= slot.end();
@@ -639,7 +773,7 @@ pub fn plan_abyss(
     if !enabled {
         slot.suppressed = true;
     }
-    let uncertain = current.is_some() && !trusted && until - utc <= UNCERTAINTY;
+    let uncertain = current.is_some_and(|w| utc >= w.safe_until(trusted));
     let deliver = !slot.closed && !slot.suppressed && !entered && !uncertain;
     // A precise observation can still improve the existing row after login
     // or progress changed. Expire such a revision for delivery immediately.

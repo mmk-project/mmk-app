@@ -17,7 +17,7 @@ use tokio_tungstenite::{
     tungstenite::{Error, Message, protocol::WebSocketConfig},
 };
 
-const ENDPOINT: &str = "wss://mmk-abyss.miaulightouch.workers.dev/v1/subscribe?region=TW";
+const ENDPOINT: &str = "wss://mmk.single-dog.com/v1/subscribe?region=TW";
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
 async fn connect() -> Option<impl Stream<Item = Result<Message, Error>> + Unpin> {
@@ -138,11 +138,11 @@ impl Subscription {
             let text = match frame {
                 Some(Ok(Message::Text(text))) => text,
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
-                _ => return,
+                _ => break,
             };
             let now = Clock::at(crate::notify::unix_now());
             let Some(snapshot) = protocol::decode(&text, now.ms) else {
-                return;
+                break;
             };
             deadline = None;
             *failures = 0;
@@ -155,6 +155,12 @@ impl Subscription {
             {
                 return;
             }
+        }
+        // Only a stream that published a snapshot can leave the UI stale.
+        // Disabling a subscription already queues a full revocation.
+        let active = prefs.borrow();
+        if deadline.is_none() && *active == current {
+            let _ = inbox.send(vec![Input::Disconnected]);
         }
     }
 }
