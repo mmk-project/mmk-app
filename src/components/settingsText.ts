@@ -14,7 +14,6 @@ export function settingsText(locale: Lang) {
     deviceOnly: t('僅套用於這台裝置', 'Only on this device', 'この端末のみ'),
     system: t('系統', 'System', 'システム'),
     general: t('一般', 'General', '一般'),
-    device: t('裝置偏好', 'Device preferences', '端末の設定'),
     combat: l['common.combat'],
     notify: l['common.notifications'],
     web: l['settings.tab.remote'],
