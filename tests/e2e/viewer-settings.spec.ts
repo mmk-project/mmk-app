@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { chooseTool, expect, open, test } from './lib'
 test('unprivileged viewers can edit device preferences but cannot reach local commands', async ({ page }) => {
-  await open(page, { viewer: true })
+  await open(page, { viewer: true, hash: '#/meter' })
   await chooseTool(page, 'settings')
   const by = (id: string) => page.getByTestId(id)
   for (const key of ['swap', 'tab-dev', 'tab-web', 'open-widgets', 'port', 'tray']) await expect(by(key)).toHaveCount(0)

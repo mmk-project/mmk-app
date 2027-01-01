@@ -60,6 +60,121 @@ fn tick(s: &mut Store, id: &str, now: Clock, cfg: &NotifyConfig) -> usize {
 }
 
 #[test]
+fn rift_view_without_login_never_promotes_a_forecast_or_a_hint() {
+    let mut state = AbyssState::default();
+    let now = clock(START);
+    let view = |s: &AbyssState, at| s.rift("tw", false, &rules(), clock(at)).unwrap();
+    assert_eq!(view(&state, START).state, RiftState::Unknown);
+    state.observe(signal(Kind::Shortcut, START, START, 0), Origin::Live, now);
+    let mut prediction = snapshot(START);
+    prediction.source = Source::Mmd;
+    prediction.confirmed = None;
+    prediction.next = Some(window(START));
+    state.merge_snapshot(prediction, now);
+    let rift = view(&state, START + 1);
+    assert_eq!(rift.measured, None);
+    assert_eq!(rift.next, Some(window(START)));
+    assert_eq!(rift.state, RiftState::Forecast);
+    assert_eq!(rift.open_until, None);
+    let expired = view(&state, START + DURATION);
+    assert_eq!(expired.state, RiftState::Expired);
+    assert_eq!(expired.next, None);
+    assert!(state.rift("jp", false, &rules(), now).is_none());
+    assert!(state.rift("tw", true, &rules(), now).is_none());
+}
+
+#[test]
+fn rift_view_tracks_sources_without_changing_dispatch_or_broadcasting_clock_ticks() {
+    let now = clock(START);
+    let mut state = AbyssState::default();
+    let mut remote = snapshot(START + 20_000);
+    state.merge_snapshot(remote.clone(), now);
+    let view = |s: &AbyssState, at| s.rift("tw", false, &rules(), clock(at)).unwrap();
+    let before = state.clone();
+    let rift = view(&state, START);
+    assert_eq!(state, before);
+    assert_eq!(
+        serde_json::to_value(rift).unwrap(),
+        serde_json::json!({
+            "measured": window(START), "next": window(START + INTERVAL),
+            "state": "open", "openUntil": START + DURATION, "nowMs": START + 20_000,
+        })
+    );
+    assert!(!view(&state, START + 10_000).changed_since(&rift));
+    let mut disabled = rules();
+    disabled.abyss.channels.clear();
+    assert_eq!(
+        state.rift("tw", false, &disabled, now).unwrap().state,
+        RiftState::Unknown
+    );
+    state.apply(Input::Disconnected, now);
+    assert_eq!(view(&state, START).state, RiftState::Unknown);
+    assert_eq!(windows(&state, START).0, Some(window(START)));
+    remote.server_now_ms += 1;
+    state.merge_snapshot(remote.clone(), now);
+    assert_eq!(view(&state, START).state, RiftState::Open);
+    state.observe(
+        signal(Kind::Window, START, START, 20_000),
+        Origin::Live,
+        now,
+    );
+    assert!(view(&state, START).changed_since(&rift));
+    for mode in [Mode::Maintenance, Mode::Unknown] {
+        remote.revision += 1;
+        remote.mode = mode;
+        remote.confirmed = None;
+        remote.next = None;
+        state.merge_snapshot(remote.clone(), now);
+        assert_eq!(view(&state, START).state, RiftState::Open);
+        let mut only_remote = AbyssState::default();
+        only_remote.merge_snapshot(remote.clone(), now);
+        let expected = if mode == Mode::Maintenance {
+            RiftState::Maintenance
+        } else {
+            RiftState::Unknown
+        };
+        assert_eq!(view(&only_remote, START).state, expected);
+    }
+}
+
+#[test]
+fn a_community_clock_behind_the_game_lower_bound_does_not_establish_an_opening() {
+    let mut state = AbyssState::default();
+    let now = clock(START);
+    state.observe(
+        signal(Kind::ClockSample, START, START, 60_000),
+        Origin::Live,
+        now,
+    );
+    state.apply(Input::Reset, now);
+    state.merge_snapshot(snapshot(START), now);
+    let view = state.rift("tw", false, &rules(), now).unwrap();
+    assert_eq!(view.now_ms, START + 60_000);
+    assert_ne!(view.state, RiftState::Open);
+    assert_eq!(view.open_until, None);
+}
+
+#[test]
+fn rift_view_honours_clock_uncertainty_and_never_reopens_a_closed_measurement() {
+    let mut state = AbyssState::default();
+    state.observe(
+        signal(Kind::Window, START, START, 0),
+        Origin::Live,
+        clock(START),
+    );
+    let view = |s: &AbyssState, at| s.rift("tw", false, &rules(), clock(at)).unwrap();
+    let local = view(&state, START + 400_000);
+    assert_eq!(local.open_until, Some(START + 810_000));
+    assert_ne!(view(&state, START + 810_000).state, RiftState::Open);
+    plan_abyss(&mut state, None, &rules(), clock(START + DURATION));
+    let restored = serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap();
+    assert_ne!(view(&restored, START + 100_000).state, RiftState::Open);
+    let expired = view(&restored, START + INTERVAL + DURATION);
+    assert_eq!(expired.state, RiftState::Expired);
+    assert_eq!(expired.next, None);
+}
+
+#[test]
 fn region_alerts_run_before_login_sync_and_after_reset_and_restart() {
     for id in ["", "1"] {
         let mut s = Store::default();

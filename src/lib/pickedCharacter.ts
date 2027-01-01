@@ -1,4 +1,4 @@
-// Pages share the current selection rule, but each page keeps its own pick.
+// The selection rule is the same for page-local and shared picks.
 import { computed, ref, type Ref } from 'vue'
 import type { CharacterProgress } from '@/types'
 
@@ -11,8 +11,10 @@ export function pickedOf<T extends Pick<CharacterProgress, 'id'>>(
 }
 
 /** The picked character's key (`pick`) and the character it finds (`char`). */
-export function usePickedCharacter<T extends Pick<CharacterProgress, 'id'>>(chars: Ref<readonly T[]>) {
-  const pick = ref<string | null>(null)
+export function usePickedCharacter<T extends Pick<CharacterProgress, 'id'>>(
+  chars: Ref<readonly T[]>,
+  pick = ref<string | null>(null),
+) {
   const char = computed(() => pickedOf(chars.value, pick.value))
   return { pick, char }
 }

@@ -1,5 +1,5 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
-import MeterPage from '@/views/MeterPage.vue'
+import DashboardPage from '@/views/DashboardPage.vue'
 import { N } from '@/lib/i18n'
 
 declare module 'vue-router' {
@@ -14,7 +14,8 @@ declare module 'vue-router' {
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
-    { path: '/', name: 'meter', component: MeterPage, meta: { combat: true } },
+    { path: '/', name: 'dashboard', component: DashboardPage, meta: { title: N('nav.dashboard') } },
+    { path: '/meter', name: 'meter', component: () => import('@/views/MeterPage.vue'), meta: { combat: true } },
     {
       path: '/analysis',
       name: 'analysis',

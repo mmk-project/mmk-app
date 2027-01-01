@@ -247,6 +247,12 @@ const zhTW = {
   'common.weekly': '每週',
   'common.weeklyMissionsUnfinished': '每週任務未完成',
 
+  // dashboard
+  'dashboard.slots': '已用槽位',
+  'dashboard.idle': '空閒',
+  'dashboard.ready': '可領取 {count}',
+  'dashboard.noWorkData': '尚無加工資料',
+
   // err
   'err.capture.noNic': '尚未選擇網路卡',
   'err.config.accountUnknown': '還不知道是哪個遊戲帳號，等辨識出帳號後再設定',
@@ -417,6 +423,7 @@ const zhTW = {
   'nav.combatAnalysis': '戰鬥回顧',
   'nav.dailyWeekly': '例行進度',
   'nav.damageMeter': '即時戰況',
+  'nav.dashboard': '儀表板',
   'nav.guildChat': '公會訊息',
   'nav.hideSidebar': '隱藏側欄',
   'nav.hideSidebarHint': '隱藏側欄（點左上角按鈕叫回）',
@@ -517,6 +524,19 @@ const zhTW = {
   'replay.play': '播放',
   'replay.replayPosition': '重播位置',
   'replay.replaySpeed': '重播速度',
+
+  // rift
+  'rift.title': '紫洞',
+  'rift.zone': '台服 UTC+8',
+  'rift.measured': '最近實測',
+  'rift.next': '下次預估',
+  'rift.open': '開放中',
+  'rift.pending': '待確認',
+  'rift.startsIn': '距預估開放',
+  'rift.maintenance': '維護中',
+  'rift.expired': '時段已過期',
+  'rift.unknown': '暫無時段資料',
+  'rift.unsupported': '僅支援台服',
 
   // scan
   'scan.cameraDenied': '無法開啟相機，請允許相機權限或改貼上連結。',

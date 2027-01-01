@@ -89,6 +89,8 @@ export async function open(
     viewer?: boolean
     firstRun?: boolean
     hostSettings?: boolean
+    rift?: 'last' | 'open' | 'forecast' | 'pending' | 'unknown' | 'maintenance' | 'expired'
+    hash?: string
     /** A viewer page older than its host (the fixture's host has a build it was not made from). */
     oldui?: boolean
     /** The game's service the host follows (default tw). */
@@ -112,7 +114,7 @@ export async function open(
     notifyFails?: string[]
   } = {},
 ) {
-  const q = new URLSearchParams({ fixture: (opts.fights ?? [BOSS]).join(',') })
+  const q = new URLSearchParams({ fixture: (opts.fights ?? [BOSS]).join(','), rift: opts.rift ?? 'last' })
   if (opts.live !== undefined) q.set('live', String(opts.live))
   if (opts.speed) q.set('speed', String(opts.speed))
   if (opts.viewer ?? isPhone(page)) q.set('viewer', '')
@@ -145,7 +147,7 @@ export async function open(
         .replace('unidentified=', 'unidentified')
         .replace('warn=', 'warn')
         .replace('drift=', 'drift')
-        .replace('unreadStart=', 'unreadStart'),
+        .replace('unreadStart=', 'unreadStart') + (opts.hash ?? ''),
   )
   // The dev server's first page waits for Vite to bundle the dependencies (and may reload once).
   await page.waitForFunction(() => !!document.querySelector('#app')?.children.length, null, { timeout: 45_000 })
@@ -180,7 +182,7 @@ async function useFont(page: Page, font: Font) {
 
 export async function go(page: Page, hash: string) {
   const destination = hash || '#/'
-  const link = page.locator('a[href="' + destination + '"]')
+  const link = page.locator(':is(nav, [data-testid="drawer"]) a[href="' + destination + '"]')
   if (!(await link.isVisible())) await page.getByTestId('menu').first().click()
   await link.click()
   await expect(page).toHaveURL((url) => url.hash === destination)
@@ -218,6 +220,7 @@ export async function settle(page: Page) {
 }
 
 export async function replay(page: Page, id: number) {
+  await go(page, '#/meter')
   await page.getByTestId('history').click()
   await page.getByTestId('view-' + id).click()
   await expect(page.getByTestId('combat-actor').first()).toBeVisible()
@@ -253,6 +256,6 @@ export async function failCommands(page: Page, commands: string[]) {
 
 export async function stage(page: Page, widget: string, extra = '') {
   await page.route('**/__e2e_icon/**', (route) => route.fulfill({ contentType: 'image/png', body: ICON }))
-  await page.goto('/?fixture=&nativePlacement&overlayOn=' + widget + '&' + extra + '#/overlay/stage')
+  await page.goto('/?fixture=&rift=unknown&nativePlacement&overlayOn=' + widget + '&' + extra + '#/overlay/stage')
   await page.waitForFunction(() => !!Reflect.get(window, '__overlayReady'))
 }

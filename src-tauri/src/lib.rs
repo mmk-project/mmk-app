@@ -1422,10 +1422,18 @@ fn notifications(app: AppHandle, device: Option<String>) -> notify::NotifyList {
     let plan = notice_plan(&app, now, &rules, false)
         .map(|(plan, _)| plan)
         .unwrap_or_default();
-    app.state::<notify::Notifier>()
-        .store
-        .lock()
-        .list(&plan, now, lang)
+    let region = app.state::<App>().region.region;
+    let replaying = replay().is_some();
+    let notifier = app.state::<notify::Notifier>();
+    let store = notifier.store.lock();
+    let mut list = store.list(&plan, now, lang);
+    list.rift = Some(store.abyss.sample(
+        region,
+        replaying,
+        &rules,
+        abyss::Clock::at(notify::unix_now()),
+    ));
+    list
 }
 
 /// A device says what it is: its language setting, its browser's language, and what it does with notices (its own,
@@ -1552,12 +1560,31 @@ fn watch_notices(app: AppHandle, inbox: std::sync::mpsc::Receiver<Vec<abyss::Inp
     std::thread::spawn(move || {
         let notifier = app.state::<notify::Notifier>();
         let st = app.state::<App>();
+        let mut last_rift = None;
         loop {
             let now = (notify::unix_now() * 1000.).floor() / 1000.;
             notifier.expire(now);
             let mut delay = notify::TICK;
             let rules = st.config.lock().notify.clone();
-            if let Some((plan, scope)) = notice_plan(&app, now, &rules, true) {
+            let planned = notice_plan(&app, now, &rules, true);
+            // Changes can arrive without a notice. Send only the small projection,
+            // after releasing the store and before any potentially slow delivery.
+            let replaying = replay().is_some();
+            let sample = notifier.store.lock().abyss.sample(
+                st.region.region,
+                replaying,
+                &rules,
+                abyss::Clock::at(notify::unix_now()),
+            );
+            let rift = sample.schedule;
+            if match (&rift, &last_rift) {
+                (Some(current), Some(prior)) => current.changed_since(prior),
+                _ => rift.is_some() != last_rift.is_some(),
+            } {
+                last_rift = rift;
+                web::emit_rift(&app, sample);
+            }
+            if let Some((plan, scope)) = planned {
                 let quiet = rules.quiet.contains(engine::local_minute(now));
                 notifier.tick_scoped(&plan, &rules, now, quiet, scope);
                 // Recheck eligibility at the earliest scheduled boundary.

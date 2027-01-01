@@ -1,21 +1,18 @@
 <script setup lang="ts">
-import { useDisplayTime } from '@/lib/displayTime'
 import { computed } from 'vue'
 import ActivityHeader from '@/components/ActivityHeader.vue'
 import ProgressOverview from '@/components/ProgressOverview.vue'
+import RiftSchedule from '@/components/RiftSchedule.vue'
 import { lang, t } from '@/lib/i18n'
-import { useProgressNow } from '@/stores/progressNow'
-import { abyssWeek, blackHoles, raidRows, summonBarrier } from '@/lib/records'
+import { dungeonRecords } from '@/lib/records'
 import { iconUrl } from '@/lib/backend'
 import { useNamesStore } from '@/stores/names'
 import { usePrefsStore } from '@/stores/prefs'
-import { usePageCharacter } from '@/lib/activityPage'
+import { useActivityPage } from '@/lib/activityPage'
 
-defineProps<{ phone: boolean }>()
-const { chars, pick, char } = usePageCharacter()
+defineProps<{ phone: boolean; waiting: boolean }>()
+const { chars, pick, char, charNow, now } = useActivityPage()
 const names = useNamesStore()
-
-const now = useDisplayTime()
 
 /** Leave out the missions that need a membership the account lacks: the setting, switched here too. */
 const prefs = usePrefsStore()
@@ -24,34 +21,12 @@ const noMembership = computed({
   set: (v: boolean) => void prefs.setPrefs({ hideMembershipMissions: v }),
 })
 
-/** How the picked character's missions stand now, by the game's rules (worked out by the app). */
-const standing = useProgressNow()
-const charNow = computed(() => standing.of(char.value?.id))
-
 function image(key: string) {
   if (!names.iconsReady) return
   const [kind, name] = key.split('/')
   if (name && (kind === 'field' || kind === 'raid' || kind === 'abyss')) return iconUrl(kind, name)
 }
-const records = computed(() => {
-  const c = char.value
-  const r = c?.records
-  if (!c || !r) return null
-  const n = names.names
-  // Past a reset the character has not been on since: what was done before it does not count.
-  const cn = charNow.value
-  if (!cn) return null
-  const daily = cn.daily.stale
-  const weekly = cn.weekly.stale
-  return {
-    raids: raidRows(r, n, now.value, weekly),
-    abyss: abyssWeek(r, n, now.value, weekly),
-    holes: blackHoles(r, { daily, weekly }),
-    dimensionHoleIcon: n.dimensionHoleIcon,
-    summonCircleIcon: n.summonCircleIcon,
-    summon: summonBarrier(r, n),
-  }
-})
+const records = computed(() => dungeonRecords(char.value?.records, names.names, charNow.value, now.value))
 </script>
 <template>
   <Teleport defer to="#page-header">
@@ -75,6 +50,11 @@ const records = computed(() => {
     v-model:hide="noMembership"
     :image="image"
     :records="records"
-  />
-  <p v-else class="ui-empty">{{ t('common.noMissionData') }}</p>
+  >
+    <template v-if="!waiting" #rift><RiftSchedule compact /></template>
+  </ProgressOverview>
+  <template v-else>
+    <RiftSchedule v-if="!waiting" compact class="p-3" />
+    <p class="ui-empty">{{ t('common.noMissionData') }}</p>
+  </template>
 </template>

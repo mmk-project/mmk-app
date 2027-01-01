@@ -53,6 +53,36 @@ const { createWeb } = await import('@/lib/web')
 const { problems, report, watchProblems } = await import('@/lib/report')
 
 describe('a viewer whose connection comes back', () => {
+  it('withdraws the live rift on disconnect and requests the host list again on reconnect', async () => {
+    const web = await createWeb()
+    const updates: unknown[] = []
+    await web.listen('rift', (value) => updates.push(value))
+    await web.listen('notices', () => updates.push('reload'))
+    const source = FakeSource.last
+    const sample = {
+      seq: 1,
+      schedule: {
+        state: 'open',
+        nowMs: 1_000_000,
+        openUntil: 1_900_000,
+        measured: { startsAt: 1_000_000, expiresAt: 1_900_000 },
+        next: null,
+      },
+    }
+    source.emit('rift', sample)
+    source.emit('error')
+    expect(updates).toEqual([sample, null])
+    answers.notifications = { items: [], upcoming: [], rift: sample }
+    try {
+      const list = await web.invoke<{ rift?: unknown }>('notifications')
+      expect(list.rift).toBeUndefined()
+    } finally {
+      delete answers.notifications
+    }
+    source.emit('open')
+    await vi.waitFor(() => expect(updates).toEqual([sample, null, 'reload']))
+  })
+
   it('revokes authority on disconnect and keeps newer status while the old reply is pending', async () => {
     const web = await createWeb()
     const states: unknown[] = []

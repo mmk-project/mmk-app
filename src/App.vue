@@ -8,6 +8,7 @@ import CommandActions from '@/components/CommandActions.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import HistorySelection from '@/components/HistorySelection.vue'
 import ReplayTransport from '@/components/ReplayTransport.vue'
+import RiftSchedule from '@/components/RiftSchedule.vue'
 import SettingsConnection from '@/components/SettingsConnection.vue'
 import SettingsDialog from '@/components/SettingsDialog.vue'
 import LinkDialog from '@/components/LinkDialog.vue'
@@ -311,6 +312,7 @@ async function saveWidgets(change: WidgetChange) {
 const pages = computed(
   () =>
     [
+      { name: 'dashboard', icon: 'grid', title: t('nav.dashboard'), tool: false },
       { name: 'meter', icon: 'meter', title: t('nav.damageMeter'), tool: false },
       { name: 'analysis', icon: 'analysis', title: t('nav.combatAnalysis'), tool: false },
       { name: 'items', icon: 'bag', title: t('nav.bagStorage'), tool: false },
@@ -427,7 +429,11 @@ onMounted(async () => {
         <div class="h-full min-h-0 flex flex-col relative">
           <main class="flex-1 min-h-0 overflow-auto" :inert="waiting">
             <RouterView v-slot="{ Component }">
-              <component :is="Component" :key="route.name === 'guild-chat' ? account.generation : undefined" v-bind="(route.name === 'quests' || route.name === 'progress' || route.name === 'altering') ? { phone } : {}" />
+              <component
+                :is="Component"
+                :key="route.name === 'guild-chat' ? account.generation : undefined"
+                v-bind="route.name === 'progress' ? { phone, waiting } : route.name === 'quests' || route.name === 'altering' ? { phone } : {}"
+              />
             </RouterView>
           </main>
           <div
@@ -440,11 +446,13 @@ onMounted(async () => {
             place-items-center
             p-4
             class="bg-black/60"
-            role="status"
           >
-            <div class="ui-panel px-5 py-4 text-center">
-              <p text-accent font-semibold>{{ t('common.waitingUpdate') }}</p>
-              <p mt-2 text-sm text-muted>{{ t('common.waitingUpdateHint') }}</p>
+            <div class="ui-panel px-5 py-4" :class="{ 'w-full max-w-96': route.name === 'progress' }">
+              <div role="status" class="text-center">
+                <p text-accent font-semibold>{{ t('common.waitingUpdate') }}</p>
+                <p mt-2 text-sm text-muted>{{ t('common.waitingUpdateHint') }}</p>
+              </div>
+              <RiftSchedule v-if="route.name === 'progress'" compact class="mt-3 border-t border-line-strong pt-3" />
             </div>
           </div>
           <p v-if="route.meta.combat && meter.replay?.error" class="px-3 py-1 text-bad" role="alert">

@@ -18,6 +18,7 @@ import type {
   Notification,
   Prefs,
   Progress,
+  RiftSample,
   Status,
 } from '@/types'
 import { report, watchProblems } from '@/lib/report'
@@ -120,11 +121,13 @@ export async function connect() {
       chat.missed++
       notify.items = []
       notify.upcoming = []
+      notify.updateRift(null)
       void notify.load()
     }),
     // A notice, in this device's language; the list again after a reconnect (lib/web.ts).
     listen<Notification>('notify', (n) => notify.hear(n)),
     listen('notices', () => notify.load()),
+    listen<RiftSample | null>('rift', notify.updateRift),
     // Changed outside the settings page (`MMK.exe --web on|off`).
     listen('config', async () => {
       const current = ++roleVersion

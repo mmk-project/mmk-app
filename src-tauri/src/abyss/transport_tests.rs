@@ -418,6 +418,30 @@ async fn withdrawing_and_reopening_discards_a_handshake_that_just_finished() {
 }
 
 #[tokio::test]
+async fn a_dropped_stream_marks_the_last_snapshot_offline_before_retrying() {
+    let (tx, rx) = mpsc::channel();
+    let (sub, prefs) = Subscription::new(tx);
+    sub.enable(true);
+    let reader = tokio::spawn(Subscription::run(
+        "tw",
+        prefs,
+        sub.inbox.clone(),
+        || async {
+            let text = snapshot(Clock::at(crate::notify::unix_now()).ms).to_string();
+            Some(stream::iter([Ok(Message::text(text))]))
+        },
+    ));
+    tokio::task::yield_now().await;
+    assert!(matches!(
+        &rx.try_recv().unwrap()[..],
+        [Input::Snapshot(Some(_))]
+    ));
+    assert!(matches!(&rx.try_recv().unwrap()[..], [Input::Disconnected]));
+    drop(sub);
+    reader.await.unwrap();
+}
+
+#[tokio::test]
 async fn no_subscription_for_a_different_region() {
     let (tx, _) = mpsc::channel();
     let (sub, prefs) = Subscription::new(tx);

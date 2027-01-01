@@ -6,7 +6,7 @@ import { useElementSize } from '@vueuse/core'
 import { TabsRoot, TabsContent } from 'reka-ui'
 import QuestFilter from './QuestFilter.vue'
 import type { ArbeitBoard } from '@/types'
-import type { QuestSection, QuestRow } from '@/lib/quests'
+import { activeGroups, type QuestSection, type QuestRow } from '@/lib/quests'
 import { text, TABLES, type Lang } from '@/lib/localeText'
 import QuestEntry from './QuestEntry.vue'
 
@@ -49,7 +49,7 @@ const panes = computed(() => {
   )[props.locale]
   return (['quest', 'job'] as const).map((kind) => {
     const job = kind === 'job'
-    const groups = (job ? props.jobs : props.quests)?.filter((group) => group.key !== 'done')
+    const groups = activeGroups(job ? props.jobs : props.quests)
     const rows = groups?.flatMap((group) => group.rows)
     const matches = ({ source }: QuestRow, key: string) =>
       'difficulty' in source

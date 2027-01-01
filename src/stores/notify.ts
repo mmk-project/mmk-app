@@ -1,12 +1,12 @@
 // The notices: those sent and those to come (in this device's language, as the host puts them), the ones popped up
 // now, and what this device does with them (its own: lib/notify.ts).
 import { defineStore } from 'pinia'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { api, readOnly } from '@/lib/backend'
-import { lang, langPref } from '@/lib/i18n'
+import { gameRegion, lang, langPref } from '@/lib/i18n'
 import { browserTag, DEFAULT_PREFS, deviceId, popsUp, unreadCount, withNotice } from '@/lib/notify'
 import { usePersisted } from '@/lib/persisted'
-import type { DevicePrefs, Notification } from '@/types'
+import type { DevicePrefs, Notification, RiftSample, RiftSchedule } from '@/types'
 import { report } from '@/lib/report'
 
 /** How long a pop-up stays (ms), and how many show at once. */
@@ -22,6 +22,62 @@ export const useNotifyStore = defineStore('notify', () => {
   const seen = usePersisted<number>('mmk.notify.seen', 0)
   const prefs = usePersisted<DevicePrefs>('mmk.notify.prefs', DEFAULT_PREFS)
   const unread = computed(() => unreadCount(items.value, seen.value))
+
+  const sample = shallowRef<{ data: RiftSchedule; received: number; mono: number } | null>(null)
+  let epoch = 0
+  let sequence = -1
+  const clock = () => ({ received: Date.now(), mono: performance.now() })
+  function updateRift(frame: RiftSample | null, at = clock()) {
+    if (!frame) {
+      // A reconnect may be to a new host with a new sequence.
+      epoch++
+      sequence = -1
+      sample.value = null
+      return
+    }
+    if (frame.seq <= sequence) return
+    sequence = frame.seq
+    const data = frame.schedule
+    if (!data) {
+      sample.value = null
+      return
+    }
+    // A newer sample can spend time in transit. Do not restart the same
+    // window's clock when a delayed source change reaches this viewer.
+    const previous = sample.value
+    const same =
+      previous &&
+      [data.measured, data.next].some(
+        (window) =>
+          window &&
+          (window.startsAt === previous.data.measured?.startsAt || window.startsAt === previous.data.next?.startsAt),
+      )
+    const floor = same
+      ? previous.data.nowMs + Math.floor(Math.max(0, at.mono - previous.mono, at.received - previous.received))
+      : 0
+    sample.value = { data: { ...data, nowMs: Math.max(data.nowMs, floor) }, ...at }
+  }
+  watch(
+    gameRegion,
+    (region) => {
+      if (region === 'jp') updateRift(null)
+    },
+    { flush: 'sync' },
+  )
+
+  /** Share the page's display clock (Unix seconds). Only the host can confirm an opening. */
+  function riftAt(seconds: number): RiftSchedule | null {
+    if (!sample.value || gameRegion.value === 'jp') return null
+    const { data, received, mono } = sample.value
+    // Count through sleep or a wall-clock rollback, regardless of this device's clock offset.
+    const elapsed = Math.max(seconds * 1000 - received, performance.now() - mono, 0)
+    const nowMs = data.nowMs + Math.floor(elapsed)
+    const next = data.next && nowMs < data.next.expiresAt ? data.next : null
+    const open = data.state === 'open' && data.measured && data.openUntil && nowMs < data.openUntil
+    let state = data.state
+    if (!open && (state === 'open' || state === 'forecast')) state = next ? 'forecast' : 'expired'
+    return { ...data, nowMs, next, state, openUntil: open ? data.openUntil : null }
+  }
 
   // Refresh the displayed time immediately on opening or hearing a notice, then again when the list arrives.
   const asOf = ref(Date.now() / 1000)
@@ -42,9 +98,16 @@ export const useNotifyStore = defineStore('notify', () => {
   async function load() {
     asOf.value = Date.now() / 1000
     const current = ++request
+    const connection = epoch
+    const before = sequence
+    // Count the round trip conservatively. A delayed list must not extend an opening.
+    const sent = clock()
     try {
       const l = await api.notifications(deviceId())
+      // The host may process concurrent requests in a different order.
+      if (connection === epoch && l.rift) updateRift(l.rift, sent)
       if (current !== request) return
+      if (!l.rift && connection === epoch && before === sequence) updateRift(null)
       asOf.value = Date.now() / 1000
       items.value = l.items.filter((n) => n.at > asOf.value - DAY)
       upcoming.value = l.upcoming
@@ -53,6 +116,7 @@ export const useNotifyStore = defineStore('notify', () => {
       if (top < seen.value) seen.value = top
     } catch (e) {
       // Asked again on the next reconnect.
+      if (current === request && connection === epoch && before === sequence) sample.value = null
       report('notifications')(e)
     }
   }
@@ -107,5 +171,20 @@ export const useNotifyStore = defineStore('notify', () => {
     })
   }
 
-  return { items, upcoming, asOf, toasts, seen, prefs, unread, load, hear, dismiss, markRead, start }
+  return {
+    items,
+    upcoming,
+    asOf,
+    toasts,
+    seen,
+    prefs,
+    unread,
+    riftAt,
+    updateRift,
+    load,
+    hear,
+    dismiss,
+    markRead,
+    start,
+  }
 })

@@ -8,9 +8,10 @@ import { sampleCatalog, withStock } from './inventory'
 // &hostSettings        the viewer has the admin key (changes the host's settings)
 // &oldui               the viewer's page is of an older build than its host
 // &captures            as if recordings were left in their folder
+// &rift=open           or forecast, pending, maintenance, expired, unknown, last (sample data only)
 // With no ?fixture (the dev server opened as it is): a few saved fights and a live one (DEFAULT).
 import { queryChat, sampleChat, sampleGuilds } from '@/dev/chat'
-import { deviceLang, sampleNotices, TRY_WORDS } from '@/dev/notify'
+import { deviceLang, sampleNotices, sampleRift, TRY_WORDS } from '@/dev/notify'
 import {
   RULES_AT,
   SAMPLE_BARTER_SHOPS,
@@ -94,9 +95,10 @@ export async function createFixture(source?: {
   params: URLSearchParams
   get: <T>(file: string) => Promise<T>
 }): Promise<Backend> {
+  const params = source?.params ?? new URLSearchParams(location.search)
   // Real progress and names copied from an install (src/dev/local/, never committed), for previews; else the samples.
   const imports = import.meta.glob<{ default: unknown }>('./local/*.json')
-  const local: Record<string, { default: unknown }> = source ? {} : Object.fromEntries(
+  const local: Record<string, { default: unknown }> = source || params.has('rift') ? {} : Object.fromEntries(
     await Promise.all(Object.entries(imports).map(async ([path, load]) => [path, await load()])),
   )
   // Real guild chat (src/dev/local/chat.json: `{ guilds, lines }`, as the two answers of the backend): shown in place of the samples.
@@ -126,7 +128,6 @@ export async function createFixture(source?: {
     '3': sampleChat(40, Date.UTC(2026, 11, 8, 11, 0)),
     '0': sampleChat(12, Date.UTC(2026, 11, 3, 12, 0)),
   }
-  const params = source?.params ?? new URLSearchParams(location.search)
   if (!params.has('fixture')) for (const [k, v] of Object.entries(DEFAULT)) if (!params.has(k)) params.set(k, v)
   const base = '/tests/e2e/fixtures/'
   const get = source?.get ?? (<T>(file: string) =>
@@ -302,6 +303,8 @@ export async function createFixture(source?: {
     return reply
   }
   let editing: NativePlacement | undefined
+  const riftAnchor = Date.now()
+  let riftSeq = 0
   const commands: Partial<Record<Command, (args: Record<string, unknown>) => unknown>> = {
     get_config: () => config,
     web_role: () => params.has('hostSettings'),
@@ -560,7 +563,9 @@ export async function createFixture(source?: {
     notifications: ({ device }) => {
       const d = devices.get(String(device))
       const l = sampleNotices(deviceLang(d?.lang, d?.browser ?? ''), Date.now() / 1000)
-      return { ...l, items: [...sent, ...l.items] }
+      const schedule = params.get('region') === 'jp' ? null : sampleRift(params.get('rift'), riftAnchor)
+      const rift = { seq: ++riftSeq, schedule }
+      return { ...l, items: [...sent, ...l.items], rift }
     },
     notify_device: ({ id, lang, browser }) => {
       devices.set(String(id), { lang: lang as Language, browser: String(browser ?? '') })

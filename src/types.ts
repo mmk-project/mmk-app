@@ -1270,10 +1270,32 @@ export type Notification = {
   failed: Array<Channel>
 }
 
+export type RiftWindow = { startsAt: number; expiresAt: number }
+
+/**
+ * TW purple rift. All times are Unix milliseconds on the host's corrected clock.
+ */
+export type RiftSchedule = {
+  nowMs: number
+  measured: RiftWindow | null
+  next: RiftWindow | null
+  state: 'open' | 'forecast' | 'expired' | 'maintenance' | 'unknown'
+  /**
+   * Stop showing an opening by this time even without another host event.
+   */
+  openUntil: number | null
+}
+
+/**
+ * A list read and a live event may arrive out of order. A withdrawal
+ * carries the same host-local sequence even when there is no schedule.
+ */
+export type RiftSample = { seq: number; schedule: RiftSchedule | null }
+
 /**
  * The notices sent, newest first, and those to come, soonest first.
  */
-export type NotifyList = { items: Array<Notification>; upcoming: Array<Notification> }
+export type NotifyList = { items: Array<Notification>; upcoming: Array<Notification>; rift?: RiftSample }
 
 /**
  * What a device does with notices: its own, never the host's (`notify_device`).

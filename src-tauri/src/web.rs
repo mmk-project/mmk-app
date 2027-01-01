@@ -19,6 +19,7 @@
 //! those without one now); the others carry the end of their timelines.
 
 use crate::App;
+use crate::abyss::{Clock, RiftSample};
 use crate::msg::Msg;
 use crate::tracker::MeterDisplay;
 use axum::Extension;
@@ -53,6 +54,9 @@ pub const MAIN_WINDOW: &str = "main";
 /// UI events for web clients, and the server's state.
 pub struct Hub {
     tx: broadcast::Sender<Arc<(String, String)>>,
+    // Only the latest rift status matters. A burst of meter frames must
+    // never evict a withdrawal from the viewer's stream.
+    rift: watch::Sender<Option<RiftSample>>,
     key: Mutex<String>,
     /// The admin key; empty while admin mode is off.
     admin_key: Mutex<String>,
@@ -81,6 +85,7 @@ impl Hub {
     pub fn new() -> Self {
         Self {
             tx: broadcast::channel(64).0,
+            rift: watch::channel(None).0,
             key: Mutex::new(String::new()),
             admin_key: Mutex::new(String::new()),
             generation: watch::channel(0).0,
@@ -198,6 +203,20 @@ pub fn emit<R: Runtime, S: Serialize + Clone>(app: &AppHandle<R>, name: &str, pa
         let _ = hub.tx.send(Arc::new((name.to_string(), json)));
     }
     let _ = app.emit_to(MAIN_WINDOW, name, payload);
+}
+
+pub fn emit_rift<R: Runtime>(app: &AppHandle<R>, sample: RiftSample) {
+    if let Some(hub) = app.try_state::<Hub>() {
+        hub.rift.send_replace(Some(sample));
+    }
+    let _ = app.emit_to(MAIN_WINDOW, "rift", sample);
+}
+
+async fn rift_update(rx: &mut watch::Receiver<Option<RiftSample>>) -> Option<String> {
+    rx.changed().await.ok()?;
+    let sample = (*rx.borrow_and_update())?;
+    let current = sample.at_delivery(Clock::at(crate::notify::unix_now()));
+    serde_json::to_string(&current).ok()
 }
 
 /// The event notices go out as: each web client gets them in its own language (`events`), the window in the app's.
@@ -1077,16 +1096,27 @@ async fn events(
     }
     let hub = app.state::<Hub>();
     let rx = hub.tx.subscribe();
+    let mut rift = hub.rift.subscribe();
+    // Cover the race between the initial list and the stream becoming ready.
+    if rift.borrow().is_some() {
+        rift.mark_changed();
+    }
     let mut gen_rx = hub.generation.subscribe();
     gen_rx.mark_unchanged();
     // The device (the id it keeps for itself, `d=`): notices go to it in its language.
     let device = q.get("d").cloned();
     let who = (app.clone(), device);
     let stream = futures_util::stream::unfold(
-        (rx, gen_rx, Following::new(), who),
-        |(mut rx, mut gen_rx, f, who)| async move {
+        (rx, rift, gen_rx, Following::new(), who),
+        |(mut rx, mut rift, mut gen_rx, f, who)| async move {
             loop {
                 tokio::select! {
+                    biased;
+                    _ = gen_rx.changed() => return None,
+                    update = rift_update(&mut rift) => {
+                        let ev = Event::default().event("rift").data(update?);
+                        return Some((Ok::<_, Infallible>(ev), (rx, rift, gen_rx, f, who)));
+                    },
                     m = rx.recv() => match m {
                         Ok(m) => {
                             let ev = if m.0 == NOTICE {
@@ -1094,13 +1124,12 @@ async fn events(
                             } else {
                                 Event::default().event(&m.0).data(&m.1)
                             };
-                            return Some((Ok::<_, Infallible>(ev), (rx, gen_rx, f, who)));
+                            return Some((Ok::<_, Infallible>(ev), (rx, rift, gen_rx, f, who)));
                         }
                         // Too slow: skip to the newest events.
                         Err(broadcast::error::RecvError::Lagged(_)) => continue,
                         Err(broadcast::error::RecvError::Closed) => return None,
                     },
-                    _ = gen_rx.changed() => return None,
                 }
             }
         },
@@ -1236,6 +1265,54 @@ async fn asset(AxState(app): AxState<AppHandle>, uri: Uri) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_rift_revocation_survives_a_lagged_event_stream() {
+        use crate::abyss::AbyssState;
+        let app = tauri::test::mock_app();
+        app.manage(Hub::new());
+        let hub = app.state::<Hub>();
+        let mut events = hub.tx.subscribe();
+        let mut rift = hub.rift.subscribe();
+        let now = Clock::at(1_800_000_000.);
+        let mut state = AbyssState::default();
+        let snapshot = serde_json::from_value(serde_json::json!({
+            "schemaVersion":1,"region":"TW","revision":1,"serverNowMs":1_800_000_000_000i64,
+            "mode":"ready","confirmed":{"startsAt":1_800_000_000_000i64,"expiresAt":1_800_000_900_000i64},
+            "next":null,"source":"mmk","sourceUpdatedAt":1_800_000_000_000i64
+        })).unwrap();
+        assert!(state.merge_snapshot(snapshot, now));
+        let rules = crate::notify::NotifyConfig::default();
+        let before = state.sample("tw", false, &rules, now);
+        let delayed = before
+            .at_delivery(Clock::at(1_800_000_003.))
+            .schedule
+            .unwrap();
+        assert_eq!(delayed.state, crate::abyss::RiftState::Open);
+        assert_eq!(delayed.now_ms, 1_800_000_003_000);
+        let revoked = state.sample("tw", true, &rules, now);
+        emit_rift(app.handle(), before);
+        emit_rift(app.handle(), revoked);
+        for n in 0..100 {
+            emit(app.handle(), "status", n);
+        }
+        assert!(matches!(
+            events.try_recv(),
+            Err(broadcast::error::TryRecvError::Lagged(_))
+        ));
+        assert!(rift.has_changed().unwrap());
+        let latest: serde_json::Value =
+            serde_json::from_str(&rift_update(&mut rift).await.unwrap()).unwrap();
+        assert_eq!(
+            latest,
+            serde_json::json!({"seq":revoked.seq,"schedule":null})
+        );
+        assert!(revoked.seq > before.seq);
+        assert!(!rift.has_changed().unwrap());
+        while let Ok(event) = events.try_recv() {
+            assert_eq!(event.0, "status");
+        }
+    }
+
     #[test]
     fn fetches_a_certificate_when_the_name_changes() {
         let h = Duration::from_secs(3600);

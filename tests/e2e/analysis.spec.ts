@@ -85,6 +85,7 @@ test('replay speed, clock and pause stay synchronized through analysis and back 
 
 test('history selection, deletion cancellation and confirmed removal respect viewer permissions', async ({ page }) => {
   await open(page, { fights: [BOSS, CALC] })
+  await go(page, '#/meter')
   const by = (s: string) => page.getByTestId(s)
   await by('history').click()
   await expect(by('view-102')).toBeVisible()

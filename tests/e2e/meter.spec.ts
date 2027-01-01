@@ -69,7 +69,7 @@ test('resizing the live split and selecting personal stats leave the current act
 
 test('live damage and team totals follow the received frame before the next event', async ({ page }) => {
   const first = fixture(BOSS2).frames[0]!.view
-  await open(page, { live: BOSS2, speed: 0.05 })
+  await open(page, { live: BOSS2, speed: 0.05, hash: '#/meter' })
   await expect(page.getByTestId('combat-actor').first().getByTestId('damage')).toHaveAttribute(
     'title',
     first.actors[0]!.total.toLocaleString('en-US'),
@@ -80,13 +80,14 @@ test('live damage and team totals follow the received frame before the next even
 })
 
 test('target stays hidden until combat, then shows health and independent effects', async ({ page }) => {
-  await open(page, { fights: [DUNGEON] })
+  await open(page, { fights: [DUNGEON], hash: '#/meter' })
   const card = page.getByTestId('current-target')
   await expect(card).toHaveCount(0)
   const view = fixture(DUNGEON).frames.at(-1)!.view
   const effects = ['101', '102'].map((instance) => ({ instance, key: 12, timer: null }))
   const target = { id: 9, instance: '1', name: 'Training target', current: '60', maximum: '100', effects }
-  await emit(page, 'meter', { ...view, id: 101, hits: 0, total: 0, actors: [], target })
+  // The idle frame precedes the hits in this fight. A larger ID would discard them as an older fight.
+  await emit(page, 'meter', { ...view, hits: 0, total: 0, actors: [], target })
   await expect(card).toHaveCount(0)
   await emit(page, 'meter', {
     ...view,

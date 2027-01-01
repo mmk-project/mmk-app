@@ -1,7 +1,22 @@
 // Notices the stand-in backend (src/dev/fixture.ts) answers with, in the language the device said, as the app's
 // (src-tauri/src/notify.rs) put them in words. Made up: names and items are the samples'.
 import { TABLES } from '@/lib/localeText'
-import type { Language, Notification, NoticeKind } from '@/types'
+import type { Language, Notification, NoticeKind, RiftSchedule } from '@/types'
+
+/** Anchor the sample once so opening the bell never restarts a countdown. */
+export function sampleRift(mode: string | null, anchor: number): RiftSchedule {
+  const windowAt = (startsAt: number) => ({ startsAt, expiresAt: startsAt + 900_000 })
+  const empty = { measured: null, next: null, openUntil: null, nowMs: Date.now() }
+  if (mode === 'unknown' || mode === 'maintenance') return { ...empty, state: mode }
+  if (mode === 'forecast' || mode === 'pending')
+    return { ...empty, state: 'forecast', next: windowAt(anchor + (mode === 'pending' ? -60_000 : 3_600_000)) }
+  if (mode === 'expired') return { ...empty, measured: windowAt(anchor - 150_000_000), state: 'expired' }
+  const measured = windowAt(anchor - (mode === 'open' ? 120_000 : 7_200_000))
+  const next = windowAt(measured.startsAt + 130_500_000)
+  return mode === 'open'
+    ? { ...empty, state: 'open', measured, next, openUntil: measured.expiresAt }
+    : { ...empty, state: 'forecast', measured, next }
+}
 
 type Lang = 'zh-TW' | 'ja' | 'en'
 type Words = Record<NoticeKind | 'soon', (who: string) => [string, string]>

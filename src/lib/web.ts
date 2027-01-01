@@ -69,6 +69,7 @@ export async function createWeb(): Promise<Backend> {
     s.addEventListener('error', () => {
       if (s !== source) return
       ++connection
+      fire('rift', null)
       fire('web-role', false)
       lost = true
       show('changed')
@@ -149,6 +150,7 @@ export async function createWeb(): Promise<Backend> {
     if (requestedKey !== key) throw new KeyRejected(t('viewer.wrongKey'))
     if (r.status === 401 || r.status === 403) fire('web-role', false)
     if (r.status === 401) {
+      fire('rift', null)
       failed(order, 'auth')
       throw new KeyRejected(t('viewer.wrongKey'))
     }
@@ -164,6 +166,8 @@ export async function createWeb(): Promise<Backend> {
       lastSuccess = order
       if (order > lastFailure) show(null)
     }
+    // A list fetched while the event stream is down cannot restore live status.
+    if (lost && cmd === 'notifications') return { ...data, rift: undefined } as T
     return data as T
   }
 
@@ -256,6 +260,7 @@ export async function createWeb(): Promise<Backend> {
           show(null)
           source?.close()
           source = null
+          fire('rift', null)
           fire('web-role', admin)
           lost = true
           events()
