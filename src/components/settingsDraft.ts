@@ -12,6 +12,7 @@ export const deliveries = [
   { key: 'channels4', lead: null, name: 'common.barterRestock', icon: 'shop' },
   { key: 'channels5', lead: 'lead5', name: 'common.questEndingSoon', icon: 'list' },
   { key: 'channels6', lead: null, name: 'notice.summonCircle.title', icon: 'bell' },
+  { key: 'channels7', lead: 'lead7', name: 'notice.abyss.title', icon: 'bell' },
 ] as const
 
 // Keep a stable primitive per rule in the settings batch. One bit per channel, in display order.
@@ -35,6 +36,7 @@ export const bounds = {
   lead2: advance,
   lead3: advance,
   lead5: advance,
+  lead7: [0, 60, 'notify'],
   webPort: [1024, 65535, 'web'],
   age: [1, 365, 'dev'],
   count: [1, 10000, 'dev'],
@@ -47,6 +49,9 @@ const server = [
   'summonCharacters',
   'summonFirstHour',
   'summonLastHour',
+  'abyssCharacters',
+  'abyssFirstMinute',
+  'abyssLastMinute',
   'quiet',
   'from',
   'to',
@@ -63,6 +68,8 @@ const server = [
   'updateRate',
 ] as const
 const local = [
+  'abyssSubscribe',
+  'abyssShare',
   'nic',
   'web',
   'webPort',
@@ -90,6 +97,7 @@ const viewer = [
   'barter',
   'quest',
   'summonCircle',
+  'abyss',
   'push',
   'ask',
   'link',
@@ -128,11 +136,15 @@ export function createDraft(target: Target, source: Settings) {
   const errors = reactive<Partial<Record<Numeric, Problem>>>({})
   const keys: readonly Key[] = allowed[target]
   // A partially edited range survives tab switches but never replaces the last valid pair.
-  const range = reactive<{ partial?: { start?: string; end?: string } }>({})
+  type Range = { partial?: { start?: string; end?: string } }
+  const range = reactive<Range>({})
+  const abyssRange = reactive<Range>({})
   function enabled(key: Key) {
     if (!keys.includes(key)) return false
     if (key === 'summonCharacters' || key === 'summonFirstHour' || key === 'summonLastHour')
       return !!value.notice && !!value.channels6
+    if (key === 'abyssCharacters' || key === 'abyssFirstMinute' || key === 'abyssLastMinute')
+      return !!value.notice && !!value.channels7
     if (key === 'quiet' || deliveries.some((r) => r.key === key)) return !!value.notice
     if (key === 'from' || key === 'to') return !!value.notice && !!value.quiet
     const rule = deliveries.find((r) => r.lead === key)
@@ -140,23 +152,28 @@ export function createDraft(target: Target, source: Settings) {
     if (key === 'limit') return !!value.save
     if (key === 'count' || key === 'age') return !!value.save && value.limit === key
     if (key === 'webPort' || key === 'tailscale' || key === 'admin') return !!value.web
-    if (['each', 'all', 'daily', 'weekly', 'barter', 'quest', 'summonCircle'].includes(key)) return !!value.pops
+    if (['each', 'all', 'daily', 'weekly', 'barter', 'quest', 'summonCircle', 'abyss'].includes(key))
+      return !!value.pops
     return true
   }
-  function editTime(start?: string, end?: string) {
-    if (!enabled('from')) return
+  function editTime(start?: string, end?: string, kind: 'quiet' | 'abyss' = 'quiet') {
+    const from = kind === 'quiet' ? 'from' : 'abyssFirstMinute'
+    const to = kind === 'quiet' ? 'to' : 'abyssLastMinute'
+    const current = kind === 'quiet' ? range : abyssRange
+    if (!enabled(from)) return
     if (!start || !end) {
-      range.partial = { start, end }
+      current.partial = { start, end }
       return
     }
-    delete range.partial
-    value.from = start
-    value.to = end
+    delete current.partial
+    value[from] = start
+    value[to] = end
   }
   function set(key: Exclude<Key, Numeric | 'from' | 'to'>, next: string | boolean | number) {
     if (!enabled(key)) return
     value[key] = next
     if (!enabled('from')) delete range.partial
+    if (!enabled('abyssFirstMinute')) delete abyssRange.partial
     for (const k of numbers)
       if (!enabled(k)) {
         delete raw[k]
@@ -179,13 +196,17 @@ export function createDraft(target: Target, source: Settings) {
     if (!issue(key, next)) value[key] = Number(next)
     if (errors[key]) check(key)
   }
-  function validate() {
+  function validate(): Numeric | 'quietTime' | 'abyssTime' | undefined {
     for (const k of numbers) if (enabled(k)) check(k)
-    return numbers.find((k) => errors[k]) ?? (range.partial ? ('quietTime' as const) : undefined)
+    return (
+      numbers.find((k) => errors[k]) ?? (range.partial ? 'quietTime' : abyssRange.partial ? 'abyssTime' : undefined)
+    )
   }
   function changed(key: Key) {
     if (range.partial && key === 'from' && !range.partial.start) return true
     if (range.partial && key === 'to' && !range.partial.end) return true
+    if (abyssRange.partial && key === 'abyssFirstMinute' && !abyssRange.partial.start) return true
+    if (abyssRange.partial && key === 'abyssLastMinute' && !abyssRange.partial.end) return true
     if (key in bounds) {
       const field = key as Numeric
       if (raw[field] !== undefined && issue(field, raw[field])) return true
@@ -214,6 +235,7 @@ export function createDraft(target: Target, source: Settings) {
     errors,
     enabled,
     range,
+    abyssRange,
     editTime,
     input,
     set,
@@ -242,7 +264,7 @@ export function createDraft(target: Target, source: Settings) {
 }
 export type Draft = ReturnType<typeof createDraft>
 
-const rules = ['altering', 'alteringAll', 'daily', 'weekly', 'barter', 'quest', 'summonCircle'] as const
+const rules = ['altering', 'alteringAll', 'daily', 'weekly', 'barter', 'quest', 'summonCircle', 'abyss'] as const
 export const destinations: Channel[] = ['app', 'remote', 'native', 'push', 'overlay']
 const time = (minutes: number) =>
   [Math.floor(minutes / 60), minutes % 60].map((n) => String(n).padStart(2, '0')).join(':')
@@ -253,6 +275,8 @@ const minutes = (input: Settings[Key]) => {
 }
 
 const fields = {
+  abyssSubscribe: 'abyssSubscribe',
+  abyssShare: 'abyssShare',
   language: 'language',
   tray: 'startInTray',
   region: 'region',
@@ -300,6 +324,9 @@ export function settingsValues(c: Config, p: Prefs): Settings {
     summonCharacters: [...n.summonCharacters].sort().join(','),
     summonFirstHour: n.summonFirstHour,
     summonLastHour: n.summonLastHour,
+    abyssCharacters: [...n.abyssCharacters].sort().join(','),
+    abyssFirstMinute: time(n.abyssFirstMinute),
+    abyssLastMinute: time(n.abyssLastMinute),
     quiet: n.quiet.on,
     from: time(n.quiet.from),
     to: time(n.quiet.to),
@@ -313,6 +340,7 @@ export function settingsValues(c: Config, p: Prefs): Settings {
     barter: false,
     quest: false,
     summonCircle: false,
+    abyss: false,
     push: false,
     ask: false,
     link: '',
@@ -357,6 +385,9 @@ export function configPatch(v: Partial<Settings>, devices: DeviceInfo[]): Partia
   if (v.summonCharacters !== undefined) n.summonCharacters = String(v.summonCharacters).split(',').filter(Boolean)
   if (v.summonFirstHour !== undefined) n.summonFirstHour = v.summonFirstHour
   if (v.summonLastHour !== undefined) n.summonLastHour = v.summonLastHour
+  if (v.abyssCharacters !== undefined) n.abyssCharacters = String(v.abyssCharacters).split(',').filter(Boolean)
+  if (v.abyssFirstMinute !== undefined) n.abyssFirstMinute = minutes(v.abyssFirstMinute)
+  if (v.abyssLastMinute !== undefined) n.abyssLastMinute = minutes(v.abyssLastMinute)
   const quiet: Record<string, unknown> = {}
   if (v.quiet !== undefined) quiet.on = v.quiet
   if (v.from !== undefined) quiet.from = minutes(v.from)

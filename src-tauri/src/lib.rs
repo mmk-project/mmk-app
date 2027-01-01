@@ -1,3 +1,4 @@
+mod abyss;
 mod character;
 mod chat;
 mod commands;
@@ -165,6 +166,17 @@ impl App {
 
 fn save_config(app: &App) -> Result<(), Msg> {
     app.config.save()
+}
+
+fn open_settings(
+    dir: &std::path::Path,
+    config: &config::KeptFile<Config>,
+) -> [config::OperationLog; 2] {
+    let mut logs = ["local", "host"]
+        .map(|scope| config::OperationLog::open(dir.join(format!("settings-{scope}.json"))));
+    // Only the desktop may have changed either permission.
+    logs[0].recover_consent(config);
+    logs
 }
 
 #[derive(Serialize)]
@@ -349,6 +361,7 @@ async fn change_config(
             remote.as_ref(),
             live,
             |config, retention| {
+                abyss::transport::Host::configure(&app, config);
                 let work = if retention {
                     state.engine.apply(config, &state.default_captures_dir)
                 } else {
@@ -574,7 +587,7 @@ fn submit_settings(
             },
             ..Default::default()
         };
-        if !log.begin(record.clone()) {
+        if !log.begin_settings(record.clone(), config) {
             return failed(log);
         }
         // A system change (adapter detection, window movement, --web)
@@ -854,6 +867,7 @@ mod capture {
     /// Ok(false): not started yet (no game, or no game traffic seen); worth retrying.
     fn begin(app: &AppHandle) -> Result<bool, Msg> {
         let st = app.state::<App>();
+        crate::abyss::transport::Host::refresh(app);
         let port = st.config.lock().port;
         if let Some((path, speed)) = replay() {
             st.engine
@@ -1274,24 +1288,38 @@ fn guild_chat_guilds(state: State<'_, App>, found: State<'_, Arc<fs::Found>>) ->
 
 /// Every notice to come, as things stand at `now`; None until the game's names are read (they say what a mission
 /// takes, and name what is told of).
-fn notice_plan(app: &AppHandle, now: f64) -> Option<Vec<notify::Planned>> {
+fn notice_plan(
+    app: &AppHandle,
+    now: f64,
+    rules: &notify::NotifyConfig,
+    dispatch: bool,
+) -> Option<Vec<notify::Planned>> {
     let st = app.state::<App>();
     let game = st.game.get()?.clone();
-    let rules = st.config.lock().notify.clone();
     let barter = get_barter(app.state());
     let (progress, login) = {
         let tracker = st.engine.tracker.lock();
         (tracker.progress.progress.clone(), tracker.live_login())
     };
-    let plan = notify::plan(
+    let mut plan = notify::plan(
         st.region.region,
         login.as_ref().map(|(id, since)| (id.as_str(), *since)),
         &progress,
         &game.names,
         barter.scope.as_ref().map(|_| &barter.track),
-        &rules,
+        rules,
         now,
     );
+    if st.region.region == "tw" {
+        let notifier = app.state::<notify::Notifier>();
+        plan.extend(notifier.plan_abyss(
+            login.as_ref().map(|(id, _)| id.as_str()),
+            rules,
+            now,
+            dispatch,
+        ));
+        plan.sort_by(|a, b| a.at.total_cmp(&b.at).then_with(|| a.key.cmp(&b.key)));
+    }
     let mut unknown = std::collections::BTreeMap::new();
     for p in &plan {
         if let notify::Subject::Quest { title, .. } = &p.subject {
@@ -1332,7 +1360,8 @@ pub(crate) fn notice_for(app: &AppHandle, device: Option<&str>, notice: &str) ->
 fn notifications(app: AppHandle, device: Option<String>) -> notify::NotifyList {
     let lang = notice_language(&app, device.as_deref());
     let now = notify::unix_now();
-    let plan = notice_plan(&app, now).unwrap_or_default();
+    let rules = app.state::<App>().config.lock().notify.clone();
+    let plan = notice_plan(&app, now, &rules, false).unwrap_or_default();
     app.state::<notify::Notifier>()
         .store
         .lock()
@@ -1459,29 +1488,63 @@ fn notify_try(app: AppHandle, channels: Vec<notify::Channel>) -> Vec<notify::Cha
 
 /// Look for notices due every `notify::TICK`, from what is known then (so the plan is made again after a restart, from
 /// what was kept), and send them.
-fn watch_notices(app: AppHandle) {
+fn watch_notices(app: AppHandle, inbox: std::sync::mpsc::Receiver<Vec<abyss::Input>>) {
     std::thread::spawn(move || {
+        let notifier = app.state::<notify::Notifier>();
+        let st = app.state::<App>();
         loop {
-            let now = notify::unix_now();
-            app.state::<notify::Notifier>().expire(now);
+            let now = (notify::unix_now() * 1000.).floor() / 1000.;
+            notifier.expire(now);
             let mut delay = notify::TICK;
-            if let Some(plan) = notice_plan(&app, now) {
-                let rules = app.state::<App>().config.lock().notify.clone();
+            let rules = st.config.lock().notify.clone();
+            if let Some(plan) = notice_plan(&app, now, &rules, true) {
                 let quiet = rules.quiet.contains(engine::local_minute(now));
-                app.state::<notify::Notifier>()
-                    .tick(&plan, &rules, now, quiet);
-                // Recheck eligibility on the hour, even when the polling cycle started between ticks.
+                notifier.tick(&plan, &rules, now, quiet);
+                // Recheck eligibility at the earliest scheduled boundary.
                 if let Some(next) = plan.iter().find(|p| {
-                    p.at > now && matches!(p.subject, notify::Subject::HourlySummon { .. })
+                    p.at > now
+                        && matches!(
+                            p.subject,
+                            notify::Subject::HourlySummon { .. } | notify::Subject::Abyss { .. }
+                        )
                 }) {
                     delay = delay.min(std::time::Duration::from_secs_f64(
                         (next.at - notify::unix_now()).max(0.),
                     ));
                 }
             }
-            std::thread::sleep(delay);
+            if !wait_for_notices(&notifier, &inbox, st.region.region, delay) {
+                return;
+            }
         }
     });
+}
+
+// Repeated status reports should neither run all planners again
+// nor move the next deadline into the future.
+fn wait_for_notices(
+    notifier: &notify::Notifier,
+    inbox: &std::sync::mpsc::Receiver<Vec<abyss::Input>>,
+    region: &str,
+    delay: std::time::Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + delay;
+    loop {
+        match inbox.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+            Ok(mut batch) => {
+                batch.extend(inbox.try_iter().flatten());
+                if region == "tw" && notifier.observe_abyss(batch, notify::unix_now()) {
+                    break;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return false,
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+    }
+    true
 }
 
 /// The item icons drawn with no dye though dyeable (their colours are not known), once icons can be loaded.
@@ -1739,7 +1802,6 @@ fn region_info(state: State<'_, App>) -> RegionInfo {
 /// found, detection is retried every few seconds; after an error, when the game starts again (or when a setting
 /// capture uses is saved, `change_config`). With `MMK_REPLAY`, the recording plays once instead.
 fn watch_game(app: AppHandle) {
-    dev::replay_from_env();
     std::thread::spawn(move || {
         let mut was = None;
         loop {
@@ -1924,6 +1986,7 @@ pub fn run() {
             }
             let kept_config =
                 config::KeptFile::<Config>::load(data_dir.join("config.json"), "config", &found);
+            let settings = open_settings(&data_dir, &kept_config);
             let mut config = kept_config.lock().clone().clamped();
             let new_key = config.web_key.is_empty();
             if new_key {
@@ -1971,6 +2034,15 @@ pub fn run() {
                 found.clone(),
             );
             let engine = Engine::with_settings(store, &config, &default_captures_dir);
+            dev::replay_from_env();
+            let (notices, inbox) = std::sync::mpsc::channel::<Vec<abyss::Input>>();
+            app.manage(abyss::transport::Host::new(
+                dirs.region,
+                notices.clone(),
+                engine.status.clone(),
+            ));
+            app.manage(notices);
+            abyss::transport::Host::configure(app.handle(), &config);
             let views = app.state::<sysstat::WebViews>().inner().clone();
             match sysstat::start(engine.status.clone(), views) {
                 Ok(worker) => {
@@ -1989,6 +2061,7 @@ pub fn run() {
                     dirs.region,
                 );
                 core_dl::start(data_dir.join("core"), move || {
+                    abyss::transport::Host::refresh(&a);
                     game::load_game(
                         a.clone(),
                         game.clone(),
@@ -2021,9 +2094,7 @@ pub fn run() {
                         data_dir.join(format!("command-{}.json", kind.field())),
                     ))
                 }),
-                settings: Mutex::new(["local", "host"].map(|scope| {
-                    config::OperationLog::open(data_dir.join(format!("settings-{scope}.json")))
-                })),
+                settings: Mutex::new(settings),
                 engine,
                 region: dirs,
                 default_captures_dir,
@@ -2076,7 +2147,7 @@ pub fn run() {
             }
             watch_game(app.handle().clone());
             update::watch(app.handle().clone());
-            watch_notices(app.handle().clone());
+            watch_notices(app.handle().clone(), inbox);
             overlay::apply(app.handle());
             Ok(())
         })
@@ -2276,6 +2347,108 @@ mod tests {
         assert!(failed.rotate_key(false).is_none());
         assert_eq!(failed.lock().web_key, view);
         assert!(!failed.reserved());
+    }
+
+    #[test]
+    fn settings_recovery_failed_consent_save_cannot_reenable_after_restart() {
+        use serde_json::json;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let open = || {
+            config::KeptFile::<Config>::load(
+                dir.join("config.json"),
+                "config",
+                &fs::Found::default(),
+            )
+        };
+        let file = open();
+        file.lock().abyss_share = true;
+        file.lock().abyss_subscribe = true;
+        file.save().unwrap();
+        let prefs = config::KeptFile::<Option<Prefs>>::load(
+            dir.join("prefs.json"),
+            "prefs",
+            &fs::Found::default(),
+        );
+        let mut logs = open_settings(dir, &file);
+        let submit = |log: &mut config::OperationLog, file: &config::KeptFile<Config>, input| {
+            submit_settings(
+                log,
+                (file, &prefs),
+                serde_json::from_value(input).unwrap(),
+                None,
+                SettingsLive {
+                    active: "tw",
+                    automatic: "tw",
+                    live_port: None,
+                    capturing: false,
+                    follows: false,
+                },
+                |_, _| None,
+                |_| panic!(),
+            )
+        };
+        let id = "0123456789abcdef0123456789abcdef";
+        let revoke = json!({"operation":"apply","id":id,"version":logs[0].next,
+            "base":{"abyssShare":true,"abyssSubscribe":true},"changes":{"abyssShare":false,"abyssSubscribe":false}});
+        std::fs::rename(file.path(), dir.join("old")).unwrap();
+        std::fs::create_dir(file.path()).unwrap();
+        assert_eq!(submit(&mut logs[0], &file, revoke).outcome, "partial");
+        std::fs::remove_dir(file.path()).unwrap();
+        std::fs::rename(dir.join("old"), file.path()).unwrap();
+        let reopened = open();
+        assert!(reopened.lock().abyss_share);
+        let mut logs = open_settings(dir, &reopened);
+        assert!(!reopened.lock().abyss_share);
+        assert!(!reopened.lock().abyss_subscribe);
+        // Replacing the only receipt with an unrelated preferences edit
+        // must not resurrect either previous value on a second restart.
+        let edit = json!({"operation":"apply","id":id,"version":logs[0].next,
+            "prefsBase":{"showPets":true},"prefs":{"showPets":false}});
+        std::fs::rename(reopened.path(), dir.join("old")).unwrap();
+        std::fs::create_dir(reopened.path()).unwrap();
+        assert_eq!(
+            submit(&mut logs[0], &reopened, edit.clone()).outcome,
+            "failed"
+        );
+        assert_eq!(logs[0].record.as_ref().unwrap().config, "failed");
+        std::fs::remove_dir(reopened.path()).unwrap();
+        std::fs::rename(dir.join("old"), reopened.path()).unwrap();
+        assert_eq!(submit(&mut logs[0], &reopened, edit).outcome, "ok");
+        let again = open();
+        let _ = open_settings(dir, &again);
+        assert!(!again.lock().abyss_share);
+        assert!(!again.lock().abyss_subscribe);
+    }
+
+    #[test]
+    fn settings_recovery_interrupted_consent_only_suppresses_affected_choices() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let file = config::KeptFile::<Config>::load(
+            dir.join("config.json"),
+            "config",
+            &fs::Found::default(),
+        );
+        for (applied, result, expected) in [
+            (false, "unknown", false),
+            (true, "failed", false),
+            (true, "ok", true),
+        ] {
+            file.lock().abyss_share = true;
+            file.lock().abyss_subscribe = true;
+            let log = config::OperationLog::open(dir.join("settings-local.json"));
+            assert!(log.write(&config::OperationRecord {
+                target: "local".into(),
+                fields: vec!["abyssSubscribe".into()],
+                applied,
+                config: result.into(),
+                ..Default::default()
+            }));
+            let _ = open_settings(dir, &file);
+            assert!(file.lock().abyss_share);
+            assert_eq!(file.lock().abyss_subscribe, expected);
+        }
     }
 
     #[test]

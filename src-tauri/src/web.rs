@@ -209,6 +209,10 @@ const NOTICE: &str = "notify";
 pub struct InApp(pub AppHandle);
 
 impl crate::notify::Sink for InApp {
+    fn refresh(&self) {
+        emit(&self.0, "notices", ());
+    }
+
     fn channel(&self) -> crate::notify::Channel {
         crate::notify::Channel::App
     }

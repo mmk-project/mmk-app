@@ -158,6 +158,9 @@ pub struct Status {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub display_hz: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(inline, optional))]
+    pub abyss_reporting: Option<crate::abyss::transport::Reporting>,
     pub state: State,
     pub source: Msg,
     pub error: Option<Msg>,
@@ -198,6 +201,7 @@ impl Status {
             source,
             usage: self.usage,
             display_hz: self.display_hz,
+            abyss_reporting: self.abyss_reporting,
             ..Default::default()
         };
     }
@@ -685,6 +689,9 @@ impl Engine {
             }
             self.save_current();
         }
+        let _ = app
+            .state::<crate::abyss::Inbox>()
+            .send(vec![crate::abyss::Input::Reset]);
         let startup = match &source {
             Source::Live { device, manual, .. } => {
                 Some(self.starts.begin(port, manual.then(|| device.clone())))
@@ -1128,6 +1135,10 @@ impl Ctx {
         match started {
             Ok(rx) => {
                 // Both Tracker::connect and the actual device start succeeded.
+                let live = device.is_some()
+                    && source_warning.is_none()
+                    && !self.stop.load(Ordering::Relaxed);
+                crate::abyss::transport::Host::capture(&self.app, live);
                 if let Some(attempt) = self.startup.lock().take() {
                     attempt.finish(true)
                 }
@@ -1136,7 +1147,12 @@ impl Ctx {
             Err(e) => self.set_error(Msg::text(e)),
         }
         // `count` also ends by an early return: the loop is not running, whichever way it ended.
+        crate::abyss::transport::Host::capture(&self.app, false);
         self.heartbeat.pause();
+        let _ = self
+            .app
+            .state::<crate::abyss::Inbox>()
+            .send(vec![crate::abyss::Input::Reset]);
         // Clear even unselected entities across captures. A final batch may have cleared the
         // card already without reaching the next throttled update.
         let cleared = {
@@ -1198,6 +1214,11 @@ impl Ctx {
                 // What the core still has comes in after it stops capturing; fed packets (a replay) are ended
                 // instead, so what the core held back for packets to come is handed over.
                 stopping = true;
+                crate::abyss::transport::Host::capture(&self.app, false);
+                let _ = self
+                    .app
+                    .state::<crate::abyss::Inbox>()
+                    .send(vec![crate::abyss::Input::Reset]);
                 let stop = match &*src {
                     Packets::Live(_) => dec.ask(request::Kind::StopCapture(wire::StopCapture {})),
                     Packets::Replay(_) => mmk_core::EndFeed::end_feed(&*dec),
@@ -1254,6 +1275,12 @@ impl Ctx {
                 crate::tracker::apply_at(&self.tracker, got, &mut news, now, |tracker| {
                     crate::profile::told(&mut self.store.lock(), tracker)
                 });
+            if !stopping && !self.stop.load(Ordering::Relaxed) && !applied.abyss.is_empty() {
+                let _ = self
+                    .app
+                    .state::<crate::abyss::Inbox>()
+                    .send(std::mem::take(&mut applied.abyss));
+            }
             // Written once the tracker is unlocked: a slow disk does not hold up capturing.
             applied.save(&self.store.lock().history());
             // Whose game it is, told: the profile in use follows (once no fight is being recorded). A move first waits

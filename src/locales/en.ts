@@ -459,6 +459,11 @@ export default {
   'notice.test.title': 'MMK notification',
   'notice.unknownWord': '(unknown)',
   'notice.summonCircle.title': 'Summoning barrier reminder',
+  'notice.abyss.title': 'Purple rift reminder',
+  'notice.abyss.preview': 'The purple rift is expected to open at {time}.',
+  'notice.abyss.open': 'The purple rift is open. Enter by {time}.',
+  'notice.abyss.announcement': 'Received a purple rift stabilization announcement.',
+  'notice.abyss.shortcut': 'Detected a sign that the purple rift has appeared.',
   'notice.summonCircle.body': '{who} · Remaining rewards: {left}',
   'notice.weekly.title': 'Weekly missions unfinished',
 

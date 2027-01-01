@@ -66,6 +66,8 @@ pub struct News {
 /// What [`apply`] changed, and what it leaves to save once the tracker is unlocked ([`Applied::save`]).
 #[derive(Default)]
 pub struct Applied {
+    /// Small, ordered facts for the notification worker. Never from a replay.
+    pub abyss: Vec<crate::abyss::Input>,
     pub change: Change,
     /// Packet time of the last facts.
     pub last_t: Option<f64>,
@@ -450,30 +452,49 @@ pub fn apply_at(
     let mut progress = false;
     let mut character = false;
     let mut map = false;
+    use crate::abyss::{Input, Origin};
+    let origin = if now.is_some() {
+        Origin::Live
+    } else {
+        Origin::Replay
+    };
     for mut b in batches {
-        b.events.retain_mut(|e| match &mut e.kind {
-            Some(Kind::Status(s)) => {
-                if s.flows == 0 {
-                    tracker.lock().clear_login();
+        b.events.retain_mut(|e| {
+            // Preserve boundaries in the same pass that consumes status messages.
+            if origin == Origin::Live {
+                match &e.kind {
+                    Some(Kind::Abyss(s)) => a.abyss.push(Input::Signal(s.clone(), origin)),
+                    Some(Kind::SelfIdentity(i)) => a.abyss.push(Input::Identity(i.character_id)),
+                    Some(Kind::Records(_)) => a.abyss.push(Input::Synced),
+                    Some(Kind::CoreReset(_) | Kind::CaptureEnded(_)) => a.abyss.push(Input::Reset),
+                    Some(Kind::Status(s)) if s.flows == 0 => a.abyss.push(Input::Reset),
+                    _ => {}
                 }
-                news.status = Some(std::mem::take(s));
-                false
             }
-            Some(Kind::RawPacket(p)) => {
-                news.raw.push(std::mem::take(p));
-                false
+            match &mut e.kind {
+                Some(Kind::Status(s)) => {
+                    if s.flows == 0 {
+                        tracker.lock().clear_login();
+                    }
+                    news.status = Some(std::mem::take(s));
+                    false
+                }
+                Some(Kind::RawPacket(p)) => {
+                    news.raw.push(std::mem::take(p));
+                    false
+                }
+                Some(Kind::CaptureEnded(c)) => {
+                    news.ended = Some(std::mem::take(&mut c.error));
+                    false
+                }
+                Some(Kind::CoreReset(r)) => {
+                    // Kept for the meter and the minimap: each forgets who is who.
+                    crate::log::warn(format_args!("core: started over: {}", r.error));
+                    news.core_resets += 1;
+                    true
+                }
+                _ => true,
             }
-            Some(Kind::CaptureEnded(c)) => {
-                news.ended = Some(std::mem::take(&mut c.error));
-                false
-            }
-            Some(Kind::CoreReset(r)) => {
-                // Kept for the meter and the minimap: each forgets who is who.
-                crate::log::warn(format_args!("core: started over: {}", r.error));
-                news.core_resets += 1;
-                true
-            }
-            _ => true,
         });
         if b.events.is_empty() {
             continue;

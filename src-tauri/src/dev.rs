@@ -147,14 +147,28 @@ pub(crate) async fn dev_replay(
                         .unwrap_or(crate::config::Restart::Pending),
                 }
             };
-            if !stopping && matches!(result, crate::config::Restart::Failed) {
-                REPLAY.lock().take();
-            }
+            recover_replay(&REPLAY, stopping, &result, || {
+                crate::abyss::transport::Host::refresh(&app)
+            });
             record.restart = result.status().into();
         })
     })
     .await
     .map_err(Msg::text)
+}
+
+pub(crate) fn recover_replay<T>(
+    replay: &Mutex<Option<T>>,
+    stopping: bool,
+    result: &crate::config::Restart,
+    refresh: impl FnOnce(),
+) {
+    if !stopping && matches!(result, crate::config::Restart::Failed) {
+        // Release the replay lock before reading the current source again.
+        // With no game running there may never be another capture attempt.
+        replay.lock().take();
+        refresh();
+    }
 }
 
 /// A recording, for replaying.

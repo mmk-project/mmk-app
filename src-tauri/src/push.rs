@@ -474,6 +474,11 @@ impl Sink for WebPush {
     }
 }
 
+fn remaining_ttl(until: f64, now: f64) -> Option<u32> {
+    let seconds = (until - now) as u32;
+    (seconds > 0).then_some(seconds.min(TTL))
+}
+
 fn deliver_to(
     push: &Push,
     n: &Notice,
@@ -506,7 +511,12 @@ fn deliver_to(
         };
         // One slow subscription can outlast the hourly reminder. Limit each phone's queue time
         // at the point of sending (zero seconds means immediate delivery only).
-        let ttl = if matches!(n.subject, crate::notify::Subject::HourlySummon { .. }) {
+        let ttl = if matches!(n.subject, crate::notify::Subject::Abyss { .. }) {
+            let Some(ttl) = remaining_ttl(n.until, crate::notify::unix_now()) else {
+                break;
+            };
+            ttl
+        } else if matches!(n.subject, crate::notify::Subject::HourlySummon { .. }) {
             let remaining = n.until - crate::notify::unix_now();
             if remaining <= 0.0 {
                 break;
@@ -578,6 +588,15 @@ pub fn try_device(app: &AppHandle, id: &str) -> Result<(), Msg> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn abyss_push_never_outlives_the_stage() {
+        assert_eq!(super::remaining_ttl(11.9, 10.), Some(1));
+        assert_eq!(super::remaining_ttl(10.99, 10.), None);
+        assert_eq!(super::remaining_ttl(10., 10.), None);
+        assert_eq!(super::remaining_ttl(9., 10.), None);
+        assert_eq!(super::remaining_ttl(9999., 10.), Some(super::TTL));
+    }
+
     use super::*;
     use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 

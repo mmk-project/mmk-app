@@ -592,6 +592,7 @@ export type Status = {
    * Refresh rate of the host display.
    */
   displayHz?: number
+  abyssReporting?: 'off' | 'waiting' | 'active' | 'unavailable'
   state: EngineState
   source: Msg
   error: Msg | null
@@ -760,6 +761,14 @@ export type Config = {
    * Which notifications are made, and when (src/notify.rs).
    */
   notify: NotifyConfig
+  /**
+   * Receive community times on this desktop, independently of sharing.
+   */
+  abyssSubscribe: boolean
+  /**
+   * Allow the core to share direct observations during live capture.
+   */
+  abyssShare: boolean
   /**
    * The floating windows over the game (src/overlay.rs).
    */
@@ -964,6 +973,13 @@ export type NotifyConfig = {
    */
   summonFirstHour: number
   summonLastHour: number
+  abyss: NotifyRule
+  abyssCharacters: Array<string>
+  /**
+   * Local minutes from midnight, inclusive. 0 through 1439 covers the whole day.
+   */
+  abyssFirstMinute: number
+  abyssLastMinute: number
   quiet: QuietHours
 }
 
@@ -1228,7 +1244,7 @@ export type QuietHours = { on: boolean; from: number; to: number }
 /**
  * The kinds of notice; each can be turned off (`NotifyConfig`), on the host and on a device.
  */
-export type NoticeKind = 'altering' | 'alteringAll' | 'daily' | 'weekly' | 'barter' | 'quest' | 'summonCircle'
+export type NoticeKind = 'altering' | 'alteringAll' | 'daily' | 'weekly' | 'barter' | 'quest' | 'summonCircle' | 'abyss'
 
 /**
  * A notice as a device shows it, in its language.
@@ -2925,12 +2941,21 @@ export const DEFAULT_CONFIG: Config = {
     summonCharacters: [],
     summonFirstHour: 8,
     summonLastHour: 22,
+    abyss: {
+      channels: ['app', 'remote'],
+      leadMins: 5,
+    },
+    abyssCharacters: [],
+    abyssFirstMinute: 480,
+    abyssLastMinute: 1320,
     quiet: {
       on: false,
       from: 1380,
       to: 480,
     },
   },
+  abyssSubscribe: false,
+  abyssShare: false,
   overlay: {
     noticeOn: true,
     noticeOpacity: 100,

@@ -176,6 +176,15 @@ fn check_request(info: &wire::CoreInfo, request: &request::Kind) -> Result<(), S
 }
 
 impl Core {
+    pub fn set_abyss_reporting(&self, enabled: bool) -> bool {
+        matches!(
+            self.call(request::Kind::SetAbyssReporting(wire::SetAbyssReporting {
+                enabled
+            })),
+            Ok(response::Kind::Ack(_))
+        )
+    }
+
     /// Load the core at `path` and check it speaks this contract (its major version).
     ///
     /// # Safety

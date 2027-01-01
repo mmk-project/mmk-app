@@ -43,14 +43,14 @@ test('only three active toasts, no quiet popup, and the list preserves the dismi
   await expect(alerts).toHaveCount(0, { timeout: 11000 })
 })
 
-test('host notification matrix covers seven event types, five channels, trial details and failed delivery', async ({
+test('host notification matrix covers eight event types, five channels, trial details and failed delivery', async ({
   page,
 }) => {
   await open(page, { viewer: false, notifyFails: ['app'] })
   await chooseTool(page, 'settings')
   const by = (key: string) => page.getByTestId(key)
   await by('tab-notify').click()
-  await expect(by('channels')).toHaveCount(7)
+  await expect(by('channels')).toHaveCount(8)
   await expect(by('channels').first().getByRole('button')).toHaveCount(5)
   await by('quiet').click()
   await expect(by('quiet')).toHaveAttribute('aria-checked', 'true')

@@ -187,13 +187,13 @@ it('settings_recovery keeps the remote display local and rechecks a revoked mana
   expect(applyPrefs).toHaveBeenCalledTimes(1)
 })
 
-it('settings_recovery maps seven notification rules, five channels and disabled invalid lead time', async () => {
+it('settings_recovery maps eight notification rules, five channels and disabled invalid lead time', async () => {
   const { DEFAULT_CONFIG, DEFAULT_PREFS } = await import('@/types')
   const { settingsValues, configPatch, deliveries, createDraft } = await import('@/components/settingsDraft')
   const draft = createDraft('local', settingsValues(DEFAULT_CONFIG, DEFAULT_PREFS))
   for (const { key } of deliveries) draft.set(key, 31)
   const patch = configPatch(draft.batch()!.changes, [])
-  for (const rule of ['altering', 'alteringAll', 'daily', 'weekly', 'barter', 'quest', 'summonCircle'] as const)
+  for (const rule of ['altering', 'alteringAll', 'daily', 'weekly', 'barter', 'quest', 'summonCircle', 'abyss'] as const)
     expect(patch.notify?.[rule]?.channels).toEqual(['app', 'remote', 'native', 'push', 'overlay'])
   draft.input('lead0', '99999')
   expect(draft.batch()).toBeUndefined()
