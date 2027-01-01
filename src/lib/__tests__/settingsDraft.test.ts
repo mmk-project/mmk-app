@@ -171,15 +171,23 @@ describe('settings drafts', () => {
     }
     expect(viewer.batch()).toEqual({ target: 'viewer', changes: {} })
   })
-  it.each(['local', 'host', 'viewer'] as const)('groups display preferences under System for %s', (target) => {
+  it.each(['local', 'host', 'viewer'] as const)('places units after language in General for %s', (target) => {
     const caps = { manage: target !== 'viewer', push: 'unknown' as const, awake: true, capturing: true }
     const tabs = settingsTabs(target, caps.awake)
     expect(tabs).not.toContain('display')
     for (const desktop of [true, false]) {
       const groups = settingsGroups('system', target, 'zh-TW', caps, desktop)
-      const appearance = groups.find((g) => g.title === '顯示偏好')
-      expect(appearance?.rows.map((r) => r.key)).toEqual(['units', 'hideMembership'])
-      expect(appearance?.deviceOnly).toBe(target === 'host')
+      const general = groups[0]!
+      expect(general.title).toBe('一般')
+      expect(general.deviceOnly).toBeFalsy()
+      expect(general.rows.slice(0, 2)).toMatchObject([
+        { key: 'language', kind: 'select' },
+        { key: 'units', kind: 'radio' },
+      ])
+      expect(general.rows[1]!.hint).toBe(target === 'host' ? '僅套用於這台裝置' : undefined)
+      expect(groups).toHaveLength(target === 'viewer' ? 1 : 2)
+      expect(groups.flatMap((g) => g.rows.map((r) => r.key))).not.toContain('hideMembership')
+      if (target === 'viewer') expect(general.rows.some((r) => r.key === 'nav')).toBe(desktop)
       const rates = tabs.flatMap((tab) =>
         settingsGroups(tab, target, 'zh-TW', caps, desktop)
           .filter((g) => g.rows.some((r) => r.key === 'updateRate'))

@@ -129,25 +129,18 @@ export function settingsGroups(
   }
   switch (tab) {
     case 'system': {
-      const appearance: Group = {
-        title: t.appearance,
-        icon: 'window',
-        deviceOnly: remote,
-        rows: [
-          {
-            kind: 'radio',
-            key: 'units',
-            label: l['settings.general.units'],
-            choices: [
-              { value: 'cjk', text: l['common.cjkUnits'] },
-              { value: 'en', text: l['common.enUnits'] },
-            ],
-          },
-          toggle('hideMembership', l['settings.progress.hideMembership']),
+      const units: Row = {
+        kind: 'radio',
+        key: 'units',
+        label: l['settings.general.units'],
+        hint: remote ? t.deviceOnly : undefined,
+        choices: [
+          { value: 'cjk', text: l['common.cjkUnits'] },
+          { value: 'en', text: l['common.enUnits'] },
         ],
       }
       if (viewer) {
-        const rows: Row[] = [language]
+        const rows: Row[] = [language, units]
         if (desktop)
           rows.push({
             kind: 'select',
@@ -159,7 +152,7 @@ export function settingsGroups(
               { value: 'hidden', text: l['nav.hideSidebar'] },
             ],
           })
-        return [{ title: t.device, icon: 'phone', rows }, appearance]
+        return [{ title: t.general, icon: 'settings', rows }]
       }
       return [
         {
@@ -167,6 +160,7 @@ export function settingsGroups(
           icon: 'settings',
           rows: [
             language,
+            units,
             {
               kind: 'select',
               key: 'updateRate',
@@ -194,7 +188,6 @@ export function settingsGroups(
             },
           ],
         },
-        appearance,
         {
           title: l['settings.tab.capture'],
           icon: 'target',

@@ -43,7 +43,7 @@ export const bounds = {
 } as const
 export type Numeric = keyof typeof bounds
 const numbers = Object.keys(bounds) as Numeric[]
-const preferences = ['showPets', 'foldPets', 'hideSmall', 'smooth', 'units', 'hideMembership'] as const
+const preferences = ['showPets', 'foldPets', 'hideSmall', 'smooth', 'units'] as const
 const server = [
   'notice',
   'summonCharacters',
@@ -291,7 +291,6 @@ export function displaySettings(p: Prefs) {
     hideSmall: p.hideSmall,
     smooth: p.smoothFrames,
     units: p.units,
-    hideMembership: p.hideMembershipMissions,
   }
 }
 
@@ -340,7 +339,6 @@ export function displayPatch(v: Partial<Settings>): Partial<Prefs> {
   if (v.hideSmall !== undefined) p.hideSmall = !!v.hideSmall
   if (v.smooth !== undefined) p.smoothFrames = Number(v.smooth)
   if (v.units !== undefined) p.units = v.units as Prefs['units']
-  if (v.hideMembership !== undefined) p.hideMembershipMissions = !!v.hideMembership
   return p
 }
 

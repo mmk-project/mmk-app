@@ -750,11 +750,11 @@ it('isolates viewer preferences, refreshes unknown push status and only queries 
   expect(owner.settings.viewer.push).toBe(false)
   expect(activated).toEqual(['next', 'refresh'])
   expect(subscriptionChanges).toEqual(['browser-on', 'host-on'])
-  expect(await submit({ ask: false, daily: false, abyss: false, hideMembership: true })).toBe('ok')
+  const units = usePrefsStore().units === 'en' ? 'cjk' : 'en'
+  expect(await submit({ ask: false, daily: false, abyss: false, units })).toBe('ok')
   await nextTick()
-  expect(storageWrites).toEqual(
-    expect.arrayContaining(['mmk.askAwake', 'mmk.notify.prefs', 'mmk.hideMembershipMissions']),
-  )
+  expect(storageWrites).toEqual(expect.arrayContaining(['mmk.askAwake', 'mmk.notify.prefs', 'mmk.units']))
+  expect(storageWrites).not.toContain('mmk.hideMembershipMissions')
   useAppStore().admin = admin = true
   await owner.refresh()
   const { useNotifyStore } = await import('@/stores/notify')
