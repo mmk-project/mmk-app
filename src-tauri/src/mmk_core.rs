@@ -168,6 +168,13 @@ fn accept_info(reply: response::Kind) -> Result<wire::CoreInfo, String> {
     }
 }
 
+fn check_request(info: &wire::CoreInfo, request: &request::Kind) -> Result<(), String> {
+    if matches!(request, request::Kind::SetAbyssReporting(_)) && info.minor < 6 {
+        return Err("abyss reporting requires core contract 3.6 or later".into());
+    }
+    Ok(())
+}
+
 impl Core {
     /// Load the core at `path` and check it speaks this contract (its major version).
     ///
@@ -221,6 +228,7 @@ impl Core {
 
     /// One request; an Error response is `Err`.
     pub fn call(&self, k: request::Kind) -> Result<response::Kind, String> {
+        check_request(&self.info, &k)?;
         let req = wire::Request { kind: Some(k) }.encode_to_vec();
         let mut out = Buf::EMPTY;
         // SAFETY: a live handle; `out` is given back to the core that filled it.
@@ -338,7 +346,7 @@ mod tests {
             (core.info.major, core.info.minor),
             (CONTRACT_MAJOR, CONTRACT_MINOR)
         );
-        assert_eq!(core.info.core_version, "3.5.0");
+        assert_eq!(core.info.core_version, "3.6.0");
         assert!(
             core.call(request::Kind::Hello(wire::Hello { major: 2, minor: 0 }))
                 .is_err()
@@ -669,6 +677,32 @@ mod tests {
         assert!(accept_info(reply(2)).is_err());
         assert!(accept_info(response::Kind::Ack(wire::Ack {})).is_err());
         assert_eq!(accept_info(reply(3)).unwrap().major, 3);
+    }
+
+    #[test]
+    fn abyss_reporting_requires_contract_3_6() {
+        let old = wire::CoreInfo {
+            major: 3,
+            minor: 5,
+            ..Default::default()
+        };
+        let current = wire::CoreInfo {
+            minor: 6,
+            ..old.clone()
+        };
+        assert!(accept_info(response::Kind::CoreInfo(old.clone())).is_ok());
+        assert!(
+            check_request(
+                &old,
+                &request::Kind::SetOptions(wire::SetOptions { tap: true })
+            )
+            .is_ok()
+        );
+        for enabled in [false, true] {
+            let request = request::Kind::SetAbyssReporting(wire::SetAbyssReporting { enabled });
+            assert!(check_request(&old, &request).is_err());
+            assert!(check_request(&current, &request).is_ok());
+        }
     }
 
     #[test]

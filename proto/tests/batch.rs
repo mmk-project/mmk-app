@@ -5,7 +5,7 @@ use mmk_proto::{
 
 #[test]
 fn batch_roundtrip() {
-    assert_eq!((abi::VERSION, CONTRACT_MAJOR, CONTRACT_MINOR), (3, 3, 5));
+    assert_eq!((abi::VERSION, CONTRACT_MAJOR, CONTRACT_MINOR), (3, 3, 6));
     let field = |value| DecodedField {
         value,
         ..Default::default()
@@ -67,6 +67,87 @@ fn batch_roundtrip() {
         let bytes = batch.encode_to_vec();
         assert!(bytes.contains(&0x22));
         assert_eq!(Events::decode(bytes.as_slice()).unwrap(), batch);
+    }
+}
+
+#[test]
+fn abyss_round_trip() {
+    use abyss_signal::Kind;
+    let now = 1_799_999_999_987;
+    let window = AbyssSignal {
+        kind: Kind::Window as i32,
+        starts_at_ms: Some(now - 100),
+        expires_at_ms: Some(now + 900_000),
+        observed_at_ms: now,
+        server_sample_ms: Some(now + 10),
+        area: Some("forest".into()),
+    };
+    let shortcut = AbyssSignal {
+        kind: Kind::Shortcut as i32,
+        observed_at_ms: now,
+        ..Default::default()
+    };
+    assert_eq!(shortcut.starts_at_ms, None);
+    assert_eq!(shortcut.expires_at_ms, None);
+    assert_eq!(shortcut.server_sample_ms, None);
+    assert_eq!(shortcut.area, None);
+    let batch = Events {
+        events: [window, shortcut]
+            .into_iter()
+            .map(|s| Event {
+                kind: Some(event::Kind::Abyss(s)),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    assert_eq!(&batch.events[0].encode_to_vec()[..2], &[0x92, 2]);
+    assert_eq!(
+        Events::decode(batch.encode_to_vec().as_slice()).unwrap(),
+        batch
+    );
+}
+
+#[test]
+fn abyss_unknown_kind() {
+    use abyss_signal::Kind;
+    assert_eq!(AbyssSignal::default().kind(), Kind::Unspecified);
+    let signal = AbyssSignal::decode(&[8, 99][..]).unwrap();
+    assert!(Kind::try_from(signal.kind).is_err());
+    assert_eq!(signal.kind(), Kind::Unspecified);
+}
+
+#[test]
+fn abyss_old_batch() {
+    // A pre-existing zone event and an unknown future event.
+    let batch = Events::decode(&[0x12, 2, 0x12, 0, 0x12, 3, 0xfa, 7, 0][..]).unwrap();
+    assert_eq!(batch.events.len(), 2);
+    assert_eq!(
+        batch.events[0].kind,
+        Some(event::Kind::Zone(Zone::default()))
+    );
+    assert_eq!(batch.events[1].kind, None);
+}
+
+#[test]
+fn abyss_reporting_is_independent_of_recording() {
+    assert!(!SetAbyssReporting::default().enabled);
+    for (kind, bytes) in [
+        (
+            request::Kind::SetOptions(SetOptions { tap: true }),
+            vec![0x3a, 2, 8, 1],
+        ),
+        (
+            request::Kind::SetAbyssReporting(SetAbyssReporting { enabled: true }),
+            vec![0x82, 1, 2, 8, 1],
+        ),
+        (
+            request::Kind::SetAbyssReporting(SetAbyssReporting { enabled: false }),
+            vec![0x82, 1, 0],
+        ),
+    ] {
+        let request = Request { kind: Some(kind) };
+        assert_eq!(request.encode_to_vec(), bytes);
+        assert_eq!(Request::decode(bytes.as_slice()).unwrap(), request);
     }
 }
 
