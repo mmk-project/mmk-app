@@ -63,6 +63,7 @@ const SPECS = {
   'tests/e2e/viewer-host-settings.spec.ts': ['src/views/MeterPage.vue', 'src/components/SettingsDialog.vue'],
   'tests/e2e/viewer-settings.spec.ts': ['src/views/MeterPage.vue', 'src/components/SettingsDialog.vue'],
   'tests/e2e/notify.spec.ts': ['src/views/MeterPage.vue', 'src/components/SettingsDialog.vue'],
+  'tests/e2e/sharing.spec.ts': ['src/views/DashboardPage.vue', 'src/components/SettingsDialog.vue'],
   'tests/e2e/push.spec.ts': ['src/components/SettingsDialog.vue', 'src/lib/push.ts', 'src/public/sw.js'],
   'tests/e2e/zoom.spec.ts': ['src/views/MeterPage.vue', 'src/views/ItemsPage.vue'],
 }
