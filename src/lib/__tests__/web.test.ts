@@ -720,13 +720,18 @@ it('isolates viewer preferences, refreshes unknown push status and only queries 
   expect(owner.settings.viewer.push).toBe(false)
   expect(activated).toEqual(['next', 'refresh'])
   expect(subscriptionChanges).toEqual(['browser-on', 'host-on'])
-  expect(await submit({ ask: false, daily: false, hideMembership: true })).toBe('ok')
+  expect(await submit({ ask: false, daily: false, abyss: false, hideMembership: true })).toBe('ok')
   await nextTick()
   expect(storageWrites).toEqual(
     expect.arrayContaining(['mmk.askAwake', 'mmk.notify.prefs', 'mmk.hideMembershipMissions']),
   )
   useAppStore().admin = admin = true
   await owner.refresh()
+  const { useNotifyStore } = await import('@/stores/notify')
+  expect(useNotifyStore().prefs.muted).toEqual(['daily', 'abyss'])
+  expect(owner.settings.viewer.abyss).toBe(false)
+  expect(owner.settings.viewer.summonCircle).toBe(true)
+  expect(subscriptionChanges).toEqual(['browser-on', 'host-on'])
   const { createDraft } = await import('@/components/settingsDraft')
   const draft = createDraft('host', owner.settings.host)
   draft.set('tray', !draft.value.tray)

@@ -83,6 +83,14 @@ fn blocked_usage_allows_shutdown() {
     app.manage(WebViews::default());
     let store = Store::open(root.path().to_owned(), "tw", 30, Default::default());
     let engine = Engine::new(20.0, store);
+    // Keep the inactive reporting host out of the sampler ownership assertion.
+    let (notices, _inbox) = channel();
+    app.manage(crate::abyss::transport::Host::new(
+        "tw",
+        notices.clone(),
+        Default::default(),
+    ));
+    app.manage(notices);
     *engine.resume.lock() = Some(wire::Resume {
         zone: Some(42),
         ..Default::default()

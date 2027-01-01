@@ -1,3 +1,4 @@
+import type { Status } from '@/types'
 import type { UiIconName } from './UiIcon.vue'
 import { LANGS, TABLES, text, type Lang } from '@/lib/localeText'
 import type { Problem, Key, Numeric, Tab, Target } from './settingsDraft'
@@ -50,7 +51,7 @@ export function settingsNumbers<K extends string>(
 }
 
 export type PushState = 'available' | 'denied' | 'install' | 'unsupported' | 'unknown'
-export type Capabilities = { manage: boolean; push: PushState; awake: boolean; capturing: boolean }
+export type Capabilities = { manage: boolean; push: PushState; awake: boolean; capturing: boolean; abyssReporting?: Status['abyssReporting'] }
 export function settingsTabs(target: Target, awake: boolean): Tab[] {
   if (target === 'viewer')
     return ['system', 'combat', 'notify', ...(awake ? ['awake' as const] : []), 'link', 'about']
@@ -299,8 +300,8 @@ export function settingsGroups(
         },
       ]
     case 'notify': {
-      if (!viewer)
-        return [
+      if (!viewer) {
+        const groups: Group[] = [
           {
             title: t.notificationSettings,
             icon: 'bell',
@@ -316,6 +317,18 @@ export function settingsGroups(
             rows: [{ kind: 'delivery', key: 'channels', label: l['settings.notify.where'] }],
           },
         ]
+        if (!remote)
+          groups.push({
+            title: t.abyssCommunity,
+            icon: 'globe',
+            rows: [
+              toggle('abyssSubscribe', t.abyssSubscribe, t.abyssSubscribeHint),
+              toggle('abyssShare', t.abyssShare, t.abyssShareHint),
+              info('abyssReporting', t.abyssStatus, t.reporting[caps.abyssReporting ?? 'unknown'], t.abyssRetention),
+            ],
+          })
+        return groups
+      }
       const hints = {
         install: l['viewerSettings.iphoneHint'],
         denied: l['viewerSettings.permissionDenied'],
@@ -336,6 +349,7 @@ export function settingsGroups(
             toggle('barter', l['common.barterRestock']),
             toggle('quest', l['common.questEndingSoon']),
             toggle('summonCircle', l['notice.summonCircle.title']),
+            toggle('abyss', l['notice.abyss.title']),
           ],
         },
         {

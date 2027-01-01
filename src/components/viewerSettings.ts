@@ -20,6 +20,7 @@ const notifications = {
   barter: 'barter',
   quest: 'quest',
   summonCircle: 'summonCircle',
+  abyss: 'abyss',
 } as const
 
 /** Create once in the viewer. All host requests still go through the existing owner. */

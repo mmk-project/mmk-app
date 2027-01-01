@@ -179,6 +179,7 @@ const caps = computed(
       awake: false,
       manage: app.admin,
       capturing: app.status.state === 'live',
+      abyssReporting: app.status.abyssReporting,
       push: 'unsupported' as const,
     },
 )

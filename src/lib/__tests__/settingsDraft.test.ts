@@ -18,31 +18,111 @@ const settings = () => ({
 })
 
 describe('settings drafts', () => {
-  it.each(['local', 'host'] as const)('places %s test notifications in Advanced and delivery in Notifications', (target) => {
-    const caps = { manage: true, push: 'unknown' as const, awake: false, capturing: true }
-    const notify = settingsGroups('notify', target, 'zh-TW', caps, true)
-    expect(notify.flatMap((group) => group.rows.map((row) => row.key))).toEqual(['notice', 'quiet', 'range', 'channels'])
-    for (const canTrial of [true, false]) {
-      const advanced = settingsGroups('dev', target, 'zh-TW', caps, true, canTrial)
-      expect(advanced.find((group) => group.title === '通知')).toMatchObject({
-        icon: 'bell',
-        rows: [
-          {
-            kind: 'action',
-            key: 'trial',
-            disabled: !canTrial,
-            hint: canTrial ? '使用通知細項中已選的所有管道。' : '請先選擇通知管道。',
-          },
-        ],
+  it.each(['local', 'host'] as const)(
+    'places %s test notifications in Advanced and delivery in Notifications',
+    (target) => {
+      const caps = { manage: true, push: 'unknown' as const, awake: false, capturing: true }
+      const notify = settingsGroups('notify', target, 'zh-TW', caps, true)
+      expect(notify.flatMap((group) => group.rows.map((row) => row.key))).toEqual([
+        'notice',
+        'quiet',
+        'range',
+        'channels',
+        ...(target === 'local' ? ['abyssSubscribe', 'abyssShare', 'abyssReporting'] : []),
+      ])
+      for (const canTrial of [true, false]) {
+        const advanced = settingsGroups('dev', target, 'zh-TW', caps, true, canTrial)
+        expect(advanced.find((group) => group.title === '通知')).toMatchObject({
+          icon: 'bell',
+          rows: [
+            {
+              kind: 'action',
+              key: 'trial',
+              disabled: !canTrial,
+              hint: canTrial ? '使用通知細項中已選的所有管道。' : '請先選擇通知管道。',
+            },
+          ],
+        })
+      }
+    },
+  )
+
+  it.each(['local', 'host'] as const)('keeps rift times, lead and character filters independent on %s', (target) => {
+    const source = settings()
+    const draft = createDraft(target, source)
+    expect(draft.value).toMatchObject({
+      channels7: 3,
+      lead7: 5,
+      abyssCharacters: '',
+      abyssFirstMinute: '08:00',
+      abyssLastMinute: '22:00',
+    })
+    draft.set('abyssCharacters', '101,9007199254740993')
+    draft.editTime('23:59', '00:00', 'abyss')
+    for (const lead of [0, 60]) {
+      draft.input('lead7', String(lead))
+      expect(configPatch(draft.batch()!.changes, [])).toEqual({
+        notify: {
+          abyss: { leadMins: lead },
+          abyssFirstMinute: 1439,
+          abyssLastMinute: 0,
+          abyssCharacters: ['101', '9007199254740993'],
+        },
       })
     }
+    expect(createDraft(target, source).value.abyssCharacters).toBe('')
+    draft.accept()
+    draft.set('abyssCharacters', '')
+    draft.editTime('00:00', undefined, 'abyss')
+    expect(draft.batch()).toBeUndefined()
+    draft.editTime('00:00', '23:59', 'abyss')
+    expect(configPatch(draft.batch()!.changes, [])).toEqual({
+      notify: { abyssCharacters: [], abyssFirstMinute: 0, abyssLastMinute: 1439 },
+    })
+    draft.input('lead7', '61')
+    expect(draft.batch()).toBeUndefined()
+    draft.set('channels7', 0)
+    expect(draft.enabled('abyssCharacters')).toBe(false)
+    expect(draft.enabled('abyssFirstMinute')).toBe(false)
+    expect(draft.batch()?.changes.channels7).toBe(0)
+    draft.set('channels7', 3)
+    expect(draft.value.lead7).toBe(60)
   })
-
+  it('requires independent desktop consent, including when notifications are off', () => {
+    const local = createDraft('local', settings())
+    expect(local.value).toMatchObject({ abyssSubscribe: false, abyssShare: false })
+    local.set('abyssShare', true)
+    expect(configPatch(local.batch()!.changes, [])).toEqual({ abyssShare: true })
+    local.accept()
+    local.set('notice', false)
+    local.set('abyssShare', false)
+    local.set('abyssSubscribe', true)
+    expect(configPatch(local.batch()!.changes, [])).toEqual({
+      abyssShare: false,
+      abyssSubscribe: true,
+      notify: { enabled: false },
+    })
+    for (const target of ['host', 'viewer'] as const) {
+      const remote = createDraft(target, settings())
+      remote.set('abyssSubscribe', true)
+      remote.set('abyssShare', true)
+      expect(remote.batch()?.changes).toEqual({})
+    }
+    const viewer = createDraft('viewer', settings())
+    viewer.set('pops', true)
+    expect(viewer.enabled('abyss')).toBe(true)
+    expect(viewer.enabled('channels7')).toBe(false)
+    expect(viewer.enabled('abyssCharacters')).toBe(false)
+  })
   it('keeps hourly eligibility separate from channels and other reminders', () => {
     const caps = { manage: true, push: 'unknown' as const, awake: false, capturing: true }
     for (const target of ['local', 'host'] as const) {
       const groups = settingsGroups('notify', target, 'zh-TW', caps, true)
-      expect(groups.map((g) => g.title)).toEqual(['通知設定', '通知細項'])
+      expect(groups.map((g) => g.title)).toEqual([
+        '通知設定',
+        '通知細項',
+        ...(target === 'local' ? ['紫洞時間共享'] : []),
+      ])
       expect(groups[0]!.rows[0]!.key).toBe('notice')
       const draft = createDraft(target, settings())
       expect(draft.value.summonCharacters).toBe('')
@@ -110,8 +190,11 @@ describe('settings drafts', () => {
       const appearance = groups.find((g) => g.title === '顯示偏好')
       expect(appearance?.rows.map((r) => r.key)).toEqual(['units', 'hideMembership'])
       expect(appearance?.deviceOnly).toBe(target === 'host')
-      const rates = tabs.flatMap((tab) => settingsGroups(tab, target, 'zh-TW', caps, desktop)
-        .filter((g) => g.rows.some((r) => r.key === 'updateRate')).map((g) => [tab, g.title]))
+      const rates = tabs.flatMap((tab) =>
+        settingsGroups(tab, target, 'zh-TW', caps, desktop)
+          .filter((g) => g.rows.some((r) => r.key === 'updateRate'))
+          .map((g) => [tab, g.title]),
+      )
       expect(rates).toEqual(target === 'viewer' ? [] : [['system', '一般']])
     }
   })
