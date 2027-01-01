@@ -198,7 +198,6 @@ const opening = ref(false)
 const updateDialog = ref<InstanceType<typeof CommandActions>>()
 const historyOpen = ref(false)
 const sharingText = computed(() => settingsText(lang.value))
-const sharingExpanded = ref(false)
 const sharingDismissed = ref(false)
 const sharingBusy = ref(false)
 const sharingError = ref<'failed' | 'unknown'>()
@@ -533,29 +532,8 @@ onMounted(async () => {
       {{ sharingText.sharingIntro }}
       <span class="block mt-2">{{ sharingText.sharingOptional }}</span>
     </template>
-    <button
-      type="button"
-      class="ctl-focus ctl-compact shrink-0 self-start text-accent cursor-pointer hover:underline"
-      :aria-expanded="sharingExpanded"
-      :aria-controls="sharingExpanded ? 'sharing-details' : undefined"
-      @click="sharingExpanded = !sharingExpanded"
-    >
-      {{ sharingText.sharingMore }}
-    </button>
-    <div
-      v-if="sharingExpanded"
-      id="sharing-details"
-      class="ui-scroll ctl-focus mt-2 flex flex-col gap-2 text-chip wrap-anywhere"
-      tabindex="0"
-    >
-      <p>{{ sharingText.sharingData }}</p>
-      <p>{{ sharingText.sharingPrivacy }}</p>
-      <p>{{ sharingText.sharingRetention }}</p>
-      <p>{{ sharingText.sharingChoice }}</p>
-      <p>{{ app.status.abyssReporting === 'unavailable' ? sharingText.sharingUnavailable : sharingText.sharingSupport }}</p>
-    </div>
     <template #actions>
-      <span v-if="sharingError" class="order-first basis-full text-bad" role="alert">{{ sharingText[sharingError] }}</span>
+      <span v-if="sharingError" class="basis-full text-bad" role="alert">{{ sharingText[sharingError] }}</span>
       <button class="ctl-button ctl-standard" data-testid="sharing-decline" :disabled="sharingBusy" @click="answerSharing(false)">
         {{ sharingText.declineSharing }}
       </button>

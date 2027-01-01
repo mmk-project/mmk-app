@@ -4,7 +4,6 @@ import { TABLES, type Lang } from '@/lib/localeText'
 export function settingsText(locale: Lang) {
   const t = (zh: string, en: string, ja: string) => ({ 'zh-TW': zh, en, ja })[locale]
   const l = TABLES[locale]
-  const abyssShare = t('匿名共享遊戲資訊', 'Share game information anonymously', 'ゲーム情報を匿名で共有')
   return {
     local: l['nav.settings'],
     host: t('遠端主機設定', 'Remote host settings', 'リモートホスト設定'),
@@ -42,7 +41,7 @@ export function settingsText(locale: Lang) {
     deviceNotices: t('這台裝置的通知', 'Device notifications', '端末の通知'),
     notificationDetails: t('通知細項', 'Notification details', '通知の詳細'),
     notificationSettings: t('通知設定', 'Notification settings', '通知設定'),
-    abyssShare,
+    abyssShare: t('匿名共享遊戲資訊', 'Share game information anonymously', 'ゲーム情報を匿名で共有'),
     abyssShareHint: t(
       '分享遊戲資訊（如：紫洞）給其他玩家。',
       'Share game information such as rift times with other players.',
@@ -70,27 +69,6 @@ export function settingsText(locale: Lang) {
       '不分享也能接收通知，隨時可於設定中變更。',
       'You can receive alerts without sharing and change your choice anytime in Preferences.',
       '共有しなくても通知は届きます。設定でいつでも変更できます。',
-    ),
-    sharingMore: t('了解更多', 'Learn more', '詳しく見る'),
-    sharingData: t(
-      '回報區服和實測的紫洞開放、截止時間，不含角色名稱與帳號。',
-      'Reports include your region and observed rift opening and closing times. They exclude your character name and account.',
-      '地域と実測した紫の穴の開放・終了時刻を送信します。キャラクター名やアカウントは含みません。',
-    ),
-    sharingPrivacy: t(
-      '伺服器可見你的 IP，並可透過固定公鑰連結同一裝置的回報，評估可信度。',
-      'The server sees your IP address and can use a fixed public key to link reports from the same device and assess reliability.',
-      'サーバーは IP アドレスを確認でき、固定公開鍵で同じ端末からの報告を関連付けて信頼性を判定できます。',
-    ),
-    sharingRetention: t(
-      '防重送紀錄保留 10 分鐘，候選回報和來源標記 24 小時，場次彙總 90 天。一般裝置的信任紀錄閒置 30 天後清除。',
-      'Replay checks last 10 minutes, candidate reports and source tags 24 hours, summaries 90 days. Standard device trust records expire after 30 idle days.',
-      '重複防止記録は10分、候補の報告と送信元の印は24時間、開催の集計は90日間保持されます。通常の端末の信頼記録は30日間利用がないと削除されます。',
-    ),
-    sharingChoice: t(
-      `在「偏好設定 → 系統」關閉「${abyssShare}」並套用，即可撤回授權。`,
-      `To withdraw consent, turn off “${abyssShare}” in Preferences → System and select Apply.`,
-      `「環境設定 → システム」で「${abyssShare}」をオフにして適用すると許可を取り消せます。`,
     ),
     abyssHint: t(
       '台服開啟紫洞提醒時，主機會連線接收時間，服務可見主機的 IP 和區服。無須分享或登入遊戲。提前 0 分鐘只關閉預告。',

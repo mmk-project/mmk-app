@@ -1,28 +1,15 @@
-import { chooseTool, emit, expect, open, test } from './lib'
+import { chooseTool, expect, open, test } from './lib'
 
-test('first-start sharing details are optional and keyboard accessible', async ({ page }) => {
+test('first-start sharing shows a brief prompt with three choices', async ({ page }) => {
   await open(page, { viewer: false, firstRun: true, fights: [] })
   const prompt = page.getByRole('alertdialog', { name: '要匿名共享遊戲資訊嗎？' })
-  const more = prompt.getByRole('button', { name: '了解更多' })
   await expect(prompt).toHaveAccessibleDescription(
     '共享遊戲資訊(如: 紫洞開放時間)，協助其他玩家即時收到通知。 不分享也能接收通知，隨時可於設定中變更。',
   )
-  await expect(more).toHaveAttribute('aria-expanded', 'false')
-  await expect(prompt.getByText(/固定公鑰/)).toBeHidden()
+  await expect(prompt.getByRole('button')).toHaveCount(3)
   await expect(page.getByTestId('sharing-later')).toBeFocused()
-  await page.keyboard.press('Shift+Tab')
-  await expect(more).toBeFocused()
-  await page.keyboard.press('Enter')
-  await expect(more).toHaveAttribute('aria-expanded', 'true')
-  await expect(prompt.getByText(/區服.*紫洞.*角色名稱.*帳號/)).toBeVisible()
-  await expect(prompt.getByText(/IP.*固定公鑰.*同一裝置/)).toBeVisible()
-  await expect(prompt.getByText(/10 分鐘.*24 小時.*90 天.*30 天/)).toBeVisible()
-  await expect(prompt.getByText(/設定 → 系統.*匿名共享遊戲資訊.*套用/)).toBeVisible()
-  await emit(page, 'status', { state: 'idle', abyssReporting: 'unavailable' })
-  await expect(prompt.getByText('目前無法分享，開啟只會儲存授權。')).toBeVisible()
-  await more.press('Space')
-  await expect(more).toHaveAttribute('aria-expanded', 'false')
-  await expect(prompt.getByText(/固定公鑰/)).toBeHidden()
+  await expect(page.getByTestId('sharing-decline')).toBeVisible()
+  await expect(page.getByTestId('sharing-allow')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(prompt).toHaveCount(0)
 })
