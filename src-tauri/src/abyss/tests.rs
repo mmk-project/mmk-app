@@ -611,3 +611,90 @@ fn a_first_measurement_after_utc_correction_is_due_even_if_since_is_in_the_futur
         .observe(signal(Kind::Window, START, START, 0), Origin::Live, now);
     assert_eq!(tick(&mut s, "1", now, &rules()), 1);
 }
+
+#[test]
+fn ordered_batch_keeps_confirmed_progress_across_reset_and_character_change() {
+    for boundary in [Input::Reset, Input::Identity(2)] {
+        let mut s = Store::default();
+        login(&mut s, 1);
+        let now = clock(START + 30_000);
+        for input in [
+            Input::Signal(signal(Kind::Visited, now.ms, START, 0), Origin::Live),
+            Input::Signal(signal(Kind::Window, now.ms, START, 0), Origin::Live),
+            boundary,
+        ] {
+            s.abyss.apply(input, now);
+        }
+        let mut saved: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        login(&mut saved, 1);
+        assert_eq!(tick(&mut saved, "1", now, &rules()), 0);
+        login(&mut saved, 2);
+        assert_eq!(tick(&mut saved, "2", now, &rules()), 1);
+    }
+}
+
+#[test]
+fn earlier_opening_and_host_lag_merge_the_preview_and_shortcut_receipts() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let mut data = snapshot(START - 300_000);
+    data.confirmed = None;
+    data.next = Some(window(START));
+    s.abyss.merge_snapshot(data, clock(START - 300_000));
+    assert_eq!(tick(&mut s, "1", clock(START - 300_000), &rules()), 1);
+    let actual = START - 30_000;
+    let hint = clock(actual + 1_000 - 48_550);
+    let mut shortcut = signal(Kind::Shortcut, hint.ms, actual, 0);
+    shortcut.server_sample_ms = None;
+    s.abyss.observe(shortcut, Origin::Live, hint);
+    assert_eq!(tick(&mut s, "1", hint, &rules()), 1);
+    let id = s.log[1].id;
+    let now = clock(hint.ms + 10_000);
+    s.abyss.observe(
+        signal(Kind::Window, now.ms, actual, 48_550),
+        Origin::Live,
+        now,
+    );
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    assert_eq!(s.log[1].id, id);
+    assert_eq!(
+        s.log[1].subject,
+        Subject::Abyss {
+            stage: Stage::Open(window(actual))
+        }
+    );
+    assert!(
+        s.abyss
+            .slots
+            .iter()
+            .any(|slot| slot.preview == Some(s.log[0].id) && slot.notice == Some(id))
+    );
+}
+
+#[test]
+fn expired_game_sample_keeps_the_monotonic_lower_bound_after_a_wall_clock_rollback() {
+    let mut s = Store::default();
+    let now = clock(START);
+    s.abyss
+        .observe(signal(Kind::Window, START, START, 0), Origin::Live, now);
+    let rolled_back = |ms| Clock {
+        ms: START + ms - 500_000,
+        ..clock(START + ms)
+    };
+    for step in [301_000, 601_000, 801_000] {
+        assert_eq!(tick(&mut s, "1", rolled_back(step), &rules()), 0);
+    }
+    let mut later_sample = s.clone();
+    login(&mut s, 1);
+    assert_eq!(tick(&mut s, "1", rolled_back(901_000), &rules()), 0);
+    // A replacement sample repeating the rolled-back wall time cannot
+    // lower the existing bound, even though its offset appears small.
+    let later = rolled_back(901_000);
+    later_sample.abyss.observe(
+        signal(Kind::ClockSample, later.ms, START, 0),
+        Origin::Live,
+        later,
+    );
+    login(&mut later_sample, 1);
+    assert_eq!(tick(&mut later_sample, "1", later, &rules()), 0);
+}

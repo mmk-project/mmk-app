@@ -181,6 +181,21 @@ struct Slot {
 }
 
 impl Slot {
+    /// A hint may already have been delivered before the measured start
+    /// links its provisional key to a separate forecast.
+    fn absorb(&mut self, hint: Slot) {
+        self.preview = self.preview.or(hint.preview);
+        self.notice = self.notice.or(hint.notice);
+        self.hinted_at = self.hinted_at.or(hint.hinted_at);
+        self.suppressed |= hint.suppressed;
+        self.closed |= hint.closed;
+        for id in hint.entered_by {
+            if !self.entered_by.contains(&id) {
+                self.entered_by.push(id);
+            }
+        }
+    }
+
     fn end(&self) -> i64 {
         self.start.unwrap_or(self.id).saturating_add(DURATION)
     }
@@ -205,6 +220,10 @@ pub struct AbyssState {
     slots: Vec<Slot>,
     #[serde(skip)]
     session: Session,
+    /// An expired or disconnected sample cannot establish a precise clock.
+    /// It still rules out earlier times for the rest of this process.
+    #[serde(skip)]
+    lower_bound: Option<(Instant, i64)>,
     #[serde(skip)]
     community: Option<(Clock, Snapshot)>,
 }
@@ -222,20 +241,34 @@ impl AbyssState {
             || self.closed_through != prior.closed_through
     }
 
+    fn earliest_utc(&self, now: Clock) -> i64 {
+        self.lower_bound.map_or(0, |(mono, utc)| {
+            utc + now.mono.saturating_duration_since(mono).as_millis() as i64
+        })
+    }
+
     fn time(&self, now: Clock) -> (i64, bool) {
         if let Some((sample, utc)) = self.session.game
             && sample.elapsed(now) <= SAMPLE_LIFETIME
         {
             return (utc + sample.elapsed(now), true);
         }
+        let floor = self.earliest_utc(now);
         if let Some((received, s)) = &self.community {
-            return (s.server_now_ms + received.elapsed(now), true);
+            let time = s.server_now_ms + received.elapsed(now);
+            return (time.max(floor), time >= floor);
         }
-        (now.ms, false)
+        (now.ms.max(floor), false)
     }
 
-    fn slot(&mut self, window: Window) -> &mut Slot {
+    fn slot(&mut self, window: Window, measured: bool) -> &mut Slot {
         let start = window.starts_at;
+        let alias = |s: &Slot| {
+            measured
+                && s.start.is_none()
+                && s.hinted_at
+                    .is_some_and(|t| window.contains(t) || (t < start && start - t <= UNCERTAINTY))
+        };
         let same = self
             .slots
             .iter()
@@ -247,16 +280,16 @@ impl AbyssState {
                     !s.closed && s.start.is_some_and(|t| t.abs_diff(start) < DURATION as u64)
                 })
             })
-            .or_else(|| {
-                self.slots.iter().position(|s| {
-                    s.start.is_none()
-                        && s.hinted_at.is_some_and(|t| {
-                            window.contains(t) || (t < start && start - t <= UNCERTAINTY)
-                        })
-                })
-            });
-        if let Some(i) = same {
+            .or_else(|| self.slots.iter().position(alias));
+        if let Some(mut i) = same {
             self.slots[i].start = Some(start);
+            while let Some(j) = self.slots.iter().position(alias) {
+                let hint = self.slots.remove(j);
+                if j < i {
+                    i -= 1;
+                }
+                self.slots[i].absorb(hint);
+            }
             return &mut self.slots[i];
         }
         self.slots.push(Slot {
@@ -303,8 +336,10 @@ impl AbyssState {
         if let Some(sample) = signal.server_sample_ms
             && sample.abs_diff(observed) <= UNCERTAINTY as u64
             && (0..HINT_TTL).contains(&age)
+            && sample + age >= self.earliest_utc(now)
         {
             self.session.game = Some((now, sample + age));
+            self.lower_bound = Some((now.mono, sample + age));
         }
         let mut effects = Effects {
             wake: true,
@@ -377,7 +412,28 @@ impl AbyssState {
         self.community = None;
     }
 
+    // A single ordered batch can end or switch sessions before planning.
+    // Bind verified progress to its window before discarding the session.
+    fn end_session(&mut self, now: Clock) -> bool {
+        let (measured, _) = windows(self, self.time(now).0);
+        let prior = std::mem::take(&mut self.session);
+        if let (Some(id), Some(window)) = (prior.player, measured)
+            && prior
+                .entered
+                .iter()
+                .any(|t| t.abs_diff(window.starts_at) <= CORRECTION)
+        {
+            let slot = self.slot(window, true);
+            if !slot.entered_by.contains(&id) {
+                slot.entered_by.push(id);
+            }
+            return true;
+        }
+        false
+    }
+
     pub fn apply(&mut self, input: Input, now: Clock) -> Effects {
+        let mut persist = false;
         match input {
             Input::Signal(signal, origin) => return self.observe(signal, origin, now),
             Input::Identity(id) => {
@@ -385,21 +441,21 @@ impl AbyssState {
                 if self.session.player.as_ref() == Some(&player) {
                     return Effects::default();
                 }
-                if self.session.player.as_ref().is_some_and(|p| p != &player) {
-                    self.session = Session::default();
+                if self.session.player.is_some() {
+                    persist = self.end_session(now);
                 }
                 self.session.player = Some(player);
             }
             Input::Synced if self.session.synced => return Effects::default(),
             Input::Synced => self.session.synced = true,
             Input::Reset if self.session == Session::default() => return Effects::default(),
-            Input::Reset => self.session = Session::default(),
+            Input::Reset => persist = self.end_session(now),
             Input::Snapshot(Some(s)) => self.merge_snapshot(s, now),
             Input::Snapshot(None) => self.clear_snapshot(),
         }
         Effects {
             wake: true,
-            persist: false,
+            persist,
         }
     }
 
@@ -475,7 +531,7 @@ pub fn plan_abyss(
     {
         state.closed_through = state.closed_through.max(window.expires_at);
         if utc < window.expires_at + KEEP {
-            state.slot(window).closed = true;
+            state.slot(window, true).closed = true;
         }
     }
     let enabled = rules.enabled && !rules.abyss.channels.is_empty();
@@ -495,7 +551,7 @@ pub fn plan_abyss(
         && rules.abyss.lead_mins > 0
     {
         let at = w.starts_at - i64::from(rules.abyss.lead_mins) * 60_000;
-        let slot = state.slot(w);
+        let slot = state.slot(w, false);
         // Only an already scheduled wake can cross the boundary by a small
         // scheduling delay. A late login or sleep never sends an old preview.
         let due = utc <= at || (armed == Some(at) && utc - at < 1_000);
@@ -534,7 +590,7 @@ pub fn plan_abyss(
             .entered
             .iter()
             .any(|t| t.abs_diff(w.starts_at) <= CORRECTION);
-        let slot = state.slot(w);
+        let slot = state.slot(w, true);
         (slot, Stage::Open(w), w.expires_at, entered)
     } else if let Some((_, at, stage)) = state.session.hint {
         let entered = state

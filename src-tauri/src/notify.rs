@@ -1257,6 +1257,7 @@ impl Store {
                 .iter()
                 .any(|n| n.id == r.notice && matches!(n.subject, Subject::Abyss { .. }))
                 || (!quiet
+                    && rules.allows_abyss_minute(crate::engine::local_minute(now))
                     && rules.abyss.channels.contains(&r.channel)
                     && plan.iter().any(|p| self.abyss.receipt(p) == Some(r.notice)))
         });
@@ -2763,6 +2764,42 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         panic!("not written");
+    }
+
+    #[test]
+    fn abyss_preview_retries_stop_outside_the_current_local_minute_range() {
+        use crate::abyss::{AbyssState, Clock, Input, Snapshot, plan_abyss};
+        let rules = NotifyConfig::default();
+        let at = NOW + (1320. - f64::from(crate::engine::local_minute(NOW))) * 60.;
+        let t = (at * 1000.) as i64;
+        let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
+            "schemaVersion":1,"region":"TW","revision":1,"mode":"ready",
+            "serverNowMs":t,"source":"mmk","sourceUpdatedAt":t,"confirmed":null,
+            "next":{"startsAt":t+300_000,"expiresAt":t+1_200_000}
+        }))
+        .unwrap();
+        let mut state = AbyssState::default();
+        let now = Clock::at(at);
+        state.apply(Input::Identity(1), now);
+        state.apply(Input::Synced, now);
+        state.merge_snapshot(snapshot, now);
+        let mut store = Store {
+            abyss: state,
+            ..Default::default()
+        };
+        let plan = plan_abyss(&mut store.abyss, Some("1"), &rules, now);
+        let fresh = store.due(&plan, &rules, at, false);
+        assert_eq!(fresh.len(), 1);
+        store.delivered(
+            fresh[0].id,
+            Channel::App,
+            Err(Undelivered::whole("offline")),
+            at,
+        );
+        assert_eq!(store.retries.len(), 1);
+        let plan = plan_abyss(&mut store.abyss, Some("1"), &rules, Clock::at(at + 60.));
+        store.due(&plan, &rules, at + 60., false);
+        assert!(store.retries_due(at + 60.).attempts.is_empty());
     }
 
     #[test]
