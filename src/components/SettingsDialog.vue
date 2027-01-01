@@ -173,6 +173,12 @@ function channelNames(mask: number) {
   )
 }
 const receipt = computed(() => props.operations.results?.[target.value])
+// A new sharing grant waits for the config write. Revocation is immediate.
+const sharingPending = computed(() => {
+  const record = receipt.value?.record
+  return target.value === 'local' && unresolved.value?.status === 'partial' &&
+    record?.config === 'failed' && record.fields.includes('abyssShare') && props.settings.local.abyssShare === true
+})
 const automatic = computed(() => receipt.value?.automatic ?? 'tw')
 const risks = computed(() => risksFor(draft.value, props.caps.capturing, automatic.value, receipt.value?.active))
 const devicePending = computed(() => props.operations.devicePending?.[target.value] === true)
@@ -554,7 +560,9 @@ defineExpose({requestClose: () => leave('close')})
                       ? t.devicePending
                       : restart
                         ? t.restartNeeded
-                        : t[unresolved.status]
+                        : sharingPending
+                          ? t.sharingPending
+                          : t[unresolved.status]
                   : draft.count
                     ? text(locale, 'barter.changed', { n: draft.count })
                     : t.unchanged
@@ -666,6 +674,7 @@ defineExpose({requestClose: () => leave('close')})
         :restart="result === 'partial' ? restart : undefined"
         :device="result === 'partial' && devicePending"
         :push="result === 'partial' && target === 'viewer'"
+        :sharing-pending="result === 'partial' && sharingPending"
         @cancel="result = undefined"
         @resume="resume"
       />

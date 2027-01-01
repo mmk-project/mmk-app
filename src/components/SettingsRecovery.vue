@@ -13,11 +13,13 @@ const props = defineProps<{
   restart?: string
   device?: boolean
   push?: boolean
+  sharingPending?: boolean
 }>()
 const emit = defineEmits<{ cancel: []; resume: [] }>()
 const t = computed(() => settingsText(props.locale))
 const busy = computed(() => props.status === 'waiting')
 const title = computed(() => {
+  if (props.sharingPending) return t.value.sharingPending
   if (props.push) return t.value.pushPartial
   if (props.device) return t.value.devicePending
   if (props.restart) return t.value.restartNeeded

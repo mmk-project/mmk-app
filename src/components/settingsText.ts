@@ -306,6 +306,11 @@ export function settingsText(locale: Lang) {
     failed: t('變更未套用', 'Changes not applied', '変更は適用されませんでした'),
     notRun: t('命令未執行', 'Command not executed', 'コマンドは実行されませんでした'),
     partial: t('已生效，但儲存失敗', 'Applied but not saved', '適用済みですが保存に失敗しました'),
+    sharingPending: t(
+      '共享授權未儲存，尚未生效',
+      'Sharing is off. Permission was not saved.',
+      '共有の許可は未保存で、まだ有効ではありません',
+    ),
     unknown: t('無法確認結果', 'Result unknown', '結果を確認できません'),
     waiting: t('正在處理…', 'Working…', '処理中…'),
     queryFirst: t(

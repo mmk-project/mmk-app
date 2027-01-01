@@ -1,5 +1,40 @@
 import { chooseTool, expect, open, test } from './lib'
 
+test('a sharing grant waits for saving in both recovery messages until the retry succeeds', async ({ page }) => {
+  const by = (id: string) => page.getByTestId(id)
+  await open(page, { viewer: false, fights: [] })
+  await chooseTool(page, 'settings')
+  await page.evaluate(async () => {
+    const url = performance
+      .getEntriesByType('resource')
+      .find((e) => new URL(e.name).pathname === '/src/lib/backend.ts')!.name
+    const { api } = (await import(url)) as typeof import('../../src/lib/backend')
+    const settings = api.settings
+    api.settings = async (request) => {
+      const reply = await settings(request)
+      if (!reply.record || request.operation === 'save') return reply
+      return { ...reply, outcome: 'partial', record: { ...reply.record, config: 'failed', prefs: '' } }
+    }
+  })
+  await by('abyssShare').click()
+  await by('apply').click()
+  const pending = '共享授權未儲存，尚未生效'
+  await expect(page.getByRole('alertdialog')).toHaveAccessibleName(pending)
+  await by('later').click()
+  await expect(by('changes')).toHaveText(pending)
+  await by('apply').click()
+  await by('resume').click()
+  await expect(page.getByRole('alertdialog')).toHaveCount(0)
+  await expect(by('apply')).toBeDisabled()
+  await expect(by('changes')).not.toContainText(pending)
+  await expect(by('abyssShare')).toHaveAttribute('aria-checked', 'true')
+
+  // Revoking permission takes effect immediately, even when saving fails.
+  await by('abyssShare').click()
+  await by('apply').click()
+  await expect(page.getByRole('alertdialog')).toHaveAccessibleName('已生效，但儲存失敗')
+})
+
 test('the first-start choice is local, immediate, and reversible in System settings', async ({ page }) => {
   const by = (id: string) => page.getByTestId(id)
   await open(page, { viewer: false, firstRun: true, fights: [] })
