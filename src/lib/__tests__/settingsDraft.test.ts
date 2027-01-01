@@ -18,6 +18,16 @@ const settings = () => ({
 })
 
 describe('settings drafts', () => {
+  it.each(['local', 'host', 'viewer'] as const)('credits MMDtw in a read-only About row on %s', (target) => {
+    const caps = { manage: true, push: 'unknown' as const, awake: false, capturing: true }
+    for (const locale of ['zh-TW', 'en', 'ja'] as const) {
+      const rows = settingsGroups('about', target, locale, caps, true).flatMap((group) => group.rows)
+      const credits = rows.filter((row) => row.label.includes('MMDtw'))
+      expect(credits).toMatchObject([{ kind: 'info' }])
+      if (locale === 'zh-TW') expect(credits[0]?.label).toBe('感謝 MMDtw 提供紫洞時段預測。')
+    }
+  })
+
   it.each(['local', 'host'] as const)(
     'places %s test notifications in Advanced and delivery in Notifications',
     (target) => {

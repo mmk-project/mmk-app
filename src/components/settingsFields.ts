@@ -437,6 +437,7 @@ export function settingsGroups(
             ...(viewer
               ? [info('page', t.pageVersion, 'a91de21')]
               : [{ kind: 'command' as const, key: 'update' as const, label: l['settings.update.title'] }]),
+            info('riftCredit', t.riftCredit),
           ],
         },
       ]
