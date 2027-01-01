@@ -41,7 +41,7 @@ export function settingsText(locale: Lang) {
     deviceNotices: t('這台裝置的通知', 'Device notifications', '端末の通知'),
     notificationDetails: t('通知細項', 'Notification details', '通知の詳細'),
     notificationSettings: t('通知設定', 'Notification settings', '通知設定'),
-    abyssShare: t('共享遊戲事件', 'Share game events', 'ゲームイベントを共有'),
+    abyssShare: t('匿名共享遊戲資訊', 'Share game information anonymously', 'ゲーム情報を匿名で共有'),
     abyssShareHint: t(
       '分享遊戲資訊（如：紫洞）給其他玩家。',
       'Share game information such as rift times with other players.',
@@ -57,23 +57,18 @@ export function settingsText(locale: Lang) {
       'Sharing is unavailable. Only your choice will be saved.',
       '現在は共有できません。オンにしても許可のみ保存されます。',
     ),
-    askSharing: t('要與其他玩家共享遊戲事件嗎？', 'Share game events with other players?', 'ゲームイベントを他のプレイヤーと共有しますか？'),
+    askSharing: t('要匿名共享遊戲資訊嗎？', 'Share game information anonymously?', 'ゲーム情報を匿名で共有しますか？'),
     allowSharing: t('同意分享', 'Allow sharing', '共有を許可'),
     declineSharing: t('不分享', 'Don’t share', '共有しない'),
-    sharingData: t(
-      '提供區服和實測的紫洞開放、截止時間，協助其他玩家確認場次。服務可見你的 IP，並以固定公鑰識別這台裝置的回報、評估可信度。',
-      'Share your region and observed rift start and end times to verify events. The service sees your IP and links reports by a fixed device public key to assess reliability.',
-      '地域と実測した紫の穴の開放・終了時刻を送り、開催を確認します。サービスには IP が伝わり、端末の固定公開鍵で報告を識別し信頼性を判定します。',
+    sharingIntro: t(
+      '共享遊戲資訊(如: 紫洞開放時間)，協助其他玩家即時收到通知。',
+      'Share game information, such as when a rift opens, to help other players get timely alerts.',
+      '紫の穴の開放時刻などのゲーム情報を共有すると、他のプレイヤーにすぐに通知が届きます。',
     ),
-    sharingRetention: t(
-      '防重送紀錄保留 10 分鐘，候選回報和來源標記 24 小時，場次彙總 90 天。一般裝置的信任紀錄閒置 30 天後清除。',
-      'Replay checks last 10 minutes, candidate reports and source tags 24 hours, summaries 90 days. Standard device trust records expire after 30 idle days.',
-      '重複防止記録は10分、候補の報告と送信元の印は24時間、開催の集計は90日間保持されます。通常の端末の信頼記録は30日間利用がないと削除されます。',
-    ),
-    sharingChoice: t(
-      '不分享也能接收紫洞提醒。可隨時在「設定 → 系統」關閉「共享遊戲事件」並套用來撤回授權。',
-      'Rift alerts work without sharing. To withdraw, turn off Share game events in Settings → System and apply.',
-      '共有しなくても紫の穴の通知は届きます。「設定 → システム」で「ゲームイベントを共有」をオフにして適用すると許可を取り消せます。',
+    sharingOptional: t(
+      '不分享也能接收通知，隨時可於設定中變更。',
+      'You can receive alerts without sharing and change your choice anytime in Preferences.',
+      '共有しなくても通知は届きます。設定でいつでも変更できます。',
     ),
     abyssHint: t(
       '台服開啟紫洞提醒時，主機會連線接收時間，服務可見主機的 IP 和區服。無須分享或登入遊戲。提前 0 分鐘只關閉預告。',

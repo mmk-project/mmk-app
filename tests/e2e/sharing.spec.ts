@@ -1,5 +1,19 @@
 import { chooseTool, expect, open, test } from './lib'
 
+test('first-start sharing shows a brief prompt with three choices', async ({ page }) => {
+  await open(page, { viewer: false, firstRun: true, fights: [] })
+  const prompt = page.getByRole('alertdialog', { name: '要匿名共享遊戲資訊嗎？' })
+  await expect(prompt).toHaveAccessibleDescription(
+    '共享遊戲資訊(如: 紫洞開放時間)，協助其他玩家即時收到通知。 不分享也能接收通知，隨時可於設定中變更。',
+  )
+  await expect(prompt.getByRole('button')).toHaveCount(3)
+  await expect(page.getByTestId('sharing-later')).toBeFocused()
+  await expect(page.getByTestId('sharing-decline')).toBeVisible()
+  await expect(page.getByTestId('sharing-allow')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(prompt).toHaveCount(0)
+})
+
 test('a sharing grant waits for saving in both recovery messages until the retry succeeds', async ({ page }) => {
   const by = (id: string) => page.getByTestId(id)
   await open(page, { viewer: false, fights: [] })
@@ -43,6 +57,7 @@ test('the first-start choice is local, immediate, and reversible in System setti
   await expect(by('sharing-allow')).toHaveCount(0)
   await expect(by('drawer')).toHaveCount(0)
   await chooseTool(page, 'settings')
+  await expect(by('abyssShare')).toHaveAccessibleName('匿名共享遊戲資訊')
   await expect(by('abyssShare')).toHaveAttribute('aria-checked', 'true')
   await by('abyssShare').click()
   await by('close-settings').click()

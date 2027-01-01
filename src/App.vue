@@ -529,10 +529,8 @@ onMounted(async () => {
     @cancel="sharingDismissed = true"
   >
     <template #description>
-      {{ sharingText.sharingData }}
-      <span class="block mt-2">{{ sharingText.sharingRetention }}</span>
-      <span class="block mt-2">{{ sharingText.sharingChoice }}</span>
-      <span class="block mt-2">{{ app.status.abyssReporting === 'unavailable' ? sharingText.sharingUnavailable : sharingText.sharingSupport }}</span>
+      {{ sharingText.sharingIntro }}
+      <span class="block mt-2">{{ sharingText.sharingOptional }}</span>
     </template>
     <template #actions>
       <span v-if="sharingError" class="basis-full text-bad" role="alert">{{ sharingText[sharingError] }}</span>
