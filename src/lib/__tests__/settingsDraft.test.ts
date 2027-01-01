@@ -47,17 +47,17 @@ describe('settings drafts', () => {
     },
   )
 
-  it.each(['local', 'host'] as const)('keeps rift times, lead and character filters independent on %s', (target) => {
+  it.each(['local', 'host'] as const)('keeps rift times and lead independent of characters on %s', (target) => {
     const source = settings()
     const draft = createDraft(target, source)
     expect(draft.value).toMatchObject({
       channels7: 3,
       lead7: 5,
-      abyssCharacters: '',
+      summonCharacters: '',
       abyssFirstMinute: '08:00',
       abyssLastMinute: '22:00',
     })
-    draft.set('abyssCharacters', '101,9007199254740993')
+    expect(draft.value).not.toHaveProperty('abyssCharacters')
     draft.editTime('23:59', '00:00', 'abyss')
     for (const lead of [0, 60]) {
       draft.input('lead7', String(lead))
@@ -66,23 +66,19 @@ describe('settings drafts', () => {
           abyss: { leadMins: lead },
           abyssFirstMinute: 1439,
           abyssLastMinute: 0,
-          abyssCharacters: ['101', '9007199254740993'],
         },
       })
     }
-    expect(createDraft(target, source).value.abyssCharacters).toBe('')
     draft.accept()
-    draft.set('abyssCharacters', '')
     draft.editTime('00:00', undefined, 'abyss')
     expect(draft.batch()).toBeUndefined()
     draft.editTime('00:00', '23:59', 'abyss')
     expect(configPatch(draft.batch()!.changes, [])).toEqual({
-      notify: { abyssCharacters: [], abyssFirstMinute: 0, abyssLastMinute: 1439 },
+      notify: { abyssFirstMinute: 0, abyssLastMinute: 1439 },
     })
     draft.input('lead7', '61')
     expect(draft.batch()).toBeUndefined()
     draft.set('channels7', 0)
-    expect(draft.enabled('abyssCharacters')).toBe(false)
     expect(draft.enabled('abyssFirstMinute')).toBe(false)
     expect(draft.batch()?.changes.channels7).toBe(0)
     draft.set('channels7', 3)
@@ -112,7 +108,6 @@ describe('settings drafts', () => {
     viewer.set('pops', true)
     expect(viewer.enabled('abyss')).toBe(true)
     expect(viewer.enabled('channels7')).toBe(false)
-    expect(viewer.enabled('abyssCharacters')).toBe(false)
   })
   it('keeps hourly eligibility separate from channels and other reminders', () => {
     const caps = { manage: true, push: 'unknown' as const, awake: false, capturing: true }

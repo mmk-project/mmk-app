@@ -1,5 +1,5 @@
 use super::*;
-use crate::notify::{Channel, Store, Undelivered};
+use crate::notify::{Channel, PlanScope, Store, Undelivered};
 use std::time::Duration;
 
 const START: i64 = 1_800_000_000_000;
@@ -41,7 +41,6 @@ fn snapshot(t: i64) -> Snapshot {
 }
 fn login(s: &mut Store, id: u64) {
     s.abyss.apply(Input::Identity(id), clock(START));
-    s.abyss.apply(Input::Synced, clock(START));
 }
 fn rules() -> NotifyConfig {
     let mut cfg = NotifyConfig {
@@ -53,7 +52,7 @@ fn rules() -> NotifyConfig {
     cfg
 }
 fn tick(s: &mut Store, id: &str, now: Clock, cfg: &NotifyConfig) -> usize {
-    let plan = plan_abyss(&mut s.abyss, Some(id), cfg, now);
+    let plan = plan_abyss(&mut s.abyss, (!id.is_empty()).then_some(id), cfg, now);
     let time = now.ms as f64 / 1000.;
     s.due(
         &plan,
@@ -65,19 +64,41 @@ fn tick(s: &mut Store, id: &str, now: Clock, cfg: &NotifyConfig) -> usize {
 }
 
 #[test]
-fn startup_requires_live_sync_and_a_current_window() {
+fn region_alerts_run_before_login_sync_and_after_reset_and_restart() {
+    for id in ["", "1"] {
+        let mut s = Store::default();
+        let before = clock(START - 300_500);
+        let mut forecast = snapshot(before.ms);
+        forecast.confirmed = None;
+        forecast.next = Some(window(START));
+        s.abyss.merge_snapshot(forecast, before);
+        login(&mut s, 1);
+        assert_eq!(tick(&mut s, "1", before, &rules()), 0);
+        if id.is_empty() {
+            s.abyss.apply(Input::Reset, before);
+        }
+        assert_eq!(tick(&mut s, id, clock(START - 299_900), &rules()), 1);
+        assert_eq!(tick(&mut s, id, clock(START), &rules()), 0);
+        let now = clock(START + 300_000);
+        let mut data = snapshot(now.ms);
+        data.revision = 2;
+        s.abyss.merge_snapshot(data.clone(), now);
+        assert_eq!(tick(&mut s, id, now, &rules()), 1);
+        assert_eq!(s.log[1].at, seconds(now.ms));
+        assert_eq!(s.log[1].channels, Channel::PROVIDED);
+        let mut s: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        s.abyss.merge_snapshot(data, now);
+        assert_eq!(tick(&mut s, "", now, &rules()), 0);
+        login(&mut s, 2);
+        assert_eq!(tick(&mut s, "2", now, &rules()), 0);
+        assert_eq!(s.log.len(), 2);
+    }
+}
+
+#[test]
+fn first_expired_snapshot_cannot_be_reopened() {
     let mut s = Store::default();
     let now = clock(START + 300_000);
-    s.abyss.merge_snapshot(snapshot(now.ms), now);
-    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
-    s.abyss.apply(Input::Identity(1), now);
-    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
-    login(&mut s, 1);
-    assert_eq!(tick(&mut s, "1", now, &rules()), 1);
-    assert_eq!(s.log[0].at, now.ms as f64 / 1000.);
-    assert_eq!(s.log[0].channels, Channel::PROVIDED);
-    let mut s = Store::default();
-    login(&mut s, 1);
     let late = clock(START + 900_000);
     s.abyss.merge_snapshot(snapshot(late.ms), late);
     assert_eq!(tick(&mut s, "1", late, &rules()), 0);
@@ -141,12 +162,16 @@ fn fields_and_snapshot_race_keep_the_original_id_and_only_retry_missing_channels
         now,
     );
     assert_eq!(tick(&mut s, "1", now, &rules()), 0);
-    let attempts = s.retries_due(sec + 60.).attempts;
+    let attempts = s.retries_due(sec + 60., PlanScope::Full).attempts;
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].notice.id, id);
     assert_eq!(attempts[0].channel, Channel::Push);
     assert_eq!(attempts[0].notice.until, sec + 841.);
-    assert!(s.retries_due(sec + 841.).attempts.is_empty());
+    assert!(
+        s.retries_due(sec + 841., PlanScope::Full)
+            .attempts
+            .is_empty()
+    );
 }
 
 #[test]
@@ -155,24 +180,22 @@ fn previews_are_separate_persistent_and_never_prove_an_opening() {
         let mut s = Store::default();
         let mut cfg = rules();
         cfg.abyss.lead_mins = lead;
-        login(&mut s, 1);
         let next = START + 130_500_000;
         s.abyss.observe(
             signal(Kind::Window, START, START, 0),
             Origin::Live,
             clock(START),
         );
-        assert_eq!(tick(&mut s, "1", clock(next - 300001), &cfg), 0);
-        tick(&mut s, "1", clock(next - 300000), &cfg);
-        assert_eq!(tick(&mut s, "1", clock(next), &cfg), 0);
+        assert_eq!(tick(&mut s, "", clock(next - 300001), &cfg), 0);
+        tick(&mut s, "", clock(next - 300000), &cfg);
+        assert_eq!(tick(&mut s, "", clock(next), &cfg), 0);
         let mut s: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
-        login(&mut s, 1);
         s.abyss.observe(
             signal(Kind::Window, next + 1200, next + 1200, 0),
             Origin::Live,
             clock(next + 1200),
         );
-        assert_eq!(tick(&mut s, "1", clock(next + 1200), &cfg), 1);
+        assert_eq!(tick(&mut s, "", clock(next + 1200), &cfg), 1);
         assert_eq!(s.log.len(), total);
         let after = next + 900_000;
         s.abyss.observe(
@@ -180,12 +203,12 @@ fn previews_are_separate_persistent_and_never_prove_an_opening() {
             Origin::Live,
             clock(after + 1200),
         );
-        assert_eq!(tick(&mut s, "1", clock(after + 1200), &cfg), 1);
+        assert_eq!(tick(&mut s, "", clock(after + 1200), &cfg), 1);
     }
 }
 
 #[test]
-fn stale_hints_offline_and_other_sources_do_not_alert() {
+fn stale_hints_and_replay_do_not_alert_but_a_snapshot_after_reset_does() {
     let mut s = Store::default();
     login(&mut s, 1);
     let now = clock(START + 120000);
@@ -199,7 +222,7 @@ fn stale_hints_offline_and_other_sources_do_not_alert() {
     assert_eq!(tick(&mut s, "1", now, &rules()), 0);
     s.abyss.apply(Input::Reset, now);
     s.abyss.merge_snapshot(snapshot(now.ms), now);
-    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    assert_eq!(tick(&mut s, "", now, &rules()), 1);
     s.abyss.clear_snapshot();
     login(&mut s, 1);
     assert_eq!(tick(&mut s, "1", now, &rules()), 0);
@@ -269,7 +292,7 @@ fn hours_include_both_end_minutes_and_do_not_catch_up_after_exclusion() {
 }
 
 #[test]
-fn tracker_orders_live_signals_and_discards_replay_and_disconnected_sources() {
+fn tracker_discards_replay_and_keeps_live_windows_after_disconnect() {
     use crate::tracker::{News, Tracker, apply_at};
     use mmk_proto::wire::{self, event::Kind as Event};
     let batch = |events: Vec<Event>| wire::Events {
@@ -317,6 +340,7 @@ fn tracker_orders_live_signals_and_discards_replay_and_disconnected_sources() {
         Event::Status(Default::default()),
         Event::CaptureEnded(Default::default()),
     ] {
+        let mut s = s.clone();
         for input in apply_at(
             &tracker,
             [next.clone(), batch(vec![stop])],
@@ -328,7 +352,7 @@ fn tracker_orders_live_signals_and_discards_replay_and_disconnected_sources() {
         {
             s.abyss.apply(input, now);
         }
-        assert_eq!(tick(&mut s, "4", now, &rules()), 0);
+        assert_eq!(tick(&mut s, "", now, &rules()), 1);
     }
     for input in apply_at(&tracker, [next], &mut news, Some(seconds(START)), |_| false).abyss {
         s.abyss.apply(input, now);
@@ -368,7 +392,7 @@ fn forecast_alias_and_first_hint_merge_even_when_the_window_opens_early() {
 }
 
 #[test]
-fn offline_hints_do_not_wait_for_a_later_login_or_renew_on_duplicate() {
+fn offline_hints_arrive_immediately_and_upgrade_without_ringing_again() {
     let mut s = Store::default();
     let now = clock(START);
     s.abyss.observe(
@@ -376,7 +400,7 @@ fn offline_hints_do_not_wait_for_a_later_login_or_renew_on_duplicate() {
         Origin::Live,
         now,
     );
-    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    assert_eq!(tick(&mut s, "", now, &rules()), 1);
     login(&mut s, 1);
     assert_eq!(tick(&mut s, "1", clock(START + 10_000), &rules()), 0);
     let later = clock(START + 120_000);
@@ -391,7 +415,8 @@ fn offline_hints_do_not_wait_for_a_later_login_or_renew_on_duplicate() {
         Origin::Live,
         later,
     );
-    assert_eq!(tick(&mut s, "1", later, &rules()), 1);
+    assert_eq!(tick(&mut s, "1", later, &rules()), 0);
+    assert_eq!(s.log.len(), 1);
 }
 
 #[test]
@@ -410,7 +435,11 @@ fn expired_timing_evidence_never_triggers_a_last_second_retry() {
     let mut s: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
     login(&mut s, 1);
     tick(&mut s, "1", clock(now.ms + 60_000), &rules());
-    assert!(s.retries_due(sec + 60.).attempts.is_empty());
+    assert!(
+        s.retries_due(sec + 60., PlanScope::Full)
+            .attempts
+            .is_empty()
+    );
 }
 
 #[test]
@@ -538,7 +567,11 @@ fn preview_must_be_armed_and_retries_end_when_the_window_starts() {
         seconds(START - 299_900),
     );
     assert_eq!(tick(&mut s, "1", clock(START), &rules()), 0);
-    assert!(s.retries_due(seconds(START)).attempts.is_empty());
+    assert!(
+        s.retries_due(seconds(START), PlanScope::Full)
+            .attempts
+            .is_empty()
+    );
 }
 
 #[test]
@@ -559,24 +592,44 @@ fn clock_sample_expires_and_does_not_license_a_late_alert() {
 }
 
 #[test]
-fn an_unsynced_live_batch_waits_for_the_first_verified_identity_only() {
-    for reset in [false, true] {
+fn unknown_identity_does_not_suppress_a_hint_or_confirmed_opening() {
+    for kind in [Kind::Announcement, Kind::Shortcut, Kind::Window] {
         let mut s = Store::default();
         let now = clock(START);
-        s.abyss.observe(
-            signal(Kind::Announcement, START, START, 0),
-            Origin::Live,
-            now,
-        );
-        assert!(plan_abyss(&mut s.abyss, None, &rules(), now).is_empty());
-        if reset {
-            s.abyss.apply(Input::Reset, now);
+        for signal_kind in [Kind::Entered, kind] {
+            s.abyss
+                .observe(signal(signal_kind, START, START, 0), Origin::Live, now);
         }
-        login(&mut s, 1);
-        assert_eq!(
-            tick(&mut s, "1", clock(START + 1_000), &rules()),
-            usize::from(!reset)
-        );
+        assert_eq!(tick(&mut s, "", now, &rules()), 1);
+        if kind != Kind::Window {
+            assert_eq!(
+                s.log[0].shown(Language::ZhTw).body,
+                "收到紫洞伺服器公告，請開啟大地圖更新紫洞開放時段。"
+            );
+        }
+    }
+}
+
+#[test]
+fn localized_rift_times_include_closing_and_old_hints_share_one_message() {
+    let local = i64::from(crate::engine::local_minute(seconds(START)));
+    let at = |minute| window(START + (minute - local) * 60_000);
+    assert_eq!(
+        Stage::Preview(at(267)).words(Language::ZhTw).1,
+        "紫洞預計於 04:27 開啟，將於 04:42 前關閉"
+    );
+    assert_eq!(
+        Stage::Open(at(267)).words(Language::ZhTw).1,
+        "紫洞開啟，將於 04:42 前關閉"
+    );
+    let old = |key| serde_json::from_value::<Stage>(serde_json::json!(key)).unwrap();
+    for lang in [Language::ZhTw, Language::Ja, Language::En] {
+        let w = at(1435);
+        let preview = Stage::Preview(w).words(lang).1;
+        let open = Stage::Open(w).words(lang).1;
+        assert!(preview.contains("23:55") && preview.contains("00:10"));
+        assert!(!open.contains("23:55") && open.contains("00:10"));
+        assert_eq!(old("shortcut").words(lang), old("announcement").words(lang));
     }
 }
 
@@ -594,11 +647,7 @@ fn a_previous_entry_survives_restart_for_its_owner_but_not_another_character() {
     login(&mut s, 1);
     assert_eq!(tick(&mut s, "1", now, &rules()), 0);
     login(&mut s, 2);
-    let mut cfg = rules();
-    cfg.abyss_characters = vec!["1".into()];
-    assert_eq!(tick(&mut s, "2", now, &cfg), 0);
-    cfg.abyss_characters.push("2".into());
-    assert_eq!(tick(&mut s, "2", now, &cfg), 1);
+    assert_eq!(tick(&mut s, "2", now, &rules()), 1);
 }
 
 #[test]
@@ -702,7 +751,7 @@ fn expired_game_sample_keeps_the_monotonic_lower_bound_after_a_wall_clock_rollba
         ..clock(START + ms)
     };
     for step in [301_000, 601_000, 801_000] {
-        assert_eq!(tick(&mut s, "1", rolled_back(step), &rules()), 0);
+        plan_abyss(&mut s.abyss, None, &rules(), rolled_back(step));
     }
     let mut later_sample = s.clone();
     login(&mut s, 1);

@@ -465,7 +465,6 @@ pub fn apply_at(
                 match &e.kind {
                     Some(Kind::Abyss(s)) => a.abyss.push(Input::Signal(s.clone(), origin)),
                     Some(Kind::SelfIdentity(i)) => a.abyss.push(Input::Identity(i.character_id)),
-                    Some(Kind::Records(_)) => a.abyss.push(Input::Synced),
                     Some(Kind::CoreReset(_) | Kind::CaptureEnded(_)) => a.abyss.push(Input::Reset),
                     Some(Kind::Status(s)) if s.flows == 0 => a.abyss.push(Input::Reset),
                     _ => {}

@@ -52,28 +52,29 @@ impl Window {
 pub enum Stage {
     Preview(Window),
     Open(Window),
-    Announcement,
-    Shortcut,
+    #[serde(alias = "announcement", alias = "shortcut")]
+    Hint,
 }
 
 impl Stage {
     pub fn words(self, lang: Language) -> (String, String) {
-        let (key, time) = match self {
-            Self::Preview(w) => ("notice.abyss.preview", Some(w.starts_at)),
-            Self::Open(w) => ("notice.abyss.open", Some(w.expires_at)),
-            Self::Announcement => ("notice.abyss.announcement", None),
-            Self::Shortcut => ("notice.abyss.shortcut", None),
+        let clock = |ms| {
+            let m = crate::engine::local_minute(seconds(ms));
+            format!("{:02}:{:02}", m / 60, m % 60)
         };
-        let clock = time
-            .map(|ms| {
-                let m = crate::engine::local_minute(seconds(ms));
-                format!("{:02}:{:02}", m / 60, m % 60)
-            })
-            .unwrap_or_default();
-        (
-            text(lang, "notice.abyss.title", &[]),
-            text(lang, key, &[("time", &clock)]),
-        )
+        let body = match self {
+            Self::Preview(w) => text(
+                lang,
+                "notice.abyss.preview",
+                &[
+                    ("start", &clock(w.starts_at)),
+                    ("end", &clock(w.expires_at)),
+                ],
+            ),
+            Self::Open(w) => text(lang, "notice.abyss.open", &[("end", &clock(w.expires_at))]),
+            Self::Hint => text(lang, "notice.abyss.hint", &[]),
+        };
+        (text(lang, "notice.abyss.title", &[]), body)
     }
 }
 
@@ -151,7 +152,6 @@ pub enum Source {
 /// is complete; None revokes the subscription's clock and both windows.
 pub enum Input {
     Identity(u64),
-    Synced,
     Reset,
     Signal(AbyssSignal, Origin),
     /// Keep the socket receipt time even if the delivery thread is busy.
@@ -163,11 +163,8 @@ pub type Inbox = std::sync::mpsc::Sender<Vec<Input>>;
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Session {
     player: Option<String>,
-    synced: bool,
     entered: Vec<i64>,
     game: Option<(Clock, i64)>,
-    hint: Option<(Clock, i64, Stage)>,
-    armed: Option<i64>,
 }
 
 /// The id survives a corrected start, and a hint can acquire its first
@@ -227,6 +224,11 @@ pub struct AbyssState {
     slots: Vec<Slot>,
     #[serde(skip)]
     session: Session,
+    // A disconnect or character change does not cancel regional evidence.
+    #[serde(skip)]
+    hint: Option<(Clock, i64)>,
+    #[serde(skip)]
+    armed: Option<i64>,
     /// An expired or disconnected sample cannot establish a precise clock.
     /// It still rules out earlier times for the rest of this process.
     #[serde(skip)]
@@ -395,15 +397,10 @@ impl AbyssState {
             }
             Kind::Shortcut | Kind::Announcement if (0..HINT_TTL).contains(&age) => {
                 let at = utc - age;
-                let stage = if signal.kind() == Kind::Shortcut {
-                    Stage::Shortcut
-                } else {
-                    Stage::Announcement
-                };
                 let slot = self.hint_slot(at);
                 if slot.hinted_at.is_none() {
                     slot.hinted_at = Some(at);
-                    self.session.hint = Some((now, at, stage));
+                    self.hint = Some((now, at));
                     effects.persist = true;
                 }
             }
@@ -483,8 +480,6 @@ impl AbyssState {
                 }
                 self.session.player = Some(player);
             }
-            Input::Synced if self.session.synced => return Effects::default(),
-            Input::Synced => self.session.synced = true,
             Input::Reset if self.session == Session::default() => return Effects::default(),
             Input::Reset => persist = self.end_session(now),
             Input::Snapshot(Some((s, received))) => {
@@ -577,25 +572,18 @@ pub fn plan_abyss(
         }
     }
     let enabled = rules.enabled && !rules.abyss.channels.is_empty();
-    let signed_in = login.is_some_and(|id| {
-        state.session.player.as_deref() == Some(id)
-            && (rules.abyss_characters.is_empty()
-                || rules.abyss_characters.iter().any(|allowed| allowed == id))
-    });
     let active = rules.allows_abyss_minute(crate::engine::local_minute(seconds(now.ms)));
-    let eligible = signed_in && state.session.synced;
     let host = |at| seconds(now.ms + (at - utc));
     let mut plan = vec![];
-    let armed = state.session.armed.take();
+    let armed = state.armed.take();
     if let Some(w) = next
         && enabled
-        && signed_in
         && rules.abyss.lead_mins > 0
     {
         let at = w.starts_at - i64::from(rules.abyss.lead_mins) * 60_000;
         let slot = state.slot(w, false);
         // Only an already scheduled wake can cross the boundary by a small
-        // scheduling delay. A late login or sleep never sends an old preview.
+        // scheduling delay. Late snapshots and wake from sleep never send old previews.
         let due = utc <= at || (armed == Some(at) && utc - at < 1_000);
         if !slot.closed
             && utc < w.starts_at
@@ -612,21 +600,17 @@ pub fn plan_abyss(
                 },
             });
             if utc < at {
-                state.session.armed = Some(at);
+                state.armed = Some(at);
             }
         }
     }
-    // Wait for identity on the same live source only. A disconnect drops
-    // the pending hint, while its alias still groups duplicate announcements.
-    let awaiting_identity = login.is_none() && state.session.player.is_none();
-    state.session.hint = state.session.hint.filter(|(received, at, _)| {
+    state.hint = state.hint.filter(|(received, at)| {
         current.is_none()
-            && (signed_in || awaiting_identity)
             && received.elapsed(now) < HINT_TTL
             && (0..HINT_TTL).contains(&(utc - *at))
     });
     let verified = login.filter(|id| state.session.player.as_deref() == Some(*id));
-    let (slot, stage, until, mut entered) = if let Some(w) = current {
+    let (slot, stage, until, observed_entry) = if let Some(w) = current {
         let entered = state
             .session
             .entered
@@ -634,29 +618,31 @@ pub fn plan_abyss(
             .any(|t| t.abs_diff(w.starts_at) <= CORRECTION);
         let slot = state.slot(w, true);
         (slot, Stage::Open(w), w.expires_at, entered)
-    } else if let Some((_, at, stage)) = state.session.hint {
+    } else if let Some((_, at)) = state.hint {
         let entered = state
             .session
             .entered
             .iter()
             .any(|t| (*t..t.saturating_add(DURATION)).contains(&at));
-        (state.hint_slot(at), stage, at + HINT_TTL, entered)
+        (state.hint_slot(at), Stage::Hint, at + HINT_TTL, entered)
     } else {
         return plan;
     };
-    if let Some(id) = verified {
+    // Only a verified current character can suppress a redundant catch-up.
+    let entered = verified.is_some_and(|id| {
         if slot.entered_by.iter().any(|prior| prior == id) {
-            entered = true;
-        } else if entered {
+            return true;
+        }
+        if observed_entry {
             slot.entered_by.push(id.to_owned());
         }
-    }
-    if eligible && (!active || !enabled) {
+        observed_entry
+    });
+    if !active || !enabled {
         slot.suppressed = true;
     }
     let uncertain = current.is_some() && !trusted && until - utc <= UNCERTAINTY;
-    let deliver =
-        !slot.closed && !slot.suppressed && eligible && enabled && active && !entered && !uncertain;
+    let deliver = !slot.closed && !slot.suppressed && !entered && !uncertain;
     // A precise observation can still improve the existing row after login
     // or progress changed. Expire such a revision for delivery immediately.
     if deliver || (slot.notice.is_some() && current.is_some()) {

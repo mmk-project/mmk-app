@@ -70,9 +70,9 @@ export function settingsText(locale: Lang) {
     abyssStart: t('紫洞提醒開始', 'Rift reminder start', '紫の穴の通知開始'),
     abyssEnd: t('紫洞提醒結束', 'Rift reminder end', '紫の穴の通知終了'),
     abyssHint: t(
-      '只提醒目前登入的角色。提前 0 分鐘只關閉預告。以主機時間為準，含結束分鐘，全天請設 00:00 至 23:59。',
-      'Only the signed-in character gets reminders. Set 0 to skip previews. The last minute counts. For all day, use 00:00 to 23:59 in host time.',
-      'ログイン中のキャラクターのみ対象です。0分で予告のみオフになります。ホスト時刻の終了分を含み、終日は 00:00～23:59 に設定します。',
+      '未登入遊戲也能收到提醒。提前 0 分鐘只關閉預告。以主機時間為準，含結束分鐘，全天請設 00:00 至 23:59。',
+      'You can get reminders even when signed out of the game. Set 0 to skip previews. The last minute counts. For all day, use 00:00 to 23:59 in host time.',
+      'ゲームにログインしていなくても通知を受け取れます。0分で予告のみオフになります。ホスト時刻の終了分を含み、終日は 00:00～23:59 に設定します。',
     ),
     summonCharacters: t('生效角色', 'Characters', '対象キャラクター'),
     summonHours: t('提醒時段', 'Reminder hours', '通知時間帯'),

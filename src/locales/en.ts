@@ -460,10 +460,9 @@ export default {
   'notice.unknownWord': '(unknown)',
   'notice.summonCircle.title': 'Summoning barrier reminder',
   'notice.abyss.title': 'Purple rift reminder',
-  'notice.abyss.preview': 'The purple rift is expected to open at {time}.',
-  'notice.abyss.open': 'The purple rift is open. Enter by {time}.',
-  'notice.abyss.announcement': 'Received a purple rift stabilization announcement.',
-  'notice.abyss.shortcut': 'Detected a sign that the purple rift has appeared.',
+  'notice.abyss.preview': 'The purple rift is expected to open at {start} and close by {end}.',
+  'notice.abyss.open': 'The purple rift is open and will close by {end}.',
+  'notice.abyss.hint': 'The server announced a purple rift. Open the world map to update its opening hours.',
   'notice.summonCircle.body': '{who} · Remaining rewards: {left}',
   'notice.weekly.title': 'Weekly missions unfinished',
 

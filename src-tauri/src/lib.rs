@@ -1286,16 +1286,29 @@ fn guild_chat_guilds(state: State<'_, App>, found: State<'_, Arc<fs::Found>>) ->
     )
 }
 
-/// Every notice to come, as things stand at `now`; None until the game's names are read (they say what a mission
-/// takes, and name what is told of).
+/// Regional rift notices need no game names. Other reminders wait for those names.
 fn notice_plan(
     app: &AppHandle,
     now: f64,
     rules: &notify::NotifyConfig,
     dispatch: bool,
-) -> Option<Vec<notify::Planned>> {
+) -> Option<(Vec<notify::Planned>, notify::PlanScope)> {
     let st = app.state::<App>();
-    let game = st.game.get()?.clone();
+    let rift = st.region.region == "tw" && replay().is_none();
+    let rift_plan = |login: Option<(String, f64)>| {
+        app.state::<notify::Notifier>().plan_abyss(
+            login.as_ref().map(|(id, _)| id.as_str()),
+            rules,
+            now,
+            dispatch,
+        )
+    };
+    let Some(game) = st.game.get() else {
+        return rift.then(|| {
+            let login = st.engine.tracker.lock().live_login();
+            (rift_plan(login), notify::PlanScope::AbyssOnly)
+        });
+    };
     let barter = get_barter(app.state());
     let (progress, login) = {
         let tracker = st.engine.tracker.lock();
@@ -1310,14 +1323,8 @@ fn notice_plan(
         rules,
         now,
     );
-    if st.region.region == "tw" {
-        let notifier = app.state::<notify::Notifier>();
-        plan.extend(notifier.plan_abyss(
-            login.as_ref().map(|(id, _)| id.as_str()),
-            rules,
-            now,
-            dispatch,
-        ));
+    if rift {
+        plan.extend(rift_plan(login));
         plan.sort_by(|a, b| a.at.total_cmp(&b.at).then_with(|| a.key.cmp(&b.key)));
     }
     let mut unknown = std::collections::BTreeMap::new();
@@ -1327,7 +1334,7 @@ fn notice_plan(
         }
     }
     note_markers(&st, &unknown);
-    Some(plan)
+    Some((plan, notify::PlanScope::Full))
 }
 
 /// The language notices go to `device` in (one that has not said what it is: the app's).
@@ -1361,7 +1368,9 @@ fn notifications(app: AppHandle, device: Option<String>) -> notify::NotifyList {
     let lang = notice_language(&app, device.as_deref());
     let now = notify::unix_now();
     let rules = app.state::<App>().config.lock().notify.clone();
-    let plan = notice_plan(&app, now, &rules, false).unwrap_or_default();
+    let plan = notice_plan(&app, now, &rules, false)
+        .map(|(plan, _)| plan)
+        .unwrap_or_default();
     app.state::<notify::Notifier>()
         .store
         .lock()
@@ -1497,9 +1506,9 @@ fn watch_notices(app: AppHandle, inbox: std::sync::mpsc::Receiver<Vec<abyss::Inp
             notifier.expire(now);
             let mut delay = notify::TICK;
             let rules = st.config.lock().notify.clone();
-            if let Some(plan) = notice_plan(&app, now, &rules, true) {
+            if let Some((plan, scope)) = notice_plan(&app, now, &rules, true) {
                 let quiet = rules.quiet.contains(engine::local_minute(now));
-                notifier.tick(&plan, &rules, now, quiet);
+                notifier.tick_scoped(&plan, &rules, now, quiet, scope);
                 // Recheck eligibility at the earliest scheduled boundary.
                 if let Some(next) = plan.iter().find(|p| {
                     p.at > now
