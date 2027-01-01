@@ -117,14 +117,29 @@ pub struct Config {
     pub language: Language,
     /// Which notifications are made, and when (src/notify.rs).
     pub notify: crate::notify::NotifyConfig,
-    /// Receive community times on this desktop, independently of sharing.
-    #[serde(default)]
-    pub abyss_subscribe: bool,
+    /// The desktop user has answered the first-start sharing question.
+    #[serde(default, with = "first_start")]
+    #[cfg_attr(test, ts(type = "boolean"))]
+    pub first_start: bool,
     /// Allow the core to share direct observations during live capture.
     #[serde(default)]
     pub abyss_share: bool,
     /// The floating windows over the game (src/overlay.rs).
     pub overlay: crate::overlay::OverlayConfig,
+}
+
+// The desktop and offline importers both read Config. Accept an unanswered
+// null on input, but always write a boolean.
+mod first_start {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+        Ok(Option::<bool>::deserialize(d)?.unwrap_or(false))
+    }
+
+    pub fn serialize<S: Serializer>(value: &bool, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bool(*value)
+    }
 }
 
 /// The barter shop stock page's own choices, kept in each account's profile (`barter.json`) so every device shows the
@@ -289,7 +304,7 @@ impl Default for Config {
             start_in_tray: false,
             language: Language::Auto,
             notify: Default::default(),
-            abyss_subscribe: false,
+            first_start: false,
             abyss_share: false,
             overlay: Default::default(),
         }
@@ -369,7 +384,17 @@ impl Config {
         remote: bool,
     ) -> Result<Self, Msg> {
         let merged = merge(&object(self), base, changes)?;
-        let next = self.with_changes(&merged, remote)?;
+        let mut next = self.with_changes(&merged, remote)?;
+        if changes.contains_key("firstStart")
+            && (self.first_start || !next.first_start || !changes.contains_key("abyssShare"))
+        {
+            return Err(invalid());
+        }
+        // An explicit choice in System settings after dismissing the prompt
+        // is also an answer. Unrelated changes never opt a legacy user in.
+        if changes.contains_key("abyssShare") {
+            next.first_start = true;
+        }
         let normalized = object(&next);
         if !matches_fields(&normalized, &merged)
             || !next.overlay.valid_changes(&self.overlay)
@@ -622,7 +647,7 @@ pub const SETTINGS: &[Setting] = &[
     s("startInTray", true, false),
     s("language", true, false),
     s("notify", true, false),
-    s("abyssSubscribe", false, false),
+    s("firstStart", false, false),
     s("abyssShare", false, false),
     s("overlay", false, false),
 ];
@@ -871,8 +896,8 @@ impl OperationLog {
         }
     }
 
-    /// Before starting either transport, treat any uncertain local edit as
-    /// an opt-out. Receipts intentionally don't contain the submitted values.
+    /// A legacy grant is not an answer. An interrupted local edit must
+    /// never resurrect a previously saved grant.
     pub fn recover_consent(&mut self, config: &KeptFile<Config>) {
         let uncertain = |field: &str| {
             !self.readable
@@ -883,10 +908,9 @@ impl OperationLog {
                 })
         };
         let mut c = config.lock();
-        let old = (c.abyss_share, c.abyss_subscribe);
-        c.abyss_share &= !uncertain("abyssShare");
-        c.abyss_subscribe &= !uncertain("abyssSubscribe");
-        self.consent_pending = old != (c.abyss_share, c.abyss_subscribe);
+        let old = c.abyss_share;
+        c.abyss_share &= c.first_start && !uncertain("abyssShare");
+        self.consent_pending = old && c.first_start && !c.abyss_share;
     }
 
     pub fn begin_settings(&mut self, record: OperationRecord, config: &KeptFile<Config>) -> bool {
@@ -1081,27 +1105,46 @@ impl<T: Serialize + DeserializeOwned + Default> KeptFile<T> {
 }
 
 impl KeptFile<Config> {
-    /// The caller serializes this with settings. Publish only a key already saved.
-    /// A pending settings save owns the entire file and may not be completed here.
     pub fn rotate_key(&self, admin: bool) -> Option<Config> {
         let key = crate::web::new_key();
+        self.save_edit(
+            |c| c.web_enabled && (!admin || c.web_admin),
+            |c| {
+                if admin {
+                    c.web_admin_key = key.clone()
+                } else {
+                    c.web_key = key.clone()
+                }
+            },
+        )
+    }
+
+    pub fn answer_sharing(&self, share: bool) -> Option<Config> {
+        self.save_edit(
+            |c| !c.first_start,
+            |c| {
+                c.first_start = true;
+                c.abyss_share = share;
+            },
+        )
+    }
+
+    /// Serialized with settings. Publish just the edited fields after the
+    /// write, preserving any adapter detection that finished in the meantime.
+    fn save_edit(
+        &self,
+        allowed: impl FnOnce(&Config) -> bool,
+        edit: impl Fn(&mut Config),
+    ) -> Option<Config> {
         let (ticket, bytes) = {
             let current = self.lock();
-            let mut candidate = current.clone();
-            if !self.trusted
-                || self.reserved()
-                || !candidate.web_enabled
-                || (admin && !candidate.web_admin)
-            {
+            if !self.trusted || self.reserved() || !allowed(&current) {
                 return None;
             }
-            if admin {
-                candidate.web_admin_key = key.clone()
-            } else {
-                candidate.web_key = key.clone()
-            }
+            let mut candidate = current.clone();
+            edit(&mut candidate);
             let bytes = serde_json::to_vec_pretty(&candidate).ok()?;
-            self.reserve("rotation");
+            self.reserve("edit");
             (self.file.ticket(), bytes)
         };
         let saved = self.file.write(ticket, bytes).is_ok();
@@ -1110,11 +1153,7 @@ impl KeptFile<Config> {
         if !saved {
             return None;
         }
-        if admin {
-            live.web_admin_key = key
-        } else {
-            live.web_key = key
-        }
+        edit(&mut live);
         Some(live.clone())
     }
 }
@@ -1215,8 +1254,6 @@ mod remote_tests {
         let c: Config = serde_json::from_value(old).unwrap();
         let rules = serde_json::to_value(&c.notify).unwrap();
         assert_eq!(rules["abyss"]["leadMins"], 5);
-        assert_eq!(rules["abyssFirstMinute"], 480);
-        assert_eq!(rules["abyssLastMinute"], 1320);
         let mut legacy = serde_json::to_value(&c.notify).unwrap();
         legacy["abyssCharacters"] = json!(["123"]);
         legacy["summonCharacters"] = json!(["456"]);
@@ -1224,7 +1261,9 @@ mod remote_tests {
         legacy["abyssLastMinute"] = json!(9);
         legacy["abyss"]["leadMins"] = json!(60);
         let upgraded: crate::notify::NotifyConfig = serde_json::from_value(legacy.clone()).unwrap();
-        legacy.as_object_mut().unwrap().remove("abyssCharacters");
+        for key in ["abyssCharacters", "abyssFirstMinute", "abyssLastMinute"] {
+            legacy.as_object_mut().unwrap().remove(key);
+        }
         assert_eq!(serde_json::to_value(upgraded).unwrap(), legacy);
         let base = changes(json!({"notify":{"abyss":{"leadMins":5}}}));
         for lead in [0, 60, 61] {
@@ -1456,6 +1495,17 @@ mod remote_tests {
                 .iter()
                 .all(|k| saved.get(*k).is_none())
         );
+    }
+
+    #[test]
+    fn first_start_null_reads_as_false_in_direct_config_imports() {
+        let mut old = serde_json::to_value(Config::default()).unwrap();
+        old["firstStart"] = serde_json::Value::Null;
+        old["port"] = serde_json::json!(17001);
+        let restored: Config = serde_json::from_value(old).unwrap();
+        assert_eq!(restored.port, 17001);
+        assert!(!restored.first_start);
+        assert_eq!(serde_json::to_value(restored).unwrap()["firstStart"], false);
     }
 
     #[test]

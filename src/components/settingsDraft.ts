@@ -49,8 +49,6 @@ const server = [
   'summonCharacters',
   'summonFirstHour',
   'summonLastHour',
-  'abyssFirstMinute',
-  'abyssLastMinute',
   'quiet',
   'from',
   'to',
@@ -67,7 +65,6 @@ const server = [
   'updateRate',
 ] as const
 const local = [
-  'abyssSubscribe',
   'abyssShare',
   'nic',
   'web',
@@ -137,12 +134,10 @@ export function createDraft(target: Target, source: Settings) {
   // A partially edited range survives tab switches but never replaces the last valid pair.
   type Range = { partial?: { start?: string; end?: string } }
   const range = reactive<Range>({})
-  const abyssRange = reactive<Range>({})
   function enabled(key: Key) {
     if (!keys.includes(key)) return false
     if (key === 'summonCharacters' || key === 'summonFirstHour' || key === 'summonLastHour')
       return !!value.notice && !!value.channels6
-    if (key === 'abyssFirstMinute' || key === 'abyssLastMinute') return !!value.notice && !!value.channels7
     if (key === 'quiet' || deliveries.some((r) => r.key === key)) return !!value.notice
     if (key === 'from' || key === 'to') return !!value.notice && !!value.quiet
     const rule = deliveries.find((r) => r.lead === key)
@@ -154,24 +149,20 @@ export function createDraft(target: Target, source: Settings) {
       return !!value.pops
     return true
   }
-  function editTime(start?: string, end?: string, kind: 'quiet' | 'abyss' = 'quiet') {
-    const from = kind === 'quiet' ? 'from' : 'abyssFirstMinute'
-    const to = kind === 'quiet' ? 'to' : 'abyssLastMinute'
-    const current = kind === 'quiet' ? range : abyssRange
-    if (!enabled(from)) return
+  function editTime(start?: string, end?: string) {
+    if (!enabled('from')) return
     if (!start || !end) {
-      current.partial = { start, end }
+      range.partial = { start, end }
       return
     }
-    delete current.partial
-    value[from] = start
-    value[to] = end
+    delete range.partial
+    value.from = start
+    value.to = end
   }
   function set(key: Exclude<Key, Numeric | 'from' | 'to'>, next: string | boolean | number) {
     if (!enabled(key)) return
     value[key] = next
     if (!enabled('from')) delete range.partial
-    if (!enabled('abyssFirstMinute')) delete abyssRange.partial
     for (const k of numbers)
       if (!enabled(k)) {
         delete raw[k]
@@ -194,17 +185,13 @@ export function createDraft(target: Target, source: Settings) {
     if (!issue(key, next)) value[key] = Number(next)
     if (errors[key]) check(key)
   }
-  function validate(): Numeric | 'quietTime' | 'abyssTime' | undefined {
+  function validate(): Numeric | 'quietTime' | undefined {
     for (const k of numbers) if (enabled(k)) check(k)
-    return (
-      numbers.find((k) => errors[k]) ?? (range.partial ? 'quietTime' : abyssRange.partial ? 'abyssTime' : undefined)
-    )
+    return numbers.find((k) => errors[k]) ?? (range.partial ? 'quietTime' : undefined)
   }
   function changed(key: Key) {
     if (range.partial && key === 'from' && !range.partial.start) return true
     if (range.partial && key === 'to' && !range.partial.end) return true
-    if (abyssRange.partial && key === 'abyssFirstMinute' && !abyssRange.partial.start) return true
-    if (abyssRange.partial && key === 'abyssLastMinute' && !abyssRange.partial.end) return true
     if (key in bounds) {
       const field = key as Numeric
       if (raw[field] !== undefined && issue(field, raw[field])) return true
@@ -233,7 +220,6 @@ export function createDraft(target: Target, source: Settings) {
     errors,
     enabled,
     range,
-    abyssRange,
     editTime,
     input,
     set,
@@ -273,7 +259,6 @@ const minutes = (input: Settings[Key]) => {
 }
 
 const fields = {
-  abyssSubscribe: 'abyssSubscribe',
   abyssShare: 'abyssShare',
   language: 'language',
   tray: 'startInTray',
@@ -322,8 +307,6 @@ export function settingsValues(c: Config, p: Prefs): Settings {
     summonCharacters: [...n.summonCharacters].sort().join(','),
     summonFirstHour: n.summonFirstHour,
     summonLastHour: n.summonLastHour,
-    abyssFirstMinute: time(n.abyssFirstMinute),
-    abyssLastMinute: time(n.abyssLastMinute),
     quiet: n.quiet.on,
     from: time(n.quiet.from),
     to: time(n.quiet.to),
@@ -382,8 +365,6 @@ export function configPatch(v: Partial<Settings>, devices: DeviceInfo[]): Partia
   if (v.summonCharacters !== undefined) n.summonCharacters = String(v.summonCharacters).split(',').filter(Boolean)
   if (v.summonFirstHour !== undefined) n.summonFirstHour = v.summonFirstHour
   if (v.summonLastHour !== undefined) n.summonLastHour = v.summonLastHour
-  if (v.abyssFirstMinute !== undefined) n.abyssFirstMinute = minutes(v.abyssFirstMinute)
-  if (v.abyssLastMinute !== undefined) n.abyssLastMinute = minutes(v.abyssLastMinute)
   const quiet: Record<string, unknown> = {}
   if (v.quiet !== undefined) quiet.on = v.quiet
   if (v.from !== undefined) quiet.from = minutes(v.from)

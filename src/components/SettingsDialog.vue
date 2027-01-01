@@ -173,6 +173,12 @@ function channelNames(mask: number) {
   )
 }
 const receipt = computed(() => props.operations.results?.[target.value])
+// A new sharing grant waits for the config write. Revocation is immediate.
+const sharingPending = computed(() => {
+  const record = receipt.value?.record
+  return target.value === 'local' && unresolved.value?.status === 'partial' &&
+    record?.config === 'failed' && record.fields.includes('abyssShare') && props.settings.local.abyssShare === true
+})
 const automatic = computed(() => receipt.value?.automatic ?? 'tw')
 const risks = computed(() => risksFor(draft.value, props.caps.capturing, automatic.value, receipt.value?.active))
 const devicePending = computed(() => props.operations.devicePending?.[target.value] === true)
@@ -286,18 +292,17 @@ async function requestApply(confirmed = false) {
   const bad = d.validate()
   if (bad) {
     close('settings-result')
-    const badTab = bad === 'quietTime' || bad === 'abyssTime' ? 'notify' : bounds[bad][2]
+    const badTab = bad === 'quietTime' ? 'notify' : bounds[bad][2]
     select(badTab)
     await nextTick()
     // TabsContent mounts through Presence after the selected tab changes.
     requestAnimationFrame(() => {
       if (d !== draft.value || tab.value !== badTab) return
-      if (bad === 'quietTime' || bad === 'abyssTime') {
-        const kind = bad === 'quietTime' ? 'quiet' : 'abyss'
-        const { partial } = kind === 'quiet' ? d.range : d.abyssRange
+      if (bad === 'quietTime') {
+        const { partial } = d.range
         if (!partial) return
         const side = partial.start ? 'end' : 'start'
-        const input = root.value?.querySelector<HTMLElement>('[data-testid=' + kind + '-' + side + '] [role=spinbutton]')
+        const input = root.value?.querySelector<HTMLElement>('[data-testid=quiet-' + side + '] [role=spinbutton]')
         input?.focus({ preventScroll: true })
         input?.scrollIntoView({ block: 'center' })
       } else if (d.errors[bad]) root.value?.querySelector<HTMLElement>('#cfg-' + bad)?.focus()
@@ -555,7 +560,9 @@ defineExpose({requestClose: () => leave('close')})
                       ? t.devicePending
                       : restart
                         ? t.restartNeeded
-                        : t[unresolved.status]
+                        : sharingPending
+                          ? t.sharingPending
+                          : t[unresolved.status]
                   : draft.count
                     ? text(locale, 'barter.changed', { n: draft.count })
                     : t.unchanged
@@ -667,6 +674,7 @@ defineExpose({requestClose: () => leave('close')})
         :restart="result === 'partial' ? restart : undefined"
         :device="result === 'partial' && devicePending"
         :push="result === 'partial' && target === 'viewer'"
+        :sharing-pending="result === 'partial' && sharingPending"
         @cancel="result = undefined"
         @resume="resume"
       />

@@ -43,11 +43,7 @@ fn login(s: &mut Store, id: u64) {
     s.abyss.apply(Input::Identity(id), clock(START));
 }
 fn rules() -> NotifyConfig {
-    let mut cfg = NotifyConfig {
-        abyss_first_minute: 0,
-        abyss_last_minute: 1439,
-        ..Default::default()
-    };
+    let mut cfg = NotifyConfig::default();
     cfg.abyss.channels = Channel::PROVIDED.to_vec();
     cfg
 }
@@ -258,37 +254,22 @@ fn game_time_trumps_host_time_and_rollback_cannot_reopen_an_expired_window() {
 }
 
 #[test]
-fn hours_include_both_end_minutes_and_do_not_catch_up_after_exclusion() {
-    let mut cfg = rules();
-    cfg.abyss_first_minute = 1320;
-    cfg.abyss_last_minute = 480;
-    for (minute, allowed) in [
-        (1320, true),
-        (0, true),
-        (480, true),
-        (481, false),
-        (1319, false),
-    ] {
-        assert_eq!(cfg.allows_abyss_minute(minute), allowed);
+fn signed_out_rift_opening_crosses_midnight_with_global_quiet_hours() {
+    let local = i64::from(crate::engine::local_minute(seconds(START)));
+    let start = START + (1435 - local) * 60_000;
+    let now = clock(start + 5 * 60_000);
+    for quiet in [false, true] {
+        let mut s = Store::default();
+        let mut cfg = NotifyConfig::default();
+        cfg.quiet.on = quiet;
+        cfg.quiet.from = 23 * 60;
+        cfg.quiet.to = 60;
+        s.abyss
+            .observe(signal(Kind::Window, now.ms, start, 0), Origin::Live, now);
+        assert_eq!(tick(&mut s, "", now, &cfg), 1);
+        assert_eq!(s.log[0].quiet, quiet);
+        assert_eq!(tick(&mut s, "", clock(now.ms + 1000), &cfg), 0);
     }
-    let mut s = Store::default();
-    login(&mut s, 1);
-    let now = clock(START + 60_000);
-    let minute = crate::engine::local_minute(now.ms as f64 / 1000.);
-    cfg.abyss_first_minute = (minute + 1) % 1440;
-    cfg.abyss_last_minute = cfg.abyss_first_minute;
-    s.abyss.merge_snapshot(snapshot(now.ms), now);
-    assert_eq!(tick(&mut s, "1", now, &cfg), 0);
-    assert_eq!(tick(&mut s, "1", clock(now.ms + 60000), &cfg), 0);
-    let mut s = Store::default();
-    login(&mut s, 1);
-    s.abyss.merge_snapshot(snapshot(now.ms), now);
-    let mut cfg = rules();
-    cfg.quiet.on = true;
-    cfg.quiet.from = minute;
-    cfg.quiet.to = (minute + 1) % 1440;
-    assert_eq!(tick(&mut s, "1", now, &cfg), 1);
-    assert!(s.log[0].quiet);
 }
 
 #[test]
@@ -604,7 +585,7 @@ fn unknown_identity_does_not_suppress_a_hint_or_confirmed_opening() {
         if kind != Kind::Window {
             assert_eq!(
                 s.log[0].shown(Language::ZhTw).body,
-                "收到紫洞伺服器公告，請開啟大地圖更新紫洞開放時段。"
+                "偵測到紫洞訊號，紫洞可能已經開放。"
             );
         }
     }
@@ -616,11 +597,18 @@ fn localized_rift_times_include_closing_and_old_hints_share_one_message() {
     let at = |minute| window(START + (minute - local) * 60_000);
     assert_eq!(
         Stage::Preview(at(267)).words(Language::ZhTw).1,
-        "紫洞預計於 04:27 開啟，將於 04:42 前關閉"
+        "時段：04:27 ~ 04:42"
     );
     assert_eq!(
         Stage::Open(at(267)).words(Language::ZhTw).1,
-        "紫洞開啟，將於 04:42 前關閉"
+        "紫洞已開放，時段：04:27 ~ 04:42"
+    );
+    assert_eq!(
+        Stage::Hint.words(Language::ZhTw),
+        (
+            "紫洞提醒".into(),
+            "偵測到紫洞訊號，紫洞可能已經開放。".into()
+        )
     );
     let old = |key| serde_json::from_value::<Stage>(serde_json::json!(key)).unwrap();
     for lang in [Language::ZhTw, Language::Ja, Language::En] {
@@ -628,7 +616,7 @@ fn localized_rift_times_include_closing_and_old_hints_share_one_message() {
         let preview = Stage::Preview(w).words(lang).1;
         let open = Stage::Open(w).words(lang).1;
         assert!(preview.contains("23:55") && preview.contains("00:10"));
-        assert!(!open.contains("23:55") && open.contains("00:10"));
+        assert!(open.contains("23:55") && open.contains("00:10"));
         assert_eq!(old("shortcut").words(lang), old("announcement").words(lang));
     }
 }

@@ -163,12 +163,6 @@ fn default_summon_last_hour() -> u32 {
 fn default_abyss() -> NotifyRule {
     NotifyRule::new(5)
 }
-fn abyss_first() -> u32 {
-    8 * 60
-}
-fn abyss_last() -> u32 {
-    22 * 60
-}
 
 /// The host's notification settings: which notices are made, and when (kept in `Config`; a viewer with the admin key
 /// may change them too). What a device does with them is its own (`DevicePrefs`).
@@ -195,11 +189,6 @@ pub struct NotifyConfig {
     pub summon_last_hour: u32,
     #[serde(default = "default_abyss")]
     pub abyss: NotifyRule,
-    /// Local minutes from midnight, inclusive. 0 through 1439 covers the whole day.
-    #[serde(default = "abyss_first")]
-    pub abyss_first_minute: u32,
-    #[serde(default = "abyss_last")]
-    pub abyss_last_minute: u32,
     pub quiet: QuietHours,
 }
 
@@ -218,8 +207,6 @@ impl Default for NotifyConfig {
             summon_first_hour: default_summon_first_hour(),
             summon_last_hour: default_summon_last_hour(),
             abyss: default_abyss(),
-            abyss_first_minute: abyss_first(),
-            abyss_last_minute: abyss_last(),
             quiet: QuietHours::default(),
         }
     }
@@ -245,8 +232,6 @@ impl NotifyConfig {
         }
         self.summon_circle.lead_mins = 0;
         self.abyss.lead_mins = self.abyss.lead_mins.min(60);
-        self.abyss_first_minute = self.abyss_first_minute.min(1439);
-        self.abyss_last_minute = self.abyss_last_minute.min(1439);
         self.summon_first_hour = self.summon_first_hour.min(23);
         self.summon_last_hour = self.summon_last_hour.min(23);
         self.quiet.from %= 24 * 60;
@@ -260,15 +245,6 @@ impl NotifyConfig {
             (first..=last).contains(&hour)
         } else {
             hour >= first || hour <= last
-        }
-    }
-
-    pub(crate) fn allows_abyss_minute(&self, minute: u32) -> bool {
-        let (first, last) = (self.abyss_first_minute, self.abyss_last_minute);
-        if first <= last {
-            (first..=last).contains(&minute)
-        } else {
-            minute >= first || minute <= last
         }
     }
 
@@ -1267,7 +1243,6 @@ impl Store {
                 .iter()
                 .any(|n| n.id == r.notice && matches!(n.subject, Subject::Abyss { .. }))
                 || (!quiet
-                    && rules.allows_abyss_minute(crate::engine::local_minute(now))
                     && rules.abyss.channels.contains(&r.channel)
                     && plan.iter().any(|p| self.abyss.receipt(p) == Some(r.notice)))
         });
@@ -2914,10 +2889,10 @@ mod tests {
     }
 
     #[test]
-    fn abyss_preview_retries_stop_outside_the_current_local_minute_range() {
+    fn abyss_preview_retries_across_midnight_before_login() {
         use crate::abyss::{AbyssState, Clock, Snapshot, plan_abyss};
         let rules = NotifyConfig::default();
-        let at = NOW + (1320. - f64::from(crate::engine::local_minute(NOW))) * 60.;
+        let at = NOW + (1439. - f64::from(crate::engine::local_minute(NOW))) * 60.;
         let t = (at * 1000.) as i64;
         let snapshot: Snapshot = serde_json::from_value(serde_json::json!({
             "schemaVersion":1,"region":"TW","revision":1,"mode":"ready",
@@ -2944,11 +2919,12 @@ mod tests {
         assert_eq!(store.retries.len(), 1);
         let plan = plan_abyss(&mut store.abyss, None, &rules, Clock::at(at + 60.));
         store.due(&plan, &rules, at + 60., false);
-        assert!(
+        assert_eq!(
             store
-                .retries_due(at + 60., PlanScope::Full)
+                .retries_due(at + 60., PlanScope::AbyssOnly)
                 .attempts
-                .is_empty()
+                .len(),
+            1
         );
     }
 
@@ -2986,11 +2962,7 @@ mod tests {
                 ],
                 &Default::default(),
             );
-            let mut rules = NotifyConfig {
-                abyss_first_minute: 0,
-                abyss_last_minute: 1439,
-                ..Default::default()
-            };
+            let mut rules = NotifyConfig::default();
             rules.abyss.channels = Channel::PROVIDED.to_vec();
             let t = (NOW * 1000.) as i64;
             let start = t - 895_000;
@@ -3077,11 +3049,7 @@ mod tests {
                 .collect(),
             &Default::default(),
         );
-        let mut rules = NotifyConfig {
-            abyss_first_minute: 0,
-            abyss_last_minute: 1439,
-            ..Default::default()
-        };
+        let mut rules = NotifyConfig::default();
         rules.abyss.channels = Channel::PROVIDED.to_vec();
         let start = (NOW * 1000.) as i64;
         let signal = |kind: Kind, at| {
@@ -3112,11 +3080,15 @@ mod tests {
         for (_, seen) in &sinks {
             assert_eq!(seen.lock().len(), 1);
             assert_eq!(seen.lock()[0].id, 1);
+            assert_eq!(
+                seen.lock()[0].shown(Language::ZhTw).body,
+                "偵測到紫洞訊號，紫洞可能已經開放。"
+            );
         }
         let list = notifier.store.lock().list(&[], NOW + 1., Language::ZhTw);
         assert_eq!(list.items.len(), 1);
         assert_eq!(list.items[0].id, 1);
-        assert!(list.items[0].body.starts_with("紫洞開啟，將於 "));
+        assert!(list.items[0].body.starts_with("紫洞已開放，時段："));
         let persisted: Store =
             serde_json::from_slice(&serde_json::to_vec(&*notifier.store.lock()).unwrap()).unwrap();
         written(&path, &persisted);

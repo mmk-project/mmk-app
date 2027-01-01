@@ -181,6 +181,35 @@ export function hostSettings(app: Application, display: Display, update?: Return
   const pending: Partial<Record<Command, CommandTicket>> = {}
   const busy = new Set<Command>()
   const local = () => target === 'local' && authorized()
+  async function answerSharing(share: boolean): Promise<Outcome> {
+    if (!local() || !app.config || app.config.firstStart || original || recovery.local || submitting)
+      return 'failed'
+    submitting = true
+    try {
+      const previous = await api.settings({ operation: 'query' })
+      if (!local() || !previous.trusted || (!previous.ended && ['partial', 'unknown'].includes(previous.outcome)))
+        return 'failed'
+      const ticket = { id: operationId(), version: previous.next }
+      // Include the explicit refusal even when the old value was already false.
+      const reply = await api.settings({
+        operation: 'apply',
+        ...ticket,
+        base: { firstStart: false, abyssShare: false },
+        changes: { firstStart: true, abyssShare: share },
+      }).catch(() => api.settings({ operation: 'query', ...ticket }))
+      if (reply.outcome === 'failed') return 'failed'
+      const record = reply.record
+      if (!record?.applied || record.id !== ticket.id || record.version !== ticket.version || record.config !== 'ok')
+        return 'unknown'
+      app.config = await api.getConfig()
+      return app.config.firstStart && app.config.abyssShare === share ? 'ok' : 'unknown'
+    } catch {
+      return 'unknown'
+    } finally {
+      submitting = false
+    }
+  }
+
   async function finish(kind: Command, reply: CommandReply): Promise<Outcome> {
     if (!local()) return 'unknown'
     receipts[kind] = reply
@@ -396,5 +425,5 @@ export function hostSettings(app: Application, display: Display, update?: Return
   } satisfies SettingsOperations
   // Access can be revoked after dispatch, before the dialog records a recovery entry.
   const hasPendingHostSettings = () => target === 'host' && !!(original || recovery.host)
-  return { settings, refresh, updateLocked, operations, testNic, hasPendingHostSettings }
+  return { settings, refresh, updateLocked, operations, testNic, hasPendingHostSettings, answerSharing }
 }

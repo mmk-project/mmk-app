@@ -55,7 +55,7 @@ const { numberField, error } = settingsNumbers(props, bounds)
 <template>
   <div v-if="section === 'range'" class="ctl-setting-row gap-x-2">
     <span class="text-base font-medium">{{ t.range }}</span>
-    <NotificationTime :draft="draft" :locale="locale" kind="quiet" />
+    <NotificationTime :draft="draft" :locale="locale" />
   </div>
   <div v-else class="@container">
     <div class="px-3 py-2 border-b border-line flex flex-wrap items-center gap-3 text-chip text-xs">
@@ -147,13 +147,7 @@ const { numberField, error } = settingsNumbers(props, bounds)
           </template>
         </span>
       </div>
-      <template v-if="rule.key === 'channels7'">
-        <div class="basis-full flex flex-wrap items-center justify-end gap-1 text-chip text-xs">
-          <span>{{ t.summonHours }}</span>
-          <NotificationTime :draft="draft" :locale="locale" kind="abyss" />
-        </div>
-        <small class="basis-full text-muted text-xs">{{ t.abyssHint }}</small>
-      </template>
+      <small v-if="rule.key === 'channels7'" class="basis-full text-muted text-xs">{{ t.abyssHint }}</small>
     </div>
   </div>
 </template>

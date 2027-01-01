@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::Message;
 fn only_the_desktop_can_opt_in_and_remote_edits_preserve_its_choices() {
     let defaults = Config::default();
     let mut old = serde_json::to_value(&defaults).unwrap();
-    for key in ["abyssSubscribe", "abyssShare"] {
+    for key in ["firstStart", "abyssShare"] {
         assert_eq!(old[key], false);
         old.as_object_mut().unwrap().remove(key);
         let base = json!({key: false});
@@ -30,7 +30,7 @@ fn only_the_desktop_can_opt_in_and_remote_edits_preserve_its_choices() {
     let restored: Config = serde_json::from_value(old).unwrap();
     let local = restored
         .with_changes(
-            json!({"abyssSubscribe": true, "abyssShare": true})
+            json!({"firstStart": true, "abyssShare": true})
                 .as_object()
                 .unwrap(),
             false,
@@ -44,7 +44,8 @@ fn only_the_desktop_can_opt_in_and_remote_edits_preserve_its_choices() {
         )
         .unwrap();
     let saved = serde_json::to_value(remote).unwrap();
-    assert_eq!(saved["abyssSubscribe"], true);
+    assert_eq!(saved["firstStart"], true);
+    assert!(saved.get("abyssSubscribe").is_none());
     assert_eq!(saved["abyssShare"], true);
     assert_eq!(saved["idleSecs"], 25.0);
 }
@@ -133,6 +134,124 @@ fn skipped_revisions_replace_all_fields_and_equal_only_refreshes_the_clock() {
     assert!(state.community.is_none());
 }
 
+fn startup_config(dir: &std::path::Path) -> crate::config::KeptFile<Config> {
+    let file = crate::config::KeptFile::<Config>::load(
+        dir.join("config.json"),
+        "config",
+        &crate::fs::Found::default(),
+    );
+    let _ = crate::open_settings(dir, &file);
+    file
+}
+
+#[test]
+fn subscription_requires_a_readable_or_genuinely_missing_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let verify = |receive| {
+        let config = startup_config(dir.path()).lock().clone().clamped();
+        let mut consent = Consent::default();
+        consent.configure(&config);
+        for live in [false, true] {
+            consent.live = live;
+            assert_eq!(
+                consent.sync(Some(true), |_| panic!("unexpected upload")),
+                Reporting::Off
+            );
+            assert_eq!(consent.receiving(), receive);
+        }
+    };
+    verify(true);
+    let mut disabled = Config::default();
+    disabled.notify.enabled = false;
+    std::fs::write(&path, serde_json::to_vec(&disabled).unwrap()).unwrap();
+    verify(false);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    verify(false);
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, b"{").unwrap();
+    verify(false);
+}
+
+#[test]
+fn replacement_config_stays_unsubscribed_until_rift_alerts_are_reenabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    std::fs::write(&path, b"{").unwrap();
+    let open = || startup_config(dir.path());
+    // Startup replaces a damaged file when it saves a new web key.
+    let replacement = open();
+    assert!(!replacement.trusted);
+    replacement.lock().web_key = crate::web::new_key();
+    replacement.save().unwrap();
+    let next = open();
+    assert!(next.trusted);
+    let config = next.lock().clone().clamped();
+    let mut consent = Consent::default();
+    consent.configure(&config);
+    assert!(!consent.receiving());
+    let mut expected = Config::default().clamped().notify;
+    expected.abyss.channels.clear();
+    assert_eq!(config.notify, expected);
+
+    *next.lock() = config
+        .checked_changes(
+            json!({"notify":{"abyss":{"channels":[]}}})
+                .as_object()
+                .unwrap(),
+            json!({"notify":{"abyss":{"channels":["app"]}}})
+                .as_object()
+                .unwrap(),
+            false,
+        )
+        .unwrap();
+    next.save().unwrap();
+    consent.configure(&open().lock());
+    assert!(consent.receiving());
+    assert!(!consent.share);
+}
+
+#[test]
+fn notification_channels_control_receipt_even_before_answering_or_after_refusal() {
+    let mut config = Config {
+        abyss_share: true,
+        ..Config::default()
+    };
+    let mut p = Consent::default();
+    p.live = true;
+    config.notify.abyss.lead_mins = 0;
+    p.configure(&config);
+    assert!(p.receiving());
+    assert_eq!(
+        p.sync(Some(true), |_| panic!("legacy permission")),
+        Reporting::Off
+    );
+    config.first_start = true;
+    config.abyss_share = false;
+    p.configure(&config);
+    assert!(p.receiving());
+    assert_eq!(p.sync(Some(true), |_| panic!("refused")), Reporting::Off);
+    config.notify.enabled = false;
+    config.abyss_share = true;
+    p.configure(&config);
+    assert!(!p.receiving());
+    assert_eq!(p.sync(Some(true), |on| on), Reporting::Active);
+    config.notify.enabled = true;
+    config.notify.abyss.channels.clear();
+    p.configure(&config);
+    assert!(!p.receiving());
+    config
+        .notify
+        .abyss
+        .channels
+        .push(crate::notify::Channel::Remote);
+    p.configure(&config);
+    assert!(p.receiving());
+    p.replay = true;
+    assert!(!p.receiving());
+}
+
 #[test]
 fn independent_opt_ins_do_not_reauthorize_on_replay_or_after_revocation() {
     let mut p = Consent::default();
@@ -210,8 +329,11 @@ async fn one_reader_recovers_after_handshake_failure_and_cancels_while_connected
     ));
     tokio::task::yield_now().await;
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let mut consent = Consent::default();
+    let mut config = Config::default();
     for _ in 0..4 {
-        sub.enable(true);
+        consent.configure(&config);
+        sub.enable(consent.receiving());
     }
     tokio::time::timeout(Duration::from_secs(4), async {
         while rx.try_recv().is_err() {
@@ -221,7 +343,13 @@ async fn one_reader_recovers_after_handshake_failure_and_cancels_while_connected
     .await
     .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 2);
-    sub.enable(false);
+    config.first_start = true;
+    consent.configure(&config);
+    sub.enable(consent.receiving());
+    assert!(rx.try_recv().is_err());
+    config.notify.abyss.channels.clear();
+    consent.configure(&config);
+    sub.enable(consent.receiving());
     assert!(matches!(
         &rx.try_recv().unwrap()[..],
         [Input::Snapshot(None)]
@@ -547,11 +675,7 @@ async fn snapshot_wakes_the_waiting_notice_thread_and_reaches_the_sink_in_under_
             notify::TICK
         ));
         let now = (notify::unix_now() * 1000.).floor() / 1000.;
-        let rules = NotifyConfig {
-            abyss_first_minute: 0,
-            abyss_last_minute: 1439,
-            ..Default::default()
-        };
+        let rules = NotifyConfig::default();
         let plan = notifier.plan_abyss(None, &rules, now, true);
         assert_eq!(
             notifier.tick_scoped(&plan, &rules, now, false, notify::PlanScope::AbyssOnly),

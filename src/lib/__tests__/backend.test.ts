@@ -35,6 +35,47 @@ describe('iconUrl', () => {
 })
 
 describe('settings_recovery through the application Backend', () => {
+  it.each([true, false])('records only an explicit local first-start choice (%s) and checks a lost reply', async (share) => {
+    const { DEFAULT_CONFIG, DEFAULT_PREFS } = await import('@/types')
+    const { hostSettings } = await import('@/components/settingsOperations')
+    const config = structuredClone(DEFAULT_CONFIG)
+    const edits: Record<string, unknown>[] = []
+    const app = { admin: true, config }
+    const display = { prefs: () => DEFAULT_PREFS, applyPrefs: vi.fn() }
+    useBackend({
+      ...backend(() => ''),
+      invoke: async (cmd, args) => {
+        if (cmd === 'get_config') return { ...config, firstStart: true, abyssShare: share, port: 17000 } as never
+        if (cmd !== 'set_config') throw new Error(cmd)
+        const request = args!.request as Record<string, unknown>
+        if (request.operation === 'apply') {
+          edits.push(request)
+          throw new Error('response lost')
+        }
+        return {
+          next: 'current',
+          trusted: true,
+          outcome: 'ok',
+          record: request.id ? { ...request, config: 'ok', applied: true } : null,
+        } as never
+      },
+    })
+    const local = hostSettings(app, display)
+    expect(await local.answerSharing(share)).toBe('ok')
+    expect(edits).toHaveLength(1)
+    expect(edits[0]?.changes).toEqual({ firstStart: true, abyssShare: share })
+    expect(edits[0]?.base).toEqual({ firstStart: false, abyssShare: false })
+    expect(edits[0]?.prefs).toBeUndefined()
+    expect(app.config).toMatchObject({ firstStart: true, abyssShare: share, port: 17000 })
+    expect(await local.answerSharing(!share)).toBe('failed')
+    expect(edits).toHaveLength(1)
+    const invoke = vi.fn()
+    useBackend({ ...backend(() => ''), readOnly: true, invoke })
+    const manager = hostSettings({ admin: true, config }, display)
+    expect(await manager.answerSharing(true)).toBe('failed')
+    expect(invoke).not.toHaveBeenCalled()
+  })
+
   it('sends the changed leaves once and queries a lost reply before saving only', async () => {
     const { DEFAULT_CONFIG, DEFAULT_PREFS } = await import('@/types')
     const { hostSettings } = await import('@/components/settingsOperations')

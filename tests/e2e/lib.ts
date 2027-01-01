@@ -87,6 +87,7 @@ export async function open(
     speed?: number
     font?: Font
     viewer?: boolean
+    firstRun?: boolean
     hostSettings?: boolean
     /** A viewer page older than its host (the fixture's host has a build it was not made from). */
     oldui?: boolean
@@ -115,6 +116,7 @@ export async function open(
   if (opts.live !== undefined) q.set('live', String(opts.live))
   if (opts.speed) q.set('speed', String(opts.speed))
   if (opts.viewer ?? isPhone(page)) q.set('viewer', '')
+  if (opts.firstRun) q.set('firstRun', '')
   if (opts.hostSettings) q.set('hostSettings', '')
   if (opts.oldui) q.set('oldui', '')
   if (opts.region) q.set('region', opts.region)

@@ -762,9 +762,9 @@ export type Config = {
    */
   notify: NotifyConfig
   /**
-   * Receive community times on this desktop, independently of sharing.
+   * The desktop user has answered the first-start sharing question.
    */
-  abyssSubscribe: boolean
+  firstStart: boolean
   /**
    * Allow the core to share direct observations during live capture.
    */
@@ -974,11 +974,6 @@ export type NotifyConfig = {
   summonFirstHour: number
   summonLastHour: number
   abyss: NotifyRule
-  /**
-   * Local minutes from midnight, inclusive. 0 through 1439 covers the whole day.
-   */
-  abyssFirstMinute: number
-  abyssLastMinute: number
   quiet: QuietHours
 }
 
@@ -2944,15 +2939,13 @@ export const DEFAULT_CONFIG: Config = {
       channels: ['app', 'remote'],
       leadMins: 5,
     },
-    abyssFirstMinute: 480,
-    abyssLastMinute: 1320,
     quiet: {
       on: false,
       from: 1380,
       to: 480,
     },
   },
-  abyssSubscribe: false,
+  firstStart: false,
   abyssShare: false,
   overlay: {
     noticeOn: true,

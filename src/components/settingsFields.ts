@@ -179,6 +179,9 @@ export function settingsGroups(
               ],
             },
             toggle('tray', l['settings.general.startInTray']),
+            ...(remote ? [] : [toggle('abyssShare', t.abyssShare,
+              t.abyssShareHint + ' ' + (caps.abyssReporting === 'unavailable' ? t.sharingUnavailable : t.sharingSupport),
+            )]),
             {
               kind: 'radio',
               key: 'close',
@@ -301,7 +304,7 @@ export function settingsGroups(
       ]
     case 'notify': {
       if (!viewer) {
-        const groups: Group[] = [
+        return [
           {
             title: t.notificationSettings,
             icon: 'bell',
@@ -317,17 +320,6 @@ export function settingsGroups(
             rows: [{ kind: 'delivery', key: 'channels', label: l['settings.notify.where'] }],
           },
         ]
-        if (!remote)
-          groups.push({
-            title: t.abyssCommunity,
-            icon: 'globe',
-            rows: [
-              toggle('abyssSubscribe', t.abyssSubscribe, t.abyssSubscribeHint),
-              toggle('abyssShare', t.abyssShare, t.abyssShareHint),
-              info('abyssReporting', t.abyssStatus, t.reporting[caps.abyssReporting ?? 'unknown'], t.abyssRetention),
-            ],
-          })
-        return groups
       }
       const hints = {
         install: l['viewerSettings.iphoneHint'],
