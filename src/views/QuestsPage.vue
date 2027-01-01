@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { useIntervalFn } from '@vueuse/core'
-import { useDisplayTime } from '@/lib/displayTime'
 import { computed, onMounted } from 'vue'
 import ActivityHeader from '@/components/ActivityHeader.vue'
 import QuestBoard from '@/components/QuestBoard.vue'
@@ -9,22 +8,16 @@ import { lang, t } from '@/lib/i18n'
 import { arbeitLog, questLog } from '@/lib/quests'
 import { useCharacterStore } from '@/stores/character'
 import { useNamesStore } from '@/stores/names'
-import { usePageCharacter } from '@/lib/activityPage'
-import { useProgressNow } from '@/stores/progressNow'
+import { useActivityPage } from '@/lib/activityPage'
 import { isCharacter } from '@/lib/character'
 
-const { chars, pick, char } = usePageCharacter()
+const { chars, pick, char, charNow, now } = useActivityPage()
 const names = useNamesStore()
 const live = useCharacterStore()
 onMounted(() => void names.loadSpots())
 
-const now = useDisplayTime()
 // Where we stand, and places the app has seen since (an NPC walked past).
 useIntervalFn(() => void names.loadSpots(), 5_000)
-
-/** Its quests and jobs as they stand now, by the game's rules (worked out by the app). */
-const standing = useProgressNow()
-const charNow = computed(() => standing.of(char.value?.id))
 
 defineProps<{ phone: boolean }>()
 const people = computed(() =>

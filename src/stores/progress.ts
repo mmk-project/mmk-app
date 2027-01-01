@@ -8,6 +8,7 @@ import { report } from '@/lib/report'
 
 export const useProgressStore = defineStore('progress', () => {
   const progress = shallowRef<Progress>({ characters: [] })
+  const activityPick = shallowRef<string | null>(null)
   /** Asked for once; changes come as `progress` events (lib/events.ts). */
   let loaded = false
 
@@ -22,6 +23,7 @@ export const useProgressStore = defineStore('progress', () => {
     () => shared.generation,
     () => {
       ++request
+      activityPick.value = null
       progress.value = { characters: [] }
       const reload = loaded
       loaded = false
@@ -42,5 +44,5 @@ export const useProgressStore = defineStore('progress', () => {
     }
   }
 
-  return { progress, load, apply }
+  return { progress, activityPick, load, apply }
 })

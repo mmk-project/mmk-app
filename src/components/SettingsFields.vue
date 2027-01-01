@@ -22,6 +22,7 @@ import { bounds, type Draft, type Tab } from './settingsDraft'
 import { settingsGroups, settingsNumbers, type Capabilities } from './settingsFields'
 import CommandActions from './CommandActions.vue'
 import NotificationFields from './NotificationFields.vue'
+import RiftSchedule from './RiftSchedule.vue'
 import type { SettingsOperations } from './settingsOperations'
 import { settingsText } from './settingsText'
 
@@ -136,7 +137,7 @@ const { numberField, error } = settingsNumbers(props, bounds)
         <p v-else-if="row.key === 'push' && caps.push === 'unknown'" class="ctl-setting-row">
           {{ row.label }} · {{ t.pushUnknown }}
         </p>
-        <label v-else-if="row.kind === 'switch'" class="ctl-setting-row cursor-pointer">
+        <label v-else-if="row.kind === 'switch'" class="ctl-setting-row cursor-pointer" :class="{ 'border-b-0': row.key === 'abyss' }">
           <span class="ctl-setting-copy"
             >{{ row.label
             }}<small v-if="row.key === 'allow' && forcedReplay">{{
@@ -297,6 +298,7 @@ const { numberField, error } = settingsNumbers(props, bounds)
             row.key === 'version' && draft.target === 'local' ? operations.commands.version : row.value
           }}</span>
         </div>
+        <RiftSchedule v-if="row.key === 'abyss'" compact class="px-3 pb-2 border-b border-line" />
         <div v-if="row.key === 'push'" class="ctl-setting-row">
           <button
             type="button"

@@ -311,6 +311,7 @@ async function saveWidgets(change: WidgetChange) {
 const pages = computed(
   () =>
     [
+      { name: 'dashboard', icon: 'grid', title: t('nav.dashboard'), tool: false },
       { name: 'meter', icon: 'meter', title: t('nav.damageMeter'), tool: false },
       { name: 'analysis', icon: 'analysis', title: t('nav.combatAnalysis'), tool: false },
       { name: 'items', icon: 'bag', title: t('nav.bagStorage'), tool: false },

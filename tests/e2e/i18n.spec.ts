@@ -1,8 +1,8 @@
 import { open, go, expect, test, fits } from './lib'
-for (const [name, translated] of [
-  ['正體中文', '戰鬥紀錄'],
-  ['日本語', '戦闘'],
-  ['English', 'Fight'],
+for (const [name, translated, home] of [
+  ['正體中文', '戰鬥紀錄', '儀表板'],
+  ['日本語', '戦闘', 'ダッシュボード'],
+  ['English', 'Fight', 'Dashboard'],
 ] as const) {
   test('viewer navigation and labels stay localized in ' + name, async ({ page }) => {
     await open(page, { viewer: true })
@@ -10,7 +10,8 @@ for (const [name, translated] of [
     if (!(await language.isVisible())) await page.getByTestId('menu').first().click()
     await language.click()
     await page.getByRole('option', { name, exact: true }).click()
-    if (await page.getByTestId('drawer').isVisible()) await page.keyboard.press('Escape')
+    await expect(page.getByRole('link').first()).toHaveAccessibleName(home)
+    await go(page, '#/meter')
     await expect(page.getByTestId('history')).toHaveAccessibleName(new RegExp(translated, 'i'))
     await page.reload()
     await expect(page.getByTestId('history')).toHaveAccessibleName(new RegExp(translated, 'i'))

@@ -9,7 +9,7 @@ import { createReusableTemplate, useElementSize } from '@vueuse/core'
 import { AvatarRoot, AvatarImage } from 'reka-ui'
 import { text, TABLES, type Lang } from '@/lib/localeText'
 import type { MissionList, MissionEntry, MissionRow } from '@/types'
-import type { RaidRow, AbyssWeek, Limit } from '@/lib/records'
+import { dungeonProgress, missionProgress, type dungeonRecords } from '@/lib/records'
 
 const props = defineProps<{
   phone: boolean
@@ -19,14 +19,7 @@ const props = defineProps<{
   weekly: MissionList
   missions: Record<number, MissionEntry>
   image: (key: string) => string | undefined
-  records?: {
-    raids: RaidRow[]
-    holes: { today: Limit; total: Limit } | null
-    dimensionHoleIcon: string
-    summonCircleIcon: string
-    summon: Limit | null
-    abyss: AbyssWeek | null
-  } | null
+  records: ReturnType<typeof dungeonRecords>
 }>()
 const hide = defineModel<boolean>('hide', { required: true })
 const lacking = computed(() => [props.daily, props.weekly].some((list) => list.rows.some((row) => row.locked)))
@@ -47,22 +40,21 @@ function status(row: MissionRow, entry?: MissionEntry) {
 const lists = computed(() =>
   (['daily', 'weekly'] as const).map((kind) => {
     const list = props[kind]
-    const rows = list.rows
-      .filter((m) => !hide.value || !m.locked)
-      .map((m) => {
-        const entry = props.missions[m.key]
-        return {
-          ...m,
-          title: entry?.title || text(props.locale, 'progress.missionN', { n: m.key }),
-          status: status(m, entry),
-        }
-      })
+    const progress = missionProgress(list, hide.value)
+    const rows = progress.rows.map((m) => {
+      const entry = props.missions[m.key]
+      return {
+        ...m,
+        title: entry?.title || text(props.locale, 'progress.missionN', { n: m.key }),
+        status: status(m, entry),
+      }
+    })
     const remaining = countdown(list.reset - props.now)
     return {
       kind,
       title: labels.value[kind === 'daily' ? 'progress.dailyMissions' : 'progress.weeklyMissions'],
       rows,
-      done: rows.filter((m) => m.done).length,
+      done: progress.done,
       stale: list.stale,
       reset: list.reset ? text(props.locale, 'progress.resetsIn', { time: remaining }) : '',
     }
@@ -70,11 +62,10 @@ const lists = computed(() =>
 )
 const dungeons = computed(() => {
   const r = props.records
-  if (!r) return
-  const completed = r.raids.map((raid) => raid.difficulties.length > 0)
+  const summary = dungeonProgress(r)
+  if (!r || !summary) return
   const fields = []
   if (r.holes) {
-    completed.push(r.holes.today.used >= r.holes.today.max)
     const name = labels.value['progress.blackHoles']
     const icon = r.dimensionHoleIcon && 'field/' + r.dimensionHoleIcon
     fields.push(
@@ -83,7 +74,6 @@ const dungeons = computed(() => {
     )
   }
   if (r.summon) {
-    completed.push(r.summon.used >= r.summon.max)
     fields.push({
       key: 'summon',
       ...r.summon,
@@ -92,22 +82,22 @@ const dungeons = computed(() => {
       icon: r.summonCircleIcon && 'field/' + r.summonCircleIcon,
     })
   }
-  if (r.abyss) completed.push(r.abyss.taken >= r.abyss.max)
-  if (!completed.length) return
   return {
-    count: completed.filter(Boolean).length,
-    max: completed.length,
     ...r,
+    ...summary,
     fields: fields.map((field) => ({ ...field, full: field.max > 0 && field.used >= field.max })),
   }
 })
 // Parallel columns use their longest list. In the stacked layout, the two
 // upper dungeon groups share a row and abyss entries are paired below them.
+const { height: riftHeight } = useElementSize(useTemplateRef<HTMLElement>('riftContent'), undefined, {
+  box: 'border-box',
+})
 const tracks = computed(() => {
   const missions = Math.max(...lists.value.map((l) => l.rows.length + (l.stale ? 1 : 0)))
   const d = dungeons.value
-  if (!d) return { wide: Math.max(1, missions), stacked: 1 + missions }
-  const fields = d.fields.length ? d.fields.length + 1 : 0
+  if (!d) return { wide: Math.max(2, missions), stacked: 2 + missions }
+  const fields = d.fields.length + 1
   const raids = d.raids.length ? d.raids.length + 1 : 0
   return {
     wide: Math.max(missions, fields + raids + (d.abyss ? 1 + d.abyss.groups.length : 0)),
@@ -165,6 +155,7 @@ onBeforeUnmount(() => observer.disconnect())
       '--content-height': rowHeight + 'px',
       '--mission-header': missionHeader + 'px',
       '--dungeon-header': dungeonHeader + 'px',
+      '--rift-height': riftHeight + 1 + 'px',
       '--wide-rows': tracks.wide,
       '--stacked-rows': tracks.stacked,
     }"
@@ -196,17 +187,14 @@ onBeforeUnmount(() => observer.disconnect())
             {{ labels['settings.progress.hideMembership'] }}
           </label>
         </header>
-        <p v-if="!dungeons" class="empty col-span-full text-muted text-2.5">
-          <span class="row-content" v-measure-row>{{ labels['progress.noDungeonData'] }}</span>
-        </p>
-        <div v-else class="dungeon-groups">
-          <div v-if="dungeons.fields.length" class="fields">
+        <div class="dungeon-groups">
+          <div class="fields">
             <h3>
               <span v-measure-row class="row-content"
                 ><GroupIcon name="location" />{{ labels['progress.huntingGrounds'] }}</span
               >
             </h3>
-            <ul>
+            <ul v-if="dungeons">
               <li v-for="field in dungeons.fields" :key="field.key" :class="{ 'text-muted': field.full }">
                 <span v-measure-row class="row-content relative">
                   <ActivityMeter
@@ -229,7 +217,15 @@ onBeforeUnmount(() => observer.disconnect())
               </li>
             </ul>
           </div>
-          <div v-if="dungeons.raids.length" class="raids">
+          <div v-if="$slots.rift" class="rift-row col-span-full border-b border-line-strong bg-panel grid items-center">
+            <div ref="riftContent" class="min-w-0 py-1 px-1.5">
+              <slot name="rift" />
+            </div>
+          </div>
+          <p v-if="!dungeons" class="empty col-span-full text-muted text-2.5">
+            <span class="row-content" v-measure-row>{{ labels['progress.noDungeonData'] }}</span>
+          </p>
+          <div v-if="dungeons?.raids.length" class="raids">
             <h3>
               <span v-measure-row class="row-content"><GroupIcon name="raid" />{{ labels['progress.raids'] }}</span>
             </h3>
@@ -256,7 +252,7 @@ onBeforeUnmount(() => observer.disconnect())
               </li>
             </ul>
           </div>
-          <div v-if="dungeons.abyss" class="col-span-full">
+          <div v-if="dungeons?.abyss" class="col-span-full">
             <h3>
               <span v-measure-row class="row-content">
                 <GroupIcon name="abyss" />{{ labels['progress.abyss']
@@ -416,6 +412,9 @@ li {
   @apply absolute bottom-0 left-0 w-full h-0.5;
 }
 @container overview (width >= 37rem) {
+  .rift-row {
+    min-height: round(up, var(--rift-height), var(--row-height));
+  }
   section {
     display: grid;
     grid-template-rows: subgrid;
@@ -459,7 +458,7 @@ li {
 }
 @container overview (width<37rem) {
   .phone section {
-    --target-row-height: calc((100cqh - var(--mission-header) - var(--dungeon-header)) / var(--stacked-rows));
+    --target-row-height: calc((100cqh - var(--mission-header) - var(--dungeon-header) - var(--rift-height)) / var(--stacked-rows));
   }
   .phone .dungeons {
     @apply border-b-0;
@@ -474,11 +473,13 @@ li {
   .phone .period {
     grid-column: span 1;
   }
-  .phone .fields:not(:has(+ .raids)),
-  .phone .raids:first-child {
+  .fields:not(:has(~ .raids)) {
     @apply col-span-full;
   }
-  .phone .fields:has(+ .raids),
+  .raids {
+    grid-area: 2 / 2;
+  }
+  .phone .fields:has(~ .raids),
   .phone .depths li:nth-child(odd) {
     @apply -mr-px border-r;
     border-right-color: var(--grid-line);
@@ -498,7 +499,7 @@ li {
   .dungeons {
     @apply col-span-full grid grid-cols-2 border-b border-muted/50;
   }
-  .overview:not(.phone) .fields + .raids {
+  .overview:not(.phone) .fields ~ .raids {
     @apply border-l border-l-line-strong;
   }
   .depths {

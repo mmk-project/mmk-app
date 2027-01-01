@@ -248,6 +248,12 @@ export default {
   'common.weekly': 'ウィークリー',
   'common.weeklyMissionsUnfinished': 'ウィークリーミッション未完了',
 
+  // dashboard
+  'dashboard.slots': '使用枠',
+  'dashboard.idle': '空き',
+  'dashboard.ready': '受取可能 {count}',
+  'dashboard.noWorkData': '加工データはまだありません',
+
   // err
   'err.capture.noNic': 'ネットワークアダプターが選択されていません',
   'err.config.accountUnknown': 'どのゲームアカウントかまだ分かりません。アカウントが分かってから設定してください',
@@ -427,6 +433,7 @@ export default {
   'nav.combatAnalysis': '戦闘の振り返り',
   'nav.dailyWeekly': '日課・週課',
   'nav.damageMeter': '戦況モニター',
+  'nav.dashboard': 'ダッシュボード',
   'nav.guildChat': 'ギルドチャット',
   'nav.hideSidebar': 'サイドバーを隠す',
   'nav.hideSidebarHint': 'サイドバーを隠す（左上のボタンで再表示）',
@@ -527,6 +534,19 @@ export default {
   'replay.play': '再生',
   'replay.replayPosition': '再生位置',
   'replay.replaySpeed': '再生速度',
+
+  // rift
+  'rift.title': '紫の穴',
+  'rift.zone': '台湾版 UTC+8',
+  'rift.measured': '直近の実測',
+  'rift.next': '次回予測',
+  'rift.open': '開放中',
+  'rift.pending': '確認待ち',
+  'rift.startsIn': '開放予測まで',
+  'rift.maintenance': 'メンテナンス中',
+  'rift.expired': '時間切れ',
+  'rift.unknown': '時間情報なし',
+  'rift.unsupported': '台湾版のみ対応',
 
   // scan
   'scan.cameraDenied': 'カメラを開けません。カメラを許可するか、リンクを貼り付けてください。',

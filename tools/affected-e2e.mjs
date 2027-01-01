@@ -17,6 +17,15 @@ if (!base) {
 /** What each spec opens: the pages it renders. Every spec also renders the app's frame (main.ts and what it
  * imports up front). A new spec goes here; one missing is an error. */
 const SPECS = {
+  'tests/e2e/dashboard.spec.ts': [
+    'src/views/DashboardPage.vue',
+    'src/views/ProgressPage.vue',
+    'src/views/QuestsPage.vue',
+    'src/views/AlteringPage.vue',
+    'src/views/MeterPage.vue',
+    'src/views/AnalysisPage.vue',
+    'src/components/SettingsDialog.vue',
+  ],
   'tests/e2e/meter.spec.ts': ['src/views/MeterPage.vue', 'src/views/AnalysisPage.vue'],
   'tests/e2e/profile.spec.ts': ['src/views/MeterPage.vue'],
   'tests/e2e/analysis.spec.ts': ['src/views/MeterPage.vue', 'src/views/AnalysisPage.vue'],
@@ -132,7 +141,7 @@ function reach(starts, dynamic) {
   }
   return seen
 }
-const frame = reach(['src/main.ts'], false)
+const frame = reach(['src/main.ts', 'src/router/index.ts'], false)
 if (frame.size < 5) throw new Error('module graph not built: ' + [...frame].join(' '))
 
 const out = []

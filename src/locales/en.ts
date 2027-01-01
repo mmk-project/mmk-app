@@ -249,6 +249,12 @@ export default {
   'common.weekly': 'Weekly',
   'common.weeklyMissionsUnfinished': 'Weekly missions unfinished',
 
+  // dashboard
+  'dashboard.slots': 'Slots used',
+  'dashboard.idle': 'Idle',
+  'dashboard.ready': '{count} ready',
+  'dashboard.noWorkData': 'No processing data yet',
+
   // err
   'err.capture.noNic': 'No network adapter selected',
   'err.config.accountUnknown': 'The game account is not known yet: set it once the account is recognised',
@@ -428,6 +434,7 @@ export default {
   'nav.combatAnalysis': 'Combat review',
   'nav.dailyWeekly': 'Activity progress',
   'nav.damageMeter': 'Live combat',
+  'nav.dashboard': 'Dashboard',
   'nav.guildChat': 'Guild messages',
   'nav.hideSidebar': 'Hide sidebar',
   'nav.hideSidebarHint': 'Hide sidebar (bring it back with the button at top left)',
@@ -528,6 +535,19 @@ export default {
   'replay.play': 'Play',
   'replay.replayPosition': 'Replay position',
   'replay.replaySpeed': 'Replay speed',
+
+  // rift
+  'rift.title': 'Purple rift',
+  'rift.zone': 'TW UTC+8',
+  'rift.measured': 'Last observed',
+  'rift.next': 'Next estimate',
+  'rift.open': 'Open',
+  'rift.pending': 'Awaiting confirmation',
+  'rift.startsIn': 'Estimated start in',
+  'rift.maintenance': 'Under maintenance',
+  'rift.expired': 'Schedule expired',
+  'rift.unknown': 'No schedule yet',
+  'rift.unsupported': 'TW server only',
 
   // scan
   'scan.cameraDenied': 'Can’t open the camera: allow camera access or paste the link.',

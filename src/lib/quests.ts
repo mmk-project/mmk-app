@@ -70,6 +70,10 @@ export const FILTERS: { key: QuestFilter; title: Key }[] = [
 ]
 export type QuestSection = { key: QuestStatus; title: Key; rows: QuestRow[] }
 
+export function activeGroups(groups: QuestSection[] | null) {
+  return groups?.filter((group) => group.key !== 'done')
+}
+
 /** The log's groups, named as the client names them. */
 const GROUP: Record<QuestStatus, Key> = { accepted: N('quests.progress'), open: N('quests.notAccepted'), done: N('common.done') }
 const ORDER: QuestStatus[] = ['accepted', 'open', 'done']

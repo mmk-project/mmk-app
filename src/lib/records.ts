@@ -1,6 +1,6 @@
 // What a character has left of the content with limited rewards: raids by group, the abyss season running now,
 // black holes and summoning barriers. Counts are what was used of a limit, so a full bar means none is left.
-import type { GameNames, Records } from '@/types'
+import type { CharacterNow, GameNames, MissionList, Records } from '@/types'
 import { t } from '@/lib/i18n'
 
 type Names = Pick<
@@ -155,4 +155,35 @@ export function summonBarrier(r: Records, names: Pick<Names, 'summonCircleMaxRew
   if (left == null) return null
   const max = Math.max(names.summonCircleMaxRewards, left)
   return { used: max - left, max }
+}
+
+export function missionProgress(list: MissionList, hideLocked: boolean) {
+  const rows = hideLocked ? list.rows.filter((row) => !row.locked) : list.rows
+  return { rows, done: rows.filter((row) => row.done).length }
+}
+
+export function dungeonRecords(r: Records | null | undefined, names: GameNames, current: CharacterNow | null, now: number) {
+  if (!r || !current) return null
+  const daily = current.daily.stale
+  const weekly = current.weekly.stale
+  return {
+    raids: raidRows(r, names, now, weekly),
+    holes: blackHoles(r, { daily, weekly }),
+    summon: summonBarrier(r, names),
+    abyss: abyssWeek(r, names, now, weekly),
+    dimensionHoleIcon: names.dimensionHoleIcon,
+    summonCircleIcon: names.summonCircleIcon,
+  }
+}
+
+/** The overview and its summary count the same rotations and reward limits. */
+export function dungeonProgress(records: ReturnType<typeof dungeonRecords>) {
+  if (!records) return null
+  const { raids, holes, summon, abyss } = records
+  const completed = raids.map((raid) => raid.difficulties.length > 0)
+  if (holes) completed.push(holes.today.used >= holes.today.max)
+  if (summon) completed.push(summon.used >= summon.max)
+  if (abyss) completed.push(abyss.taken >= abyss.max)
+  if (!completed.length) return null
+  return { count: completed.filter(Boolean).length, max: completed.length }
 }

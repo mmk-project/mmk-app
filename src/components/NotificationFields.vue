@@ -6,6 +6,7 @@ import { computed, onMounted } from 'vue'
 import UiIcon from './UiIcon.vue'
 import { useProgressStore } from '@/stores/progress'
 import NotificationTime from './NotificationTime.vue'
+import RiftSchedule from './RiftSchedule.vue'
 import { TABLES, text, type Lang } from '@/lib/localeText'
 import { bounds, channels, deliveries, type Draft } from './settingsDraft'
 import { settingsNumbers } from './settingsFields'
@@ -147,7 +148,10 @@ const { numberField, error } = settingsNumbers(props, bounds)
           </template>
         </span>
       </div>
-      <small v-if="rule.key === 'channels7'" class="basis-full text-muted text-xs">{{ t.abyssHint }}</small>
+      <template v-if="rule.key === 'channels7'">
+        <RiftSchedule compact class="basis-full" />
+        <small class="basis-full text-muted text-xs">{{ t.abyssHint }}</small>
+      </template>
     </div>
   </div>
 </template>
