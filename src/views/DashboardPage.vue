@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { RouterLink } from 'vue-router'
 import { AvatarFallback, AvatarImage, AvatarRoot } from 'reka-ui'
 import ActivityHeader from '@/components/ActivityHeader.vue'
 import ActivityMeter from '@/components/ActivityMeter.vue'
@@ -80,9 +79,9 @@ const work = computed(() => {
       <RiftSchedule class="col-span-full bg-panel p-3 lg:px-5 lg:py-5 short:py-1.5" />
       <section>
         <h2>
-          <RouterLink :to="{ name: 'progress' }" draggable="false">
+          <a href="#/progress" draggable="false">
             <UiIcon name="tasks" />{{ t('nav.dailyWeekly') }}<UiIcon name="chevron" class="-rotate-90 ml-auto" />
-          </RouterLink>
+          </a>
         </h2>
         <div v-if="progress" class="rows">
           <div v-for="row in progress" :key="row.title" class="summary">
@@ -112,9 +111,9 @@ const work = computed(() => {
 
       <section>
         <h2>
-          <RouterLink :to="{ name: 'quests' }" draggable="false">
+          <a href="#/quests" draggable="false">
             <UiIcon name="list" />{{ t('nav.questsAndJobs') }}<UiIcon name="chevron" class="-rotate-90 ml-auto" />
-          </RouterLink>
+          </a>
         </h2>
         <div v-if="received?.quests" class="rows">
           <div v-if="quests" class="summary flex items-center gap-x-3 flex-wrap">
@@ -146,11 +145,11 @@ const work = computed(() => {
 
       <section class="processing">
         <h2>
-          <RouterLink :to="{ name: 'altering' }" :aria-label="t('common.processing')" draggable="false">
+          <a href="#/altering" :aria-label="t('common.processing')" draggable="false">
             <UiIcon name="hammer" />{{ t('common.processing') }}
             <span class="text-xs font-normal text-muted">{{ t('common.accountWide') }}</span>
             <UiIcon name="chevron" class="-rotate-90 ml-auto" />
-          </RouterLink>
+          </a>
         </h2>
         <div v-if="work" class="rows">
           <div
