@@ -1,4 +1,41 @@
 import { emit, expect, fits, go, open, test } from './lib'
+import { sampleProgress } from '../../src/dev/progress'
+
+test('processing can arrive before the name, missions and other timestamps', async ({ page }) => {
+  await open(page)
+  const person = page.getByTestId('character')
+  const stamp = page.locator('#page-header time')
+  const daily = page.getByRole('progressbar', { name: '每日任務' })
+  await expect(daily).toBeVisible()
+  const { characters } = sampleProgress()
+  const first = characters[0]!
+  const second = { ...characters[1]!, updated: 0 }
+  const time = Math.floor(Date.now() / 1000) - 600
+  const records = { ...first.records!, updated: 0, alteringUpdated: time, quests: null, arbeit: null }
+  const partial = { ...first, name: '', updated: 0, daily: [], weekly: [], records }
+  await emit(page, 'status', { state: 'idle', received: { altering: true } })
+  await emit(page, 'progress', { characters: [partial, second] })
+  await expect(stamp).toHaveAttribute('datetime', new Date(time * 1000).toISOString())
+  await expect(person).toHaveText('（名稱未知）')
+  await expect(page.getByTestId('station')).toHaveCount(6)
+  await expect(daily).toHaveCount(0)
+  await person.click()
+  await expect(page.getByRole('option').first()).toContainText('（名稱未知）')
+  await page.getByRole('option').last().click()
+  await expect(person).toHaveText(second.name)
+  await expect(stamp).toHaveCount(0)
+  await expect(page.getByTestId('outdated')).toHaveCount(0)
+  await person.click()
+  await page.getByRole('option').first().click()
+  await emit(page, 'progress', { characters: [{ ...partial, records: { ...records, updated: time + 60 } }, second] })
+  await expect(stamp).toHaveAttribute('datetime', new Date((time + 60) * 1000).toISOString())
+  await emit(page, 'progress', { characters: [{ ...first, updated: time + 120, records }, second] })
+  await emit(page, 'status', { state: 'idle', received: { altering: true, missions: true } })
+  await expect(person).toHaveText(first.name)
+  await expect(stamp).toHaveAttribute('datetime', new Date((time + 120) * 1000).toISOString())
+  await expect(daily).toBeVisible()
+  await fits(page)
+})
 
 test('home uses the selected character for progress and quests and the account for processing @smoke', async ({
   page,

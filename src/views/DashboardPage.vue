@@ -20,6 +20,14 @@ const app = useAppStore()
 const names = useNamesStore()
 const prefs = usePrefsStore()
 const received = computed(() => app.status.received)
+// Missions, general records and the processing queue can arrive independently.
+const people = computed(() =>
+  chars.value.map(({ id, name, updated, records }) => ({
+    id,
+    name: name || t('common.nameUnknown'),
+    updated: Math.max(updated, records?.updated ?? 0, records?.alteringUpdated ?? 0),
+  })),
+)
 const progress = computed(() => {
   const current = charNow.value
   if (!received.value?.missions || !current) return
@@ -68,7 +76,7 @@ const work = computed(() => {
       v-if="char"
       :model-value="char.id"
       @update:model-value="pick = $event"
-      :people="chars"
+      :people="people"
       :locale="lang"
       :now="now"
     />

@@ -8,6 +8,7 @@ const props = defineProps<{ people: { id: string; name: string; updated: number 
 const selected = defineModel<string>({ required: true })
 const person = computed(() => props.people.find((p) => p.id === selected.value)!)
 const date = computed(() => new Date(person.value.updated * 1000))
+const hasTime = computed(() => date.value.getTime() > 0)
 const stamp = computed(() =>
   date.value.toLocaleString(props.locale, {
     year: 'numeric',
@@ -26,6 +27,7 @@ const stale = computed(() => props.now - person.value.updated > 86400)
     <HeaderCharacterSelect v-model="selected" :people="people" :locale="locale" />
     <slot />
     <time
+      v-if="hasTime"
       :datetime="date.toISOString()"
       :title="updated"
       :aria-label="updated"
@@ -40,7 +42,7 @@ const stale = computed(() => props.now - person.value.updated > 86400)
       >
     </time>
     <InfoTip
-      v-if="stale"
+      v-if="hasTime && stale"
       :text="updated"
       data-testid="outdated"
       :aria-label="updated"
