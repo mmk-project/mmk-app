@@ -458,6 +458,11 @@ export default {
   'notice.test.title': 'MMK の通知',
   'notice.unknownWord': '（不明）',
   'notice.summonCircle.title': '召喚結界の通知',
+  'notice.abyss.title': '紫の穴の通知',
+  'notice.abyss.preview': '紫の穴は {time} に開く予定です。',
+  'notice.abyss.open': '紫の穴が開きました。入場は {time} までです。',
+  'notice.abyss.announcement': '紫の穴の安定化のお知らせを受け取りました。',
+  'notice.abyss.shortcut': '紫の穴の出現を示す通知がありました。',
   'notice.summonCircle.body': '{who}・報酬を受け取れる回数は残り{left}回です。',
   'notice.weekly.title': 'ウィークリーミッション未完了',
 

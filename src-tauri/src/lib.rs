@@ -1,3 +1,4 @@
+mod abyss;
 mod character;
 mod chat;
 mod commands;
@@ -1274,24 +1275,38 @@ fn guild_chat_guilds(state: State<'_, App>, found: State<'_, Arc<fs::Found>>) ->
 
 /// Every notice to come, as things stand at `now`; None until the game's names are read (they say what a mission
 /// takes, and name what is told of).
-fn notice_plan(app: &AppHandle, now: f64) -> Option<Vec<notify::Planned>> {
+fn notice_plan(
+    app: &AppHandle,
+    now: f64,
+    rules: &notify::NotifyConfig,
+    dispatch: bool,
+) -> Option<Vec<notify::Planned>> {
     let st = app.state::<App>();
     let game = st.game.get()?.clone();
-    let rules = st.config.lock().notify.clone();
     let barter = get_barter(app.state());
     let (progress, login) = {
         let tracker = st.engine.tracker.lock();
         (tracker.progress.progress.clone(), tracker.live_login())
     };
-    let plan = notify::plan(
+    let mut plan = notify::plan(
         st.region.region,
         login.as_ref().map(|(id, since)| (id.as_str(), *since)),
         &progress,
         &game.names,
         barter.scope.as_ref().map(|_| &barter.track),
-        &rules,
+        rules,
         now,
     );
+    if st.region.region == "tw" {
+        let notifier = app.state::<notify::Notifier>();
+        plan.extend(notifier.plan_abyss(
+            login.as_ref().map(|(id, _)| id.as_str()),
+            rules,
+            now,
+            dispatch,
+        ));
+        plan.sort_by(|a, b| a.at.total_cmp(&b.at).then_with(|| a.key.cmp(&b.key)));
+    }
     let mut unknown = std::collections::BTreeMap::new();
     for p in &plan {
         if let notify::Subject::Quest { title, .. } = &p.subject {
@@ -1332,7 +1347,8 @@ pub(crate) fn notice_for(app: &AppHandle, device: Option<&str>, notice: &str) ->
 fn notifications(app: AppHandle, device: Option<String>) -> notify::NotifyList {
     let lang = notice_language(&app, device.as_deref());
     let now = notify::unix_now();
-    let plan = notice_plan(&app, now).unwrap_or_default();
+    let rules = app.state::<App>().config.lock().notify.clone();
+    let plan = notice_plan(&app, now, &rules, false).unwrap_or_default();
     app.state::<notify::Notifier>()
         .store
         .lock()
@@ -1459,27 +1475,53 @@ fn notify_try(app: AppHandle, channels: Vec<notify::Channel>) -> Vec<notify::Cha
 
 /// Look for notices due every `notify::TICK`, from what is known then (so the plan is made again after a restart, from
 /// what was kept), and send them.
-fn watch_notices(app: AppHandle) {
+fn watch_notices(app: AppHandle, inbox: std::sync::mpsc::Receiver<Vec<abyss::Input>>) {
     std::thread::spawn(move || {
+        let notifier = app.state::<notify::Notifier>();
+        let st = app.state::<App>();
         loop {
-            let now = notify::unix_now();
-            app.state::<notify::Notifier>().expire(now);
+            let now = (notify::unix_now() * 1000.).floor() / 1000.;
+            notifier.expire(now);
             let mut delay = notify::TICK;
-            if let Some(plan) = notice_plan(&app, now) {
-                let rules = app.state::<App>().config.lock().notify.clone();
+            let rules = st.config.lock().notify.clone();
+            if let Some(plan) = notice_plan(&app, now, &rules, true) {
                 let quiet = rules.quiet.contains(engine::local_minute(now));
-                app.state::<notify::Notifier>()
-                    .tick(&plan, &rules, now, quiet);
-                // Recheck eligibility on the hour, even when the polling cycle started between ticks.
+                notifier.tick(&plan, &rules, now, quiet);
+                // Recheck eligibility at the earliest scheduled boundary.
                 if let Some(next) = plan.iter().find(|p| {
-                    p.at > now && matches!(p.subject, notify::Subject::HourlySummon { .. })
+                    p.at > now
+                        && matches!(
+                            p.subject,
+                            notify::Subject::HourlySummon { .. } | notify::Subject::Abyss { .. }
+                        )
                 }) {
                     delay = delay.min(std::time::Duration::from_secs_f64(
                         (next.at - notify::unix_now()).max(0.),
                     ));
                 }
             }
-            std::thread::sleep(delay);
+            // Repeated status reports should neither run all planners again
+            // nor move the next deadline into the future.
+            let deadline = std::time::Instant::now() + delay;
+            loop {
+                match inbox
+                    .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+                {
+                    Ok(mut batch) => {
+                        batch.extend(inbox.try_iter().flatten());
+                        if st.region.region == "tw"
+                            && notifier.observe_abyss(batch, notify::unix_now())
+                        {
+                            break;
+                        }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+                if std::time::Instant::now() >= deadline {
+                    break;
+                }
+            }
         }
     });
 }
@@ -2042,6 +2084,8 @@ pub fn run() {
                 drift: Default::default(),
                 starter: Default::default(),
             };
+            let (notices, inbox) = std::sync::mpsc::channel::<Vec<abyss::Input>>();
+            app.manage(notices);
             app.manage(st);
             // The window's thread, which runs the windows, the tray and the commands that are not async, is watched:
             // stuck, the log says so with the locks held then, and a dump shows where every thread is.
@@ -2076,7 +2120,7 @@ pub fn run() {
             }
             watch_game(app.handle().clone());
             update::watch(app.handle().clone());
-            watch_notices(app.handle().clone());
+            watch_notices(app.handle().clone(), inbox);
             overlay::apply(app.handle());
             Ok(())
         })

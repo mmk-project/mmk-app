@@ -57,6 +57,7 @@ pub enum NoticeKind {
     /// Hourly while the signed-in character can still collect rewards.
     #[serde(rename = "summonCircle")]
     HourlySummon,
+    Abyss,
 }
 
 /// Where a notice goes. Every notice sent is kept in the bell's list, wherever it goes; these say where it pops up.
@@ -158,6 +159,16 @@ fn default_summon_last_hour() -> u32 {
     22
 }
 
+fn default_abyss() -> NotifyRule {
+    NotifyRule::new(5)
+}
+fn abyss_first() -> u32 {
+    8 * 60
+}
+fn abyss_last() -> u32 {
+    22 * 60
+}
+
 /// The host's notification settings: which notices are made, and when (kept in `Config`; a viewer with the admin key
 /// may change them too). What a device does with them is its own (`DevicePrefs`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -181,6 +192,15 @@ pub struct NotifyConfig {
     pub summon_first_hour: u32,
     #[serde(default = "default_summon_last_hour")]
     pub summon_last_hour: u32,
+    #[serde(default = "default_abyss")]
+    pub abyss: NotifyRule,
+    #[serde(default)]
+    pub abyss_characters: Vec<String>,
+    /// Local minutes from midnight, inclusive. 0 through 1439 covers the whole day.
+    #[serde(default = "abyss_first")]
+    pub abyss_first_minute: u32,
+    #[serde(default = "abyss_last")]
+    pub abyss_last_minute: u32,
     pub quiet: QuietHours,
 }
 
@@ -198,6 +218,10 @@ impl Default for NotifyConfig {
             summon_characters: Vec::new(),
             summon_first_hour: default_summon_first_hour(),
             summon_last_hour: default_summon_last_hour(),
+            abyss: default_abyss(),
+            abyss_characters: Vec::new(),
+            abyss_first_minute: abyss_first(),
+            abyss_last_minute: abyss_last(),
             quiet: QuietHours::default(),
         }
     }
@@ -214,6 +238,7 @@ impl NotifyConfig {
             &mut self.barter,
             &mut self.quest,
             &mut self.summon_circle,
+            &mut self.abyss,
         ] {
             r.lead_mins = r.lead_mins.min(7 * 24 * 60);
             r.channels.retain(|c| Channel::PROVIDED.contains(c));
@@ -221,6 +246,9 @@ impl NotifyConfig {
             r.channels.dedup();
         }
         self.summon_circle.lead_mins = 0;
+        self.abyss.lead_mins = self.abyss.lead_mins.min(60);
+        self.abyss_first_minute = self.abyss_first_minute.min(1439);
+        self.abyss_last_minute = self.abyss_last_minute.min(1439);
         self.summon_first_hour = self.summon_first_hour.min(23);
         self.summon_last_hour = self.summon_last_hour.min(23);
         self.quiet.from %= 24 * 60;
@@ -237,6 +265,15 @@ impl NotifyConfig {
         }
     }
 
+    pub(crate) fn allows_abyss_minute(&self, minute: u32) -> bool {
+        let (first, last) = (self.abyss_first_minute, self.abyss_last_minute);
+        if first <= last {
+            (first..=last).contains(&minute)
+        } else {
+            minute >= first || minute <= last
+        }
+    }
+
     pub fn rule(&self, k: NoticeKind) -> &NotifyRule {
         match k {
             NoticeKind::Altering => &self.altering,
@@ -246,6 +283,7 @@ impl NotifyConfig {
             NoticeKind::Barter => &self.barter,
             NoticeKind::Quest => &self.quest,
             NoticeKind::HourlySummon => &self.summon_circle,
+            NoticeKind::Abyss => &self.abyss,
         }
     }
 
@@ -298,6 +336,9 @@ pub enum Subject {
     HourlySummon {
         left: u32,
     },
+    Abyss {
+        stage: crate::abyss::Stage,
+    },
     Barter {
         items: Vec<Got>,
     },
@@ -325,6 +366,7 @@ impl Subject {
             Self::Barter { .. } => NoticeKind::Barter,
             Self::Quest { .. } => NoticeKind::Quest,
             Self::HourlySummon { .. } => NoticeKind::HourlySummon,
+            Self::Abyss { .. } => NoticeKind::Abyss,
         }
     }
 }
@@ -825,6 +867,7 @@ fn named(name: &Option<String>, lang: Language) -> String {
 pub fn words(s: &Subject, character: &str, at: f64, lang: Language) -> (String, String) {
     let who = character;
     match s {
+        Subject::Abyss { stage } => stage.words(lang),
         Subject::Altering {
             item,
             facility,
@@ -1009,6 +1052,8 @@ impl Planned {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Store {
+    #[serde(default)]
+    pub abyss: crate::abyss::AbyssState,
     /// When notices were first made here (Unix seconds): none due before it is sent, so the first run does not send
     /// what was due long ago.
     pub since: f64,
@@ -1090,7 +1135,7 @@ pub struct Due {
 
 impl Store {
     fn sent_before(&self, p: &Planned) -> bool {
-        if self.sent.contains_key(&p.key) {
+        if self.sent.contains_key(&p.key) || self.abyss.receipt(p).is_some() {
             return true;
         }
         if !p.subject.is_processing() {
@@ -1152,11 +1197,46 @@ impl Store {
         self.sent.retain(|_, until| *until > now);
         let mut out = vec![];
         for p in plan {
-            if p.at > now || now >= p.until || p.at < self.since || self.sent_before(p) {
+            if let Some(id) = self.abyss.receipt(p) {
+                if let Some(n) = self.log.iter_mut().find(|n| n.id == id)
+                    && matches!(
+                        p.subject,
+                        Subject::Abyss {
+                            stage: crate::abyss::Stage::Open(_) | crate::abyss::Stage::Preview(_)
+                        }
+                    )
+                {
+                    // Upgrade in place, including the copy used by pending retries.
+                    if n.subject != p.subject || (n.until - p.until).abs() >= 0.01 {
+                        n.subject = p.subject.clone();
+                        n.until = if p.until <= now {
+                            n.until.min(now)
+                        } else {
+                            p.until
+                        };
+                    }
+                }
+                continue;
+            }
+            // After a clock correction, "since" may itself be in the future.
+            // Only a currently confirmed opening can be due now in that case.
+            let catch_up = p.at == now
+                && matches!(
+                    p.subject,
+                    Subject::Abyss {
+                        stage: crate::abyss::Stage::Open(_)
+                    }
+                );
+            if p.at > now
+                || now >= p.until
+                || (p.at < self.since && !catch_up)
+                || self.sent_before(p)
+            {
                 continue;
             }
             self.sent.insert(p.key.clone(), p.until);
             self.next_id += 1;
+            self.abyss.sent(p, self.next_id);
             out.push(Notice {
                 id: self.next_id,
                 at: p.at,
@@ -1169,6 +1249,17 @@ impl Store {
             });
         }
         self.log.extend(out.iter().cloned());
+        // A cancelled source, expired hint, muted rule or changed character
+        // must not leak a queued retry into the next live session.
+        self.retries.retain(|r| {
+            !self
+                .log
+                .iter()
+                .any(|n| n.id == r.notice && matches!(n.subject, Subject::Abyss { .. }))
+                || (!quiet
+                    && rules.abyss.channels.contains(&r.channel)
+                    && plan.iter().any(|p| self.abyss.receipt(p) == Some(r.notice)))
+        });
         let over = self.log.len().saturating_sub(LOG_MAX);
         self.log.drain(..over);
         out
@@ -1328,6 +1419,43 @@ pub struct Notifier {
 }
 
 impl Notifier {
+    /// Only the notice worker consumes these inputs. It never takes the capture lock.
+    pub fn observe_abyss(&self, batch: Vec<crate::abyss::Input>, now: f64) -> bool {
+        let mut store = self.store.lock();
+        let clock = crate::abyss::Clock::at(now);
+        let mut save = false;
+        let mut wake = false;
+        for input in batch {
+            let effects = store.abyss.apply(input, clock);
+            save |= effects.persist;
+            wake |= effects.wake;
+        }
+        if save {
+            self.save(&store);
+        }
+        wake
+    }
+
+    pub fn plan_abyss(
+        &self,
+        login: Option<&str>,
+        rules: &NotifyConfig,
+        now: f64,
+        dispatch: bool,
+    ) -> Vec<Planned> {
+        let mut store = self.store.lock();
+        let mut state = store.abyss.clone();
+        let plan = crate::abyss::plan_abyss(&mut state, login, rules, crate::abyss::Clock::at(now));
+        if dispatch {
+            let changed = state.persisted_changed(&store.abyss);
+            store.abyss = state;
+            if changed {
+                self.save(&store);
+            }
+        }
+        plan
+    }
+
     /// What was kept at `path` (a file that does not read is set aside, one that does not open is left: see
     /// `fs::load_json`), sent to `sinks`.
     pub fn new(path: PathBuf, sinks: Vec<Box<dyn Sink>>, found: &crate::fs::Found) -> Self {
@@ -1360,9 +1488,21 @@ impl Notifier {
         let (fresh, again, given_up, devices) = {
             let mut s = self.store.lock();
             let had = s.since;
+            let retries = s.retries.len();
+            let prior: Vec<_> = s
+                .log
+                .iter()
+                .filter(|n| matches!(n.subject, Subject::Abyss { .. }))
+                .cloned()
+                .collect();
             let fresh = s.due(plan, rules, now, quiet);
             let Due { attempts, given_up } = s.retries_due(now);
-            if !fresh.is_empty() || had != s.since || !given_up.is_empty() {
+            if !fresh.is_empty()
+                || had != s.since
+                || !given_up.is_empty()
+                || retries != s.retries.len()
+                || prior.iter().any(|n| !s.log.contains(n))
+            {
                 self.save(&s);
             }
             (fresh, attempts, given_up, s.devices.clone())
@@ -2163,8 +2303,14 @@ mod tests {
         assert_eq!(sent[0].subject, Subject::HourlySummon { left: 2 });
         let saved = serde_json::json!({"kind": "summonCircle", "left": 2});
         assert_eq!(serde_json::to_value(&sent[0].subject).unwrap(), saved);
-        assert_eq!(serde_json::from_value::<Subject>(saved).unwrap(), sent[0].subject);
-        assert_eq!(serde_json::to_value(sent[0].subject.kind()).unwrap(), "summonCircle");
+        assert_eq!(
+            serde_json::from_value::<Subject>(saved).unwrap(),
+            sent[0].subject
+        );
+        assert_eq!(
+            serde_json::to_value(sent[0].subject.kind()).unwrap(),
+            "summonCircle"
+        );
         assert!(sent[0].shown(Language::ZhTw).body.contains("甲"));
         assert!(store.due(&due, &cfg, at + 9., false).is_empty());
         assert_eq!(
@@ -2617,6 +2763,70 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         panic!("not written");
+    }
+
+    #[test]
+    fn abyss_live_dispatch_fans_out_once_and_only_updates_the_bell_on_confirmation() {
+        use crate::abyss::{Input, Origin};
+        use mmk_proto::wire::{AbyssSignal, abyss_signal::Kind};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notify.json");
+        let sinks =
+            Channel::PROVIDED.map(|channel| (channel, std::sync::Arc::new(Mutex::new(Vec::new()))));
+        let notifier = Notifier::new(
+            path.clone(),
+            sinks
+                .iter()
+                .map(|(channel, seen)| {
+                    Box::new(Kept(seen.clone(), *channel, Default::default())) as Box<dyn Sink>
+                })
+                .collect(),
+            &Default::default(),
+        );
+        let mut rules = NotifyConfig {
+            abyss_first_minute: 0,
+            abyss_last_minute: 1439,
+            ..Default::default()
+        };
+        rules.abyss.channels = Channel::PROVIDED.to_vec();
+        let start = (NOW * 1000.) as i64;
+        let signal = |kind: Kind, at| {
+            Input::Signal(
+                AbyssSignal {
+                    kind: kind as i32,
+                    observed_at_ms: at,
+                    starts_at_ms: (kind == Kind::Window).then_some(start),
+                    expires_at_ms: (kind == Kind::Window).then_some(start + 900_000),
+                    server_sample_ms: Some(at),
+                    area: None,
+                },
+                Origin::Live,
+            )
+        };
+        assert!(notifier.observe_abyss(
+            vec![
+                Input::Identity(1),
+                Input::Synced,
+                signal(Kind::Announcement, start)
+            ],
+            NOW
+        ));
+        assert!(!notifier.observe_abyss(vec![Input::Identity(1), Input::Synced], NOW));
+        let plan = |at| notifier.plan_abyss(Some("1"), &rules, at, true);
+        assert_eq!(notifier.tick(&plan(NOW), &rules, NOW, false), 1);
+        assert!(notifier.observe_abyss(vec![signal(Kind::Window, start + 1000)], NOW + 1.));
+        assert_eq!(notifier.tick(&plan(NOW + 1.), &rules, NOW + 1., false), 0);
+        for (_, seen) in &sinks {
+            assert_eq!(seen.lock().len(), 1);
+            assert_eq!(seen.lock()[0].id, 1);
+        }
+        let list = notifier.store.lock().list(&[], NOW + 1., Language::ZhTw);
+        assert_eq!(list.items.len(), 1);
+        assert_eq!(list.items[0].id, 1);
+        assert!(list.items[0].body.contains("入口至"));
+        let persisted: Store =
+            serde_json::from_slice(&serde_json::to_vec(&*notifier.store.lock()).unwrap()).unwrap();
+        written(&path, &persisted);
     }
 
     #[test]

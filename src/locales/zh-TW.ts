@@ -448,6 +448,11 @@ const zhTW = {
   'notice.test.title': 'MMK 通知',
   'notice.unknownWord': '（不明）',
   'notice.summonCircle.title': '召喚結界提醒',
+  'notice.abyss.title': '紫洞提醒',
+  'notice.abyss.preview': '紫洞預計於 {time} 開放',
+  'notice.abyss.open': '紫洞已開放，入口至 {time}',
+  'notice.abyss.announcement': '已收到紫洞穩定化公告',
+  'notice.abyss.shortcut': '偵測到紫洞出現提示',
   'notice.summonCircle.body': '{who}・剩餘可領獎次數 {left} 次',
   'notice.weekly.title': '每週任務還沒完成',
 

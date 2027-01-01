@@ -685,6 +685,9 @@ impl Engine {
             }
             self.save_current();
         }
+        let _ = app
+            .state::<crate::abyss::Inbox>()
+            .send(vec![crate::abyss::Input::Reset]);
         let startup = match &source {
             Source::Live { device, manual, .. } => {
                 Some(self.starts.begin(port, manual.then(|| device.clone())))
@@ -1137,6 +1140,10 @@ impl Ctx {
         }
         // `count` also ends by an early return: the loop is not running, whichever way it ended.
         self.heartbeat.pause();
+        let _ = self
+            .app
+            .state::<crate::abyss::Inbox>()
+            .send(vec![crate::abyss::Input::Reset]);
         // Clear even unselected entities across captures. A final batch may have cleared the
         // card already without reaching the next throttled update.
         let cleared = {
@@ -1198,6 +1205,10 @@ impl Ctx {
                 // What the core still has comes in after it stops capturing; fed packets (a replay) are ended
                 // instead, so what the core held back for packets to come is handed over.
                 stopping = true;
+                let _ = self
+                    .app
+                    .state::<crate::abyss::Inbox>()
+                    .send(vec![crate::abyss::Input::Reset]);
                 let stop = match &*src {
                     Packets::Live(_) => dec.ask(request::Kind::StopCapture(wire::StopCapture {})),
                     Packets::Replay(_) => mmk_core::EndFeed::end_feed(&*dec),
@@ -1254,6 +1265,12 @@ impl Ctx {
                 crate::tracker::apply_at(&self.tracker, got, &mut news, now, |tracker| {
                     crate::profile::told(&mut self.store.lock(), tracker)
                 });
+            if !stopping && !self.stop.load(Ordering::Relaxed) && !applied.abyss.is_empty() {
+                let _ = self
+                    .app
+                    .state::<crate::abyss::Inbox>()
+                    .send(std::mem::take(&mut applied.abyss));
+            }
             // Written once the tracker is unlocked: a slow disk does not hold up capturing.
             applied.save(&self.store.lock().history());
             // Whose game it is, told: the profile in use follows (once no fight is being recorded). A move first waits

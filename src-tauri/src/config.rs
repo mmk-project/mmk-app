@@ -372,6 +372,7 @@ impl Config {
                 .notify
                 .summon_characters
                 .iter()
+                .chain(&next.notify.abyss_characters)
                 .any(|id| id.parse::<u64>().is_err())
             || (next.device_manual && next.device.as_deref().is_none_or(str::is_empty))
             || (changes.contains_key("webKey") || changes.contains_key("webAdminKey"))
@@ -1157,6 +1158,29 @@ mod remote_tests {
             !log.current(&config, &prefs),
             "a changed pending config cannot be saved"
         );
+    }
+
+    #[test]
+    fn abyss_settings_upgrade_and_validate() {
+        use serde_json::json;
+        let mut old = serde_json::to_value(Config::default()).unwrap();
+        old["notify"]
+            .as_object_mut()
+            .unwrap()
+            .retain(|k, _| !k.starts_with("abyss"));
+        let c: Config = serde_json::from_value(old).unwrap();
+        let rules = serde_json::to_value(&c.notify).unwrap();
+        assert_eq!(rules["abyss"]["leadMins"], 5);
+        assert_eq!(rules["abyssFirstMinute"], 480);
+        assert_eq!(rules["abyssLastMinute"], 1320);
+        let base = changes(json!({"notify":{"abyssCharacters":[]}}));
+        let bad = changes(json!({"notify":{"abyssCharacters":["not an id"]}}));
+        assert!(c.checked_changes(&base, &bad, false).is_err());
+        let base = changes(json!({"notify":{"abyss":{"leadMins":5}}}));
+        for lead in [0, 60, 61] {
+            let patch = changes(json!({"notify":{"abyss":{"leadMins":lead}}}));
+            assert_eq!(c.checked_changes(&base, &patch, true).is_ok(), lead <= 60);
+        }
     }
 
     #[test]

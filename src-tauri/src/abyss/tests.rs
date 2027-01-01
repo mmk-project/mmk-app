@@ -1,0 +1,613 @@
+use super::*;
+use crate::notify::{Channel, Store, Undelivered};
+use std::time::Duration;
+
+const START: i64 = 1_800_000_000_000;
+fn clock(t: i64) -> Clock {
+    static ZERO: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    Clock {
+        ms: t,
+        mono: *ZERO.get_or_init(Instant::now)
+            + Duration::from_millis((t - START + 200_000_000) as u64),
+    }
+}
+fn window(t: i64) -> Window {
+    Window {
+        starts_at: t,
+        expires_at: t + 900_000,
+    }
+}
+fn signal(kind: Kind, observed: i64, start: i64, offset: i64) -> AbyssSignal {
+    AbyssSignal {
+        kind: kind as i32,
+        observed_at_ms: observed,
+        server_sample_ms: Some(observed + offset),
+        starts_at_ms: matches!(
+            kind,
+            Kind::Window | Kind::Cleared | Kind::Visited | Kind::Entered
+        )
+        .then_some(start),
+        expires_at_ms: (kind == Kind::Window).then_some(start + 900_000),
+        ..Default::default()
+    }
+}
+fn snapshot(t: i64) -> Snapshot {
+    serde_json::from_value(serde_json::json!({
+        "schemaVersion":1, "revision":1, "region":"TW","mode":"ready","serverNowMs":t,
+        "confirmed":window(START),"next":window(START+130_500_000),
+        "source":"mmk","sourceUpdatedAt":START
+    }))
+    .unwrap()
+}
+fn login(s: &mut Store, id: u64) {
+    s.abyss.apply(Input::Identity(id), clock(START));
+    s.abyss.apply(Input::Synced, clock(START));
+}
+fn rules() -> NotifyConfig {
+    let mut cfg = NotifyConfig {
+        abyss_first_minute: 0,
+        abyss_last_minute: 1439,
+        ..Default::default()
+    };
+    cfg.abyss.channels = Channel::PROVIDED.to_vec();
+    cfg
+}
+fn tick(s: &mut Store, id: &str, now: Clock, cfg: &NotifyConfig) -> usize {
+    let plan = plan_abyss(&mut s.abyss, Some(id), cfg, now);
+    let time = now.ms as f64 / 1000.;
+    s.due(
+        &plan,
+        cfg,
+        time,
+        cfg.quiet.contains(crate::engine::local_minute(time)),
+    )
+    .len()
+}
+
+#[test]
+fn startup_requires_live_sync_and_a_current_window() {
+    let mut s = Store::default();
+    let now = clock(START + 300_000);
+    s.abyss.merge_snapshot(snapshot(now.ms), now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    s.abyss.apply(Input::Identity(1), now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    login(&mut s, 1);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 1);
+    assert_eq!(s.log[0].at, now.ms as f64 / 1000.);
+    assert_eq!(s.log[0].channels, Channel::PROVIDED);
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let late = clock(START + 900_000);
+    s.abyss.merge_snapshot(snapshot(late.ms), late);
+    assert_eq!(tick(&mut s, "1", late, &rules()), 0);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+}
+
+#[test]
+fn equivalent_live_sequences_send_once_across_map_and_character_changes() {
+    for (n, offset) in [(1, 1400), (7, 6500), (7, 48550)] {
+        let mut s = Store::default();
+        login(&mut s, 1);
+        let mut count = 0;
+        for (kind, reps, ms) in [
+            (Kind::Window, if n == 1 { 0 } else { 1 }, 1000),
+            (Kind::Announcement, 4, 60000),
+            (Kind::Window, if n == 1 { 1 } else { 6 }, 820000),
+            (Kind::Entered, if n == 1 { 1 } else { 4 }, 855000),
+        ] {
+            for i in 0..reps {
+                let now = clock(START + ms + i - offset);
+                let mut event = signal(kind, now.ms, START, offset);
+                if n == 1 {
+                    event.server_sample_ms = None;
+                }
+                s.abyss.observe(event, Origin::Live, now);
+                count += tick(&mut s, "1", now, &rules());
+            }
+        }
+        assert_eq!(count, 1);
+        assert!(matches!(
+            s.log[0].subject,
+            Subject::Abyss {
+                stage: Stage::Open(_)
+            }
+        ));
+        let mut s: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        login(&mut s, 2);
+        assert_eq!(tick(&mut s, "2", clock(START + 856000), &rules()), 0);
+    }
+}
+
+#[test]
+fn fields_and_snapshot_race_keep_the_original_id_and_only_retry_missing_channels() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let now = clock(START + 60_000);
+    s.abyss
+        .observe(signal(Kind::Shortcut, now.ms, START, 0), Origin::Live, now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 1);
+    let id = s.log[0].id;
+    let sec = now.ms as f64 / 1000.;
+    assert_eq!(s.log[0].until, sec + 60.);
+    s.delivered(id, Channel::Push, Err(Undelivered::whole("offline")), sec);
+    assert_eq!(tick(&mut s, "1", clock(now.ms + 10_000), &rules()), 0);
+    let now = clock(now.ms + 20_000);
+    s.abyss.merge_snapshot(snapshot(now.ms), now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    s.abyss.observe(
+        signal(Kind::Window, now.ms, START + 1000, 0),
+        Origin::Live,
+        now,
+    );
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    let attempts = s.retries_due(sec + 60.).attempts;
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].notice.id, id);
+    assert_eq!(attempts[0].channel, Channel::Push);
+    assert_eq!(attempts[0].notice.until, sec + 841.);
+    assert!(s.retries_due(sec + 841.).attempts.is_empty());
+}
+
+#[test]
+fn previews_are_separate_persistent_and_never_prove_an_opening() {
+    for (lead, total) in [(0, 1), (5, 2)] {
+        let mut s = Store::default();
+        let mut cfg = rules();
+        cfg.abyss.lead_mins = lead;
+        login(&mut s, 1);
+        let next = START + 130_500_000;
+        s.abyss.observe(
+            signal(Kind::Window, START, START, 0),
+            Origin::Live,
+            clock(START),
+        );
+        assert_eq!(tick(&mut s, "1", clock(next - 300001), &cfg), 0);
+        tick(&mut s, "1", clock(next - 300000), &cfg);
+        assert_eq!(tick(&mut s, "1", clock(next), &cfg), 0);
+        let mut s: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+        login(&mut s, 1);
+        s.abyss.observe(
+            signal(Kind::Window, next + 1200, next + 1200, 0),
+            Origin::Live,
+            clock(next + 1200),
+        );
+        assert_eq!(tick(&mut s, "1", clock(next + 1200), &cfg), 1);
+        assert_eq!(s.log.len(), total);
+        let after = next + 900_000;
+        s.abyss.observe(
+            signal(Kind::Window, after + 1200, after + 1200, 0),
+            Origin::Live,
+            clock(after + 1200),
+        );
+        assert_eq!(tick(&mut s, "1", clock(after + 1200), &cfg), 1);
+    }
+}
+
+#[test]
+fn stale_hints_offline_and_other_sources_do_not_alert() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let now = clock(START + 120000);
+    s.abyss.observe(
+        signal(Kind::Announcement, START, START, 0),
+        Origin::Live,
+        now,
+    );
+    s.abyss
+        .observe(signal(Kind::Window, now.ms, START, 0), Origin::Replay, now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    s.abyss.apply(Input::Reset, now);
+    s.abyss.merge_snapshot(snapshot(now.ms), now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    s.abyss.clear_snapshot();
+    login(&mut s, 1);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+}
+
+#[test]
+fn progress_before_identity_only_blocks_the_matching_character_and_window() {
+    for kind in [Kind::Visited, Kind::Cleared, Kind::Entered] {
+        let mut s = Store::default();
+        let now = clock(START + 50_000);
+        s.abyss
+            .observe(signal(kind, now.ms, START, 0), Origin::Live, now);
+        login(&mut s, 1);
+        s.abyss.merge_snapshot(snapshot(now.ms), now);
+        assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+        login(&mut s, 2);
+        assert_eq!(tick(&mut s, "2", now, &rules()), 1);
+    }
+}
+
+#[test]
+fn game_time_trumps_host_time_and_rollback_cannot_reopen_an_expired_window() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let now = clock(START + 851_450);
+    s.abyss.observe(
+        signal(Kind::Window, now.ms, START, 48_550),
+        Origin::Live,
+        now,
+    );
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    assert_eq!(tick(&mut s, "1", Clock { ms: START, ..now }, &rules()), 0);
+}
+
+#[test]
+fn hours_include_both_end_minutes_and_do_not_catch_up_after_exclusion() {
+    let mut cfg = rules();
+    cfg.abyss_first_minute = 1320;
+    cfg.abyss_last_minute = 480;
+    for (minute, allowed) in [
+        (1320, true),
+        (0, true),
+        (480, true),
+        (481, false),
+        (1319, false),
+    ] {
+        assert_eq!(cfg.allows_abyss_minute(minute), allowed);
+    }
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let now = clock(START + 60_000);
+    let minute = crate::engine::local_minute(now.ms as f64 / 1000.);
+    cfg.abyss_first_minute = (minute + 1) % 1440;
+    cfg.abyss_last_minute = cfg.abyss_first_minute;
+    s.abyss.merge_snapshot(snapshot(now.ms), now);
+    assert_eq!(tick(&mut s, "1", now, &cfg), 0);
+    assert_eq!(tick(&mut s, "1", clock(now.ms + 60000), &cfg), 0);
+    let mut s = Store::default();
+    login(&mut s, 1);
+    s.abyss.merge_snapshot(snapshot(now.ms), now);
+    let mut cfg = rules();
+    cfg.quiet.on = true;
+    cfg.quiet.from = minute;
+    cfg.quiet.to = (minute + 1) % 1440;
+    assert_eq!(tick(&mut s, "1", now, &cfg), 1);
+    assert!(s.log[0].quiet);
+}
+
+#[test]
+fn tracker_orders_live_signals_and_discards_replay_and_disconnected_sources() {
+    use crate::tracker::{News, Tracker, apply_at};
+    use mmk_proto::wire::{self, event::Kind as Event};
+    let batch = |events: Vec<Event>| wire::Events {
+        events: events
+            .into_iter()
+            .map(|kind| wire::Event { kind: Some(kind) })
+            .collect(),
+        ..Default::default()
+    };
+    let first = batch(vec![
+        Event::Abyss(signal(Kind::Visited, START, START, 0)),
+        Event::Records(Default::default()),
+        Event::SelfIdentity(wire::SelfIdentity {
+            character_id: 3,
+            ..Default::default()
+        }),
+        Event::Abyss(signal(Kind::Window, START, START, 0)),
+    ]);
+    let tracker = parking_lot::Mutex::new(Tracker::new(30.));
+    let mut news = News::default();
+    let mut s = Store::default();
+    assert!(
+        apply_at(&tracker, [first.clone()], &mut news, None, |_| false)
+            .abyss
+            .is_empty()
+    );
+    let inputs = apply_at(&tracker, [first], &mut news, Some(seconds(START)), |_| {
+        false
+    })
+    .abyss;
+    let now = clock(START);
+    for input in inputs {
+        s.abyss.apply(input, now);
+    }
+    assert_eq!(tick(&mut s, "3", now, &rules()), 0);
+    let next = batch(vec![
+        Event::SelfIdentity(wire::SelfIdentity {
+            character_id: 4,
+            ..Default::default()
+        }),
+        Event::Records(Default::default()),
+    ]);
+    for stop in [
+        Event::CoreReset(Default::default()),
+        Event::Status(Default::default()),
+        Event::CaptureEnded(Default::default()),
+    ] {
+        for input in apply_at(
+            &tracker,
+            [next.clone(), batch(vec![stop])],
+            &mut news,
+            Some(seconds(START)),
+            |_| false,
+        )
+        .abyss
+        {
+            s.abyss.apply(input, now);
+        }
+        assert_eq!(tick(&mut s, "4", now, &rules()), 0);
+    }
+    for input in apply_at(&tracker, [next], &mut news, Some(seconds(START)), |_| false).abyss {
+        s.abyss.apply(input, now);
+    }
+    assert_eq!(tick(&mut s, "4", now, &rules()), 1);
+}
+
+#[test]
+fn forecast_alias_and_first_hint_merge_even_when_the_window_opens_early() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let mut forecast = snapshot(START - 360_000);
+    forecast.confirmed = None;
+    forecast.next = Some(window(START));
+    s.abyss.merge_snapshot(forecast, clock(START - 360_000));
+    tick(&mut s, "1", clock(START - 360_000), &rules());
+    assert_eq!(tick(&mut s, "1", clock(START - 300_000), &rules()), 1);
+    let early = START - 30_000;
+    let now = clock(early + 1_000);
+    s.abyss.observe(
+        signal(Kind::Announcement, now.ms, early, 0),
+        Origin::Live,
+        now,
+    );
+    assert_eq!(tick(&mut s, "1", now, &rules()), 1);
+    let id = s.log.last().unwrap().id;
+    s.abyss
+        .observe(signal(Kind::Window, now.ms, early, 0), Origin::Live, now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    assert!(matches!(
+        s.log.last().unwrap().subject,
+        Subject::Abyss {
+            stage: Stage::Open(_)
+        }
+    ));
+    assert_eq!(s.log.last().unwrap().id, id);
+}
+
+#[test]
+fn offline_hints_do_not_wait_for_a_later_login_or_renew_on_duplicate() {
+    let mut s = Store::default();
+    let now = clock(START);
+    s.abyss.observe(
+        signal(Kind::Announcement, START, START, 0),
+        Origin::Live,
+        now,
+    );
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    login(&mut s, 1);
+    assert_eq!(tick(&mut s, "1", clock(START + 10_000), &rules()), 0);
+    let later = clock(START + 120_000);
+    s.abyss.observe(
+        signal(Kind::Shortcut, later.ms, START, 0),
+        Origin::Live,
+        later,
+    );
+    assert_eq!(tick(&mut s, "1", later, &rules()), 0);
+    s.abyss.observe(
+        signal(Kind::Window, later.ms, START, 0),
+        Origin::Live,
+        later,
+    );
+    assert_eq!(tick(&mut s, "1", later, &rules()), 1);
+}
+
+#[test]
+fn expired_timing_evidence_never_triggers_a_last_second_retry() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let now = clock(START + 810_000);
+    s.abyss.observe(
+        signal(Kind::Window, now.ms, START, 48_550),
+        Origin::Live,
+        now,
+    );
+    assert_eq!(tick(&mut s, "1", now, &rules()), 1);
+    let sec = seconds(now.ms);
+    s.delivered(1, Channel::Push, Err(Undelivered::whole("offline")), sec);
+    let mut s: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    login(&mut s, 1);
+    tick(&mut s, "1", clock(now.ms + 60_000), &rules());
+    assert!(s.retries_due(sec + 60.).attempts.is_empty());
+}
+
+#[test]
+fn later_progress_or_disabled_channels_do_not_prevent_a_bell_upgrade() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let now = clock(START + 60_000);
+    s.abyss.observe(
+        signal(Kind::Announcement, now.ms, START, 0),
+        Origin::Live,
+        now,
+    );
+    assert_eq!(tick(&mut s, "1", now, &rules()), 1);
+    s.abyss
+        .observe(signal(Kind::Entered, now.ms, START, 0), Origin::Live, now);
+    s.abyss
+        .observe(signal(Kind::Window, now.ms, START, 0), Origin::Live, now);
+    let mut disabled = rules();
+    disabled.enabled = false;
+    assert_eq!(tick(&mut s, "1", now, &disabled), 0);
+    assert!(matches!(
+        s.log[0].subject,
+        Subject::Abyss {
+            stage: Stage::Open(_)
+        }
+    ));
+}
+
+#[test]
+fn corrected_server_window_reuses_the_sent_id_and_ignores_stale_revisions() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let now = clock(START + 180_000);
+    let one = snapshot(now.ms);
+    s.abyss.merge_snapshot(one.clone(), now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 1);
+    let mut two = one.clone();
+    two.revision = 2;
+    two.confirmed = Some(window(START + 90_000));
+    s.abyss.merge_snapshot(two, now);
+    s.abyss.merge_snapshot(one, now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    assert_eq!(s.log[0].until, seconds(START + 990_000));
+}
+
+#[test]
+fn stale_and_untrusted_snapshots_cannot_start_or_roll_forward_another_cycle() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let now = clock(START);
+    let mut data = snapshot(now.ms);
+    data.region = "JP".into();
+    s.abyss.merge_snapshot(data, now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    let mut data = snapshot(now.ms);
+    data.source = Source::Mmd;
+    s.abyss.merge_snapshot(data, now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    let mut data = snapshot(now.ms);
+    data.mode = Mode::Maintenance;
+    s.abyss.merge_snapshot(data, now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    s.abyss
+        .observe(signal(Kind::Window, now.ms, START, 0), Origin::Live, now);
+    let much_later = clock(START + 260_700_000);
+    assert!(plan_abyss(&mut s.abyss, Some("1"), &rules(), much_later).is_empty());
+}
+
+#[test]
+fn first_hint_without_a_sample_can_precede_the_corrected_start_on_the_host_clock() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let first = clock(START - 30_000);
+    let mut hint = signal(Kind::Announcement, first.ms, START, 0);
+    hint.server_sample_ms = None;
+    s.abyss.observe(hint, Origin::Live, first);
+    assert_eq!(tick(&mut s, "1", first, &rules()), 1);
+    let now = clock(START + 30_000);
+    s.abyss.observe(
+        signal(Kind::Window, now.ms, START, 48_550),
+        Origin::Live,
+        now,
+    );
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    assert!(matches!(
+        s.log[0].subject,
+        Subject::Abyss {
+            stage: Stage::Open(_)
+        }
+    ));
+}
+
+#[test]
+fn a_rolled_back_clock_cannot_reactivate_a_cached_window_after_receipt_cleanup() {
+    let mut s = Store::default();
+    let now = clock(START);
+    s.abyss
+        .observe(signal(Kind::Window, START, START, 0), Origin::Live, now);
+    assert_eq!(tick(&mut s, "1", clock(START + 5_000_000), &rules()), 0);
+    let mut s: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    s.since = seconds(START - 60_000);
+    login(&mut s, 1);
+    assert_eq!(tick(&mut s, "1", clock(START + 60_000), &rules()), 0);
+}
+
+#[test]
+fn preview_must_be_armed_and_retries_end_when_the_window_starts() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let mut data = snapshot(START - 300_500);
+    data.confirmed = None;
+    data.next = Some(window(START));
+    data.source = Source::Mmd;
+    let mut late = s.clone();
+    late.abyss
+        .merge_snapshot(data.clone(), clock(START - 300_500));
+    assert_eq!(tick(&mut late, "1", clock(START - 299_900), &rules()), 0);
+    s.abyss.merge_snapshot(data, clock(START - 300_500));
+    assert_eq!(tick(&mut s, "1", clock(START - 300_500), &rules()), 0);
+    assert_eq!(tick(&mut s, "1", clock(START - 299_900), &rules()), 1);
+    s.delivered(
+        1,
+        Channel::Push,
+        Err(Undelivered::whole("offline")),
+        seconds(START - 299_900),
+    );
+    assert_eq!(tick(&mut s, "1", clock(START), &rules()), 0);
+    assert!(s.retries_due(seconds(START)).attempts.is_empty());
+}
+
+#[test]
+fn clock_sample_expires_and_does_not_license_a_late_alert() {
+    let mut s = Store::default();
+    let now = clock(START);
+    s.abyss
+        .observe(signal(Kind::Window, START, START, 0), Origin::Live, now);
+    login(&mut s, 1);
+    assert_eq!(tick(&mut s, "1", clock(START + 870_000), &rules()), 0);
+    let sample = clock(START + 871_000);
+    s.abyss.observe(
+        signal(Kind::ClockSample, sample.ms, START, 0),
+        Origin::Live,
+        sample,
+    );
+    assert_eq!(tick(&mut s, "1", sample, &rules()), 1);
+}
+
+#[test]
+fn an_unsynced_live_batch_waits_for_the_first_verified_identity_only() {
+    for reset in [false, true] {
+        let mut s = Store::default();
+        let now = clock(START);
+        s.abyss.observe(
+            signal(Kind::Announcement, START, START, 0),
+            Origin::Live,
+            now,
+        );
+        assert!(plan_abyss(&mut s.abyss, None, &rules(), now).is_empty());
+        if reset {
+            s.abyss.apply(Input::Reset, now);
+        }
+        login(&mut s, 1);
+        assert_eq!(
+            tick(&mut s, "1", clock(START + 1_000), &rules()),
+            usize::from(!reset)
+        );
+    }
+}
+
+#[test]
+fn a_previous_entry_survives_restart_for_its_owner_but_not_another_character() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let now = clock(START + 30_000);
+    for kind in [Kind::Entered, Kind::Window] {
+        s.abyss
+            .observe(signal(kind, now.ms, START, 0), Origin::Live, now);
+    }
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    let mut s: Store = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    login(&mut s, 1);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    login(&mut s, 2);
+    let mut cfg = rules();
+    cfg.abyss_characters = vec!["1".into()];
+    assert_eq!(tick(&mut s, "2", now, &cfg), 0);
+    cfg.abyss_characters.push("2".into());
+    assert_eq!(tick(&mut s, "2", now, &cfg), 1);
+}
+
+#[test]
+fn a_first_measurement_after_utc_correction_is_due_even_if_since_is_in_the_future() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let now = clock(START);
+    s.since = seconds(START + 10_000);
+    s.abyss
+        .observe(signal(Kind::Window, START, START, 0), Origin::Live, now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 1);
+}

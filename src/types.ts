@@ -964,6 +964,13 @@ export type NotifyConfig = {
    */
   summonFirstHour: number
   summonLastHour: number
+  abyss: NotifyRule
+  abyssCharacters: Array<string>
+  /**
+   * Local minutes from midnight, inclusive. 0 through 1439 covers the whole day.
+   */
+  abyssFirstMinute: number
+  abyssLastMinute: number
   quiet: QuietHours
 }
 
@@ -1228,7 +1235,7 @@ export type QuietHours = { on: boolean; from: number; to: number }
 /**
  * The kinds of notice; each can be turned off (`NotifyConfig`), on the host and on a device.
  */
-export type NoticeKind = 'altering' | 'alteringAll' | 'daily' | 'weekly' | 'barter' | 'quest' | 'summonCircle'
+export type NoticeKind = 'altering' | 'alteringAll' | 'daily' | 'weekly' | 'barter' | 'quest' | 'summonCircle' | 'abyss'
 
 /**
  * A notice as a device shows it, in its language.
@@ -2925,6 +2932,13 @@ export const DEFAULT_CONFIG: Config = {
     summonCharacters: [],
     summonFirstHour: 8,
     summonLastHour: 22,
+    abyss: {
+      channels: ['app', 'remote'],
+      leadMins: 5,
+    },
+    abyssCharacters: [],
+    abyssFirstMinute: 480,
+    abyssLastMinute: 1320,
     quiet: {
       on: false,
       from: 1380,

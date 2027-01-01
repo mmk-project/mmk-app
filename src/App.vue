@@ -95,6 +95,7 @@ const icons = {
   weekly: 'tasks',
   quest: 'list',
   summonCircle: 'bell',
+  abyss: 'bell',
   barter: 'shop',
 } as const
 function notice(n: Notification) {

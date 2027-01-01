@@ -1,0 +1,581 @@
+//! Live evidence and notification planning for the TW purple rift.
+//! Packet time and subscription time remain separate. Only the scheduler
+//! reconciles them and converts milliseconds to the host's notice clock.
+
+use crate::config::Language;
+use crate::notify::{NotifyConfig, Planned, Subject};
+use crate::texts::text;
+use mmk_proto::wire::{AbyssSignal, abyss_signal::Kind};
+use serde::{Deserialize, Serialize};
+use std::time::Instant;
+
+const DURATION: i64 = 900_000;
+const INTERVAL: i64 = 130_500_000;
+const CORRECTION: u64 = 60_000;
+const HINT_TTL: i64 = 60_000;
+const KEEP: i64 = 3_600_000;
+// Without a trusted sample leave headroom for a fast game clock.
+const UNCERTAINTY: i64 = 90_000;
+const SAMPLE_LIFETIME: i64 = 300_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Window {
+    pub starts_at: i64,
+    pub expires_at: i64,
+}
+
+impl Window {
+    fn valid(self) -> bool {
+        self.starts_at > 0
+            && self.expires_at.checked_sub(self.starts_at) == Some(DURATION)
+            && self.expires_at < i64::MAX - INTERVAL - KEEP
+    }
+
+    fn next(self) -> Self {
+        Self {
+            starts_at: self.starts_at + INTERVAL,
+            expires_at: self.expires_at + INTERVAL,
+        }
+    }
+
+    fn contains(self, at: i64) -> bool {
+        (self.starts_at..self.expires_at).contains(&at)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Stage {
+    Preview(Window),
+    Open(Window),
+    Announcement,
+    Shortcut,
+}
+
+impl Stage {
+    pub fn words(self, lang: Language) -> (String, String) {
+        let (key, time) = match self {
+            Self::Preview(w) => ("notice.abyss.preview", Some(w.starts_at)),
+            Self::Open(w) => ("notice.abyss.open", Some(w.expires_at)),
+            Self::Announcement => ("notice.abyss.announcement", None),
+            Self::Shortcut => ("notice.abyss.shortcut", None),
+        };
+        let clock = time
+            .map(|ms| {
+                let m = crate::engine::local_minute(seconds(ms));
+                format!("{:02}:{:02}", m / 60, m % 60)
+            })
+            .unwrap_or_default();
+        (
+            text(lang, "notice.abyss.title", &[]),
+            text(lang, key, &[("time", &clock)]),
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clock {
+    ms: i64,
+    mono: Instant,
+}
+
+impl Clock {
+    pub fn at(unix: f64) -> Self {
+        Self {
+            ms: (unix * 1000.).floor() as i64,
+            mono: Instant::now(),
+        }
+    }
+
+    fn elapsed(self, now: Self) -> i64 {
+        let elapsed = now.mono.saturating_duration_since(self.mono).as_millis() as i64;
+        // Monotonic time resists a wall-clock rollback. Recalculate after sleep
+        // even on systems where the monotonic clock stopped while suspended.
+        let wall = now.ms - self.ms;
+        if wall > elapsed + 1_000 {
+            wall
+        } else {
+            elapsed
+        }
+    }
+}
+
+fn seconds(ms: i64) -> f64 {
+    ms as f64 / 1000.
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Origin {
+    Live,
+    Replay,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    pub schema_version: u32,
+    pub region: String,
+    pub revision: u64,
+    pub server_now_ms: i64,
+    pub mode: Mode,
+    pub confirmed: Option<Window>,
+    pub next: Option<Window>,
+    pub source: Source,
+    pub source_updated_at: Option<i64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Ready,
+    Maintenance,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Source {
+    Mmk,
+    Mmd,
+    None,
+}
+
+/// Sent as one ordered batch, outside the tracker lock. A snapshot replacement
+/// is complete; None revokes the subscription's clock and both windows.
+pub enum Input {
+    Identity(u64),
+    Synced,
+    Reset,
+    Signal(AbyssSignal, Origin),
+    #[allow(dead_code)] // Used by the subscription client.
+    Snapshot(Option<Snapshot>),
+}
+
+pub type Inbox = std::sync::mpsc::Sender<Vec<Input>>;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Session {
+    player: Option<String>,
+    synced: bool,
+    entered: Vec<i64>,
+    game: Option<(Clock, i64)>,
+    hint: Option<(Clock, i64, Stage)>,
+    armed: Option<i64>,
+}
+
+/// The id survives a corrected start, and a hint can acquire its first
+/// measured start. No hint's grouping interval is shown as an entrance time.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Slot {
+    id: i64,
+    start: Option<i64>,
+    hinted_at: Option<i64>,
+    preview: Option<u64>,
+    notice: Option<u64>,
+    /// Only a verified entry suppresses that character's catch-up across restarts.
+    entered_by: Vec<String>,
+    suppressed: bool,
+    closed: bool,
+}
+
+impl Slot {
+    fn end(&self) -> i64 {
+        self.start.unwrap_or(self.id).saturating_add(DURATION)
+    }
+
+    fn key(&self, preview: bool) -> String {
+        let phase = if preview { "preview" } else { "open" };
+        format!("abyss:tw:{}:{phase}", self.id)
+    }
+
+    fn receipt(&self, preview: bool) -> Option<u64> {
+        if preview { self.preview } else { self.notice }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AbyssState {
+    local: Option<Window>,
+    /// A cached measurement may outlive its receipts as a forecasting base.
+    /// Never make it current again after the wall clock goes backwards.
+    closed_through: i64,
+    slots: Vec<Slot>,
+    #[serde(skip)]
+    session: Session,
+    #[serde(skip)]
+    community: Option<(Clock, Snapshot)>,
+}
+
+#[derive(Default)]
+pub struct Effects {
+    pub wake: bool,
+    pub persist: bool,
+}
+
+impl AbyssState {
+    pub fn persisted_changed(&self, prior: &Self) -> bool {
+        self.slots != prior.slots
+            || self.local != prior.local
+            || self.closed_through != prior.closed_through
+    }
+
+    fn time(&self, now: Clock) -> (i64, bool) {
+        if let Some((sample, utc)) = self.session.game
+            && sample.elapsed(now) <= SAMPLE_LIFETIME
+        {
+            return (utc + sample.elapsed(now), true);
+        }
+        if let Some((received, s)) = &self.community {
+            return (s.server_now_ms + received.elapsed(now), true);
+        }
+        (now.ms, false)
+    }
+
+    fn slot(&mut self, window: Window) -> &mut Slot {
+        let start = window.starts_at;
+        let same = self
+            .slots
+            .iter()
+            // A replacement for a still-open, overlapping measurement
+            // corrects the existing slot. Adjacent windows remain distinct.
+            .position(|s| s.start.is_some_and(|t| t.abs_diff(start) <= CORRECTION))
+            .or_else(|| {
+                self.slots.iter().position(|s| {
+                    !s.closed && s.start.is_some_and(|t| t.abs_diff(start) < DURATION as u64)
+                })
+            })
+            .or_else(|| {
+                self.slots.iter().position(|s| {
+                    s.start.is_none()
+                        && s.hinted_at.is_some_and(|t| {
+                            window.contains(t) || (t < start && start - t <= UNCERTAINTY)
+                        })
+                })
+            });
+        if let Some(i) = same {
+            self.slots[i].start = Some(start);
+            return &mut self.slots[i];
+        }
+        self.slots.push(Slot {
+            id: start,
+            start: Some(start),
+            ..Default::default()
+        });
+        self.slots.last_mut().unwrap()
+    }
+
+    fn hint_slot(&mut self, at: i64) -> &mut Slot {
+        if let Some(i) = self
+            .slots
+            .iter()
+            .position(|s| {
+                let start = s.start.unwrap_or(s.id);
+                (start..s.end()).contains(&at)
+            })
+            .or_else(|| {
+                self.slots.iter().position(|s| {
+                    s.start
+                        .is_some_and(|t| t > at && t.abs_diff(at) <= CORRECTION)
+                })
+            })
+        {
+            return &mut self.slots[i];
+        }
+        self.slots.push(Slot {
+            id: at,
+            ..Default::default()
+        });
+        self.slots.last_mut().unwrap()
+    }
+
+    pub fn observe(&mut self, signal: AbyssSignal, origin: Origin, now: Clock) -> Effects {
+        if origin != Origin::Live
+            || signal.observed_at_ms <= 0
+            || signal.kind() == Kind::Unspecified
+        {
+            return Effects::default();
+        }
+        let observed = signal.observed_at_ms;
+        let age = now.ms - observed;
+        if let Some(sample) = signal.server_sample_ms
+            && sample.abs_diff(observed) <= UNCERTAINTY as u64
+            && (0..HINT_TTL).contains(&age)
+        {
+            self.session.game = Some((now, sample + age));
+        }
+        let mut effects = Effects {
+            wake: true,
+            persist: false,
+        };
+        let (utc, _) = self.time(now);
+        match signal.kind() {
+            Kind::Window => {
+                let w = Window {
+                    starts_at: signal.starts_at_ms.unwrap_or_default(),
+                    expires_at: signal.expires_at_ms.unwrap_or_default(),
+                };
+                if w.valid()
+                    && w.starts_at <= utc + UNCERTAINTY
+                    && self.local.is_none_or(|prior| {
+                        prior.starts_at <= w.starts_at
+                            || prior.starts_at.abs_diff(w.starts_at) <= CORRECTION
+                    })
+                {
+                    effects.persist = self.local != Some(w);
+                    self.local = Some(w);
+                }
+            }
+            Kind::Shortcut | Kind::Announcement if (0..HINT_TTL).contains(&age) => {
+                let at = utc - age;
+                let stage = if signal.kind() == Kind::Shortcut {
+                    Stage::Shortcut
+                } else {
+                    Stage::Announcement
+                };
+                let slot = self.hint_slot(at);
+                if slot.hinted_at.is_none() {
+                    slot.hinted_at = Some(at);
+                    self.session.hint = Some((now, at, stage));
+                    effects.persist = true;
+                }
+            }
+            Kind::Entered | Kind::Visited | Kind::Cleared => {
+                if let Some(start) = signal.starts_at_ms.filter(|s| *s > 0)
+                    && !self.session.entered.contains(&start)
+                {
+                    self.session.entered.push(start);
+                }
+            }
+            _ => {}
+        }
+        effects
+    }
+
+    pub fn merge_snapshot(&mut self, s: Snapshot, now: Clock) {
+        if s.schema_version != 1
+            || s.region != "TW"
+            || s.server_now_ms <= 0
+            || s.server_now_ms.abs_diff(now.ms) > UNCERTAINTY as u64
+            || s.confirmed
+                .is_some_and(|w| !w.valid() || s.source != Source::Mmk)
+            || s.next
+                .is_some_and(|w| !w.valid() || s.source == Source::None)
+            || self
+                .community
+                .as_ref()
+                .is_some_and(|(_, old)| old.revision >= s.revision)
+        {
+            return;
+        }
+        self.community = Some((now, s));
+    }
+
+    pub fn clear_snapshot(&mut self) {
+        self.community = None;
+    }
+
+    pub fn apply(&mut self, input: Input, now: Clock) -> Effects {
+        match input {
+            Input::Signal(signal, origin) => return self.observe(signal, origin, now),
+            Input::Identity(id) => {
+                let player = id.to_string();
+                if self.session.player.as_ref() == Some(&player) {
+                    return Effects::default();
+                }
+                if self.session.player.as_ref().is_some_and(|p| p != &player) {
+                    self.session = Session::default();
+                }
+                self.session.player = Some(player);
+            }
+            Input::Synced if self.session.synced => return Effects::default(),
+            Input::Synced => self.session.synced = true,
+            Input::Reset if self.session == Session::default() => return Effects::default(),
+            Input::Reset => self.session = Session::default(),
+            Input::Snapshot(Some(s)) => self.merge_snapshot(s, now),
+            Input::Snapshot(None) => self.clear_snapshot(),
+        }
+        Effects {
+            wake: true,
+            persist: false,
+        }
+    }
+
+    pub fn receipt(&self, p: &Planned) -> Option<u64> {
+        let Subject::Abyss { stage } = &p.subject else {
+            return None;
+        };
+        let preview = matches!(stage, Stage::Preview(_));
+        self.slots
+            .iter()
+            .find(|s| s.key(preview) == p.key)?
+            .receipt(preview)
+    }
+
+    pub fn sent(&mut self, p: &Planned, id: u64) {
+        let Subject::Abyss { stage } = &p.subject else {
+            return;
+        };
+        let preview = matches!(stage, Stage::Preview(_));
+        if let Some(slot) = self.slots.iter_mut().find(|s| s.key(preview) == p.key) {
+            if preview {
+                slot.preview = Some(id)
+            } else {
+                slot.notice = Some(id)
+            }
+        }
+    }
+}
+
+/// Choose one authoritative measured interval and at most its immediate
+/// successor. Predictions are never promoted by the passage of time.
+fn windows(state: &AbyssState, utc: i64) -> (Option<Window>, Option<Window>) {
+    let snapshot = state
+        .community
+        .as_ref()
+        .map(|(_, s)| s)
+        .filter(|s| s.mode == Mode::Ready);
+    let community = snapshot.and_then(|s| s.confirmed);
+    let measured = match (state.local, community) {
+        (Some(local), Some(remote)) if remote.starts_at >= local.expires_at => Some(remote),
+        (local, remote) => local.or(remote),
+    };
+    let estimate = measured.map(Window::next).filter(|w| utc < w.expires_at);
+    let published = snapshot.and_then(|s| s.next).filter(|w| utc < w.expires_at);
+    let next = if measured == state.local && estimate.is_some() {
+        estimate
+    } else if snapshot.is_some_and(|s| s.source == Source::Mmk) {
+        published.or(estimate)
+    } else {
+        estimate.or(published)
+    };
+    (measured, next)
+}
+
+/// Called on the dispatcher's copy of the store. The bell uses a copy for
+/// its read-only preview, so opening it cannot arm or suppress a delivery.
+pub fn plan_abyss(
+    state: &mut AbyssState,
+    login: Option<&str>,
+    rules: &NotifyConfig,
+    now: Clock,
+) -> Vec<Planned> {
+    let (utc, trusted) = state.time(now);
+    let (measured, next) = windows(state, utc);
+    let current = measured.filter(|w| w.contains(utc) && w.expires_at > state.closed_through);
+    state.slots.retain(|s| s.end().saturating_add(KEEP) > utc);
+    for slot in &mut state.slots {
+        slot.closed |= utc >= slot.end();
+    }
+    // Remember an already expired first observation across a wall-clock rollback.
+    if let Some(window) = measured
+        && utc >= window.expires_at
+    {
+        state.closed_through = state.closed_through.max(window.expires_at);
+        if utc < window.expires_at + KEEP {
+            state.slot(window).closed = true;
+        }
+    }
+    let enabled = rules.enabled && !rules.abyss.channels.is_empty();
+    let signed_in = login.is_some_and(|id| {
+        state.session.player.as_deref() == Some(id)
+            && (rules.abyss_characters.is_empty()
+                || rules.abyss_characters.iter().any(|allowed| allowed == id))
+    });
+    let active = rules.allows_abyss_minute(crate::engine::local_minute(seconds(now.ms)));
+    let eligible = signed_in && state.session.synced;
+    let host = |at| seconds(now.ms + (at - utc));
+    let mut plan = vec![];
+    let armed = state.session.armed.take();
+    if let Some(w) = next
+        && enabled
+        && signed_in
+        && rules.abyss.lead_mins > 0
+    {
+        let at = w.starts_at - i64::from(rules.abyss.lead_mins) * 60_000;
+        let slot = state.slot(w);
+        // Only an already scheduled wake can cross the boundary by a small
+        // scheduling delay. A late login or sleep never sends an old preview.
+        let due = utc <= at || (armed == Some(at) && utc - at < 1_000);
+        if !slot.closed
+            && utc < w.starts_at
+            && (slot.preview.is_some() || due)
+            && rules.allows_abyss_minute(crate::engine::local_minute(host(at)))
+        {
+            plan.push(Planned {
+                key: slot.key(true),
+                at: host(at),
+                until: host(w.starts_at),
+                character: String::new(),
+                subject: Subject::Abyss {
+                    stage: Stage::Preview(w),
+                },
+            });
+            if utc < at {
+                state.session.armed = Some(at);
+            }
+        }
+    }
+    // Wait for identity on the same live source only. A disconnect drops
+    // the pending hint, while its alias still groups duplicate announcements.
+    let awaiting_identity = login.is_none() && state.session.player.is_none();
+    state.session.hint = state.session.hint.filter(|(received, at, _)| {
+        current.is_none()
+            && (signed_in || awaiting_identity)
+            && received.elapsed(now) < HINT_TTL
+            && (0..HINT_TTL).contains(&(utc - *at))
+    });
+    let verified = login.filter(|id| state.session.player.as_deref() == Some(*id));
+    let (slot, stage, until, mut entered) = if let Some(w) = current {
+        let entered = state
+            .session
+            .entered
+            .iter()
+            .any(|t| t.abs_diff(w.starts_at) <= CORRECTION);
+        let slot = state.slot(w);
+        (slot, Stage::Open(w), w.expires_at, entered)
+    } else if let Some((_, at, stage)) = state.session.hint {
+        let entered = state
+            .session
+            .entered
+            .iter()
+            .any(|t| (*t..t.saturating_add(DURATION)).contains(&at));
+        (state.hint_slot(at), stage, at + HINT_TTL, entered)
+    } else {
+        return plan;
+    };
+    if let Some(id) = verified {
+        if slot.entered_by.iter().any(|prior| prior == id) {
+            entered = true;
+        } else if entered {
+            slot.entered_by.push(id.to_owned());
+        }
+    }
+    if eligible && (!active || !enabled) {
+        slot.suppressed = true;
+    }
+    let uncertain = current.is_some() && !trusted && until - utc <= UNCERTAINTY;
+    let deliver =
+        !slot.closed && !slot.suppressed && eligible && enabled && active && !entered && !uncertain;
+    // A precise observation can still improve the existing row after login
+    // or progress changed. Expire such a revision for delivery immediately.
+    if deliver || (slot.notice.is_some() && current.is_some()) {
+        plan.push(Planned {
+            key: slot.key(false),
+            at: seconds(now.ms),
+            until: if deliver {
+                host(until)
+            } else {
+                seconds(now.ms)
+            },
+            character: String::new(),
+            subject: Subject::Abyss { stage },
+        });
+    }
+    plan
+}
+
+#[cfg(test)]
+mod tests;
