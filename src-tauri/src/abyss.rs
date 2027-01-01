@@ -301,6 +301,19 @@ impl AbyssState {
     }
 
     fn hint_slot(&mut self, at: i64) -> &mut Slot {
+        // A later clock sample can move a hint into a forecast that did not
+        // cover the first hint. Keep the original batch until a measurement
+        // binds the two keys, without extending the first hint's lifetime.
+        if let Some(i) = self.slots.iter().position(|s| {
+            !s.closed
+                && at < s.end()
+                && s.hinted_at.is_some_and(|first| {
+                    (first.saturating_sub(UNCERTAINTY)..first.saturating_add(DURATION))
+                        .contains(&at)
+                })
+        }) {
+            return &mut self.slots[i];
+        }
         if let Some(i) = self
             .slots
             .iter()

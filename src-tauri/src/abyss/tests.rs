@@ -635,6 +635,15 @@ fn ordered_batch_keeps_confirmed_progress_across_reset_and_character_change() {
 
 #[test]
 fn earlier_opening_and_host_lag_merge_the_preview_and_shortcut_receipts() {
+    check_early_opening(false);
+}
+
+#[test]
+fn calibrated_announcement_between_shortcut_and_measurement_keeps_the_same_receipt() {
+    check_early_opening(true);
+}
+
+fn check_early_opening(announcement: bool) {
     let mut s = Store::default();
     login(&mut s, 1);
     let mut data = snapshot(START - 300_000);
@@ -649,7 +658,18 @@ fn earlier_opening_and_host_lag_merge_the_preview_and_shortcut_receipts() {
     s.abyss.observe(shortcut, Origin::Live, hint);
     assert_eq!(tick(&mut s, "1", hint, &rules()), 1);
     let id = s.log[1].id;
-    let now = clock(hint.ms + 10_000);
+    let mut now = hint;
+    if announcement {
+        now = clock(hint.ms + 40_000);
+        s.abyss.observe(
+            signal(Kind::Announcement, now.ms, actual, 48_550),
+            Origin::Live,
+            now,
+        );
+        assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+        assert_eq!(s.log.len(), 2);
+    }
+    let now = clock(now.ms + 10_000);
     s.abyss.observe(
         signal(Kind::Window, now.ms, actual, 48_550),
         Origin::Live,
