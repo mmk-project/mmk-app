@@ -134,6 +134,84 @@ fn skipped_revisions_replace_all_fields_and_equal_only_refreshes_the_clock() {
     assert!(state.community.is_none());
 }
 
+fn startup_config(dir: &std::path::Path) -> crate::config::KeptFile<Config> {
+    let file = crate::config::KeptFile::<Config>::load(
+        dir.join("config.json"),
+        "config",
+        &crate::fs::Found::default(),
+    );
+    let _ = crate::open_settings(dir, &file);
+    file
+}
+
+#[test]
+fn subscription_requires_a_readable_or_genuinely_missing_config() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let verify = |receive| {
+        let config = startup_config(dir.path()).lock().clone().clamped();
+        let mut consent = Consent::default();
+        consent.configure(&config);
+        for live in [false, true] {
+            consent.live = live;
+            assert_eq!(
+                consent.sync(Some(true), |_| panic!("unexpected upload")),
+                Reporting::Off
+            );
+            assert_eq!(consent.receiving(), receive);
+        }
+    };
+    verify(true);
+    let mut disabled = Config::default();
+    disabled.notify.enabled = false;
+    std::fs::write(&path, serde_json::to_vec(&disabled).unwrap()).unwrap();
+    verify(false);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    verify(false);
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, b"{").unwrap();
+    verify(false);
+}
+
+#[test]
+fn replacement_config_stays_unsubscribed_until_rift_alerts_are_reenabled() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    std::fs::write(&path, b"{").unwrap();
+    let open = || startup_config(dir.path());
+    // Startup replaces a damaged file when it saves a new web key.
+    let replacement = open();
+    assert!(!replacement.trusted);
+    replacement.lock().web_key = crate::web::new_key();
+    replacement.save().unwrap();
+    let next = open();
+    assert!(next.trusted);
+    let config = next.lock().clone().clamped();
+    let mut consent = Consent::default();
+    consent.configure(&config);
+    assert!(!consent.receiving());
+    let mut expected = Config::default().clamped().notify;
+    expected.abyss.channels.clear();
+    assert_eq!(config.notify, expected);
+
+    *next.lock() = config
+        .checked_changes(
+            json!({"notify":{"abyss":{"channels":[]}}})
+                .as_object()
+                .unwrap(),
+            json!({"notify":{"abyss":{"channels":["app"]}}})
+                .as_object()
+                .unwrap(),
+            false,
+        )
+        .unwrap();
+    next.save().unwrap();
+    consent.configure(&open().lock());
+    assert!(consent.receiving());
+    assert!(!consent.share);
+}
+
 #[test]
 fn notification_channels_control_receipt_even_before_answering_or_after_refusal() {
     let mut config = Config {

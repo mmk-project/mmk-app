@@ -176,6 +176,11 @@ fn open_settings(
         .map(|scope| config::OperationLog::open(dir.join(format!("settings-{scope}.json"))));
     // Only the desktop may have changed sharing permission.
     logs[0].recover_consent(config);
+    // A read failure is not a first run. Keep the fallback unsubscribed
+    // even if startup saves a replacement file with a new web key.
+    if !config.trusted {
+        config.lock().notify.abyss.channels.clear();
+    }
     logs
 }
 
