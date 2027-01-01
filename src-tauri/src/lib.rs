@@ -1427,12 +1427,12 @@ fn notifications(app: AppHandle, device: Option<String>) -> notify::NotifyList {
     let notifier = app.state::<notify::Notifier>();
     let store = notifier.store.lock();
     let mut list = store.list(&plan, now, lang);
-    list.rift = store.abyss.rift(
+    list.rift = Some(store.abyss.sample(
         region,
         replaying,
         &rules,
         abyss::Clock::at(notify::unix_now()),
-    );
+    ));
     list
 }
 
@@ -1570,18 +1570,19 @@ fn watch_notices(app: AppHandle, inbox: std::sync::mpsc::Receiver<Vec<abyss::Inp
             // Changes can arrive without a notice. Send only the small projection,
             // after releasing the store and before any potentially slow delivery.
             let replaying = replay().is_some();
-            let rift = notifier.store.lock().abyss.rift(
+            let sample = notifier.store.lock().abyss.sample(
                 st.region.region,
                 replaying,
                 &rules,
                 abyss::Clock::at(notify::unix_now()),
             );
+            let rift = sample.schedule;
             if match (&rift, &last_rift) {
                 (Some(current), Some(prior)) => current.changed_since(prior),
                 _ => rift.is_some() != last_rift.is_some(),
             } {
                 last_rift = rift;
-                web::emit(&app, "rift", rift);
+                web::emit_rift(&app, sample);
             }
             if let Some((plan, scope)) = planned {
                 let quiet = rules.quiet.contains(engine::local_minute(now));

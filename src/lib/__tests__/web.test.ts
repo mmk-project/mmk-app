@@ -59,10 +59,20 @@ describe('a viewer whose connection comes back', () => {
     await web.listen('rift', (value) => updates.push(value))
     await web.listen('notices', () => updates.push('reload'))
     const source = FakeSource.last
-    source.emit('rift', { state: 'open' })
+    const sample = {
+      seq: 1,
+      schedule: {
+        state: 'open',
+        nowMs: 1_000_000,
+        openUntil: 1_900_000,
+        measured: { startsAt: 1_000_000, expiresAt: 1_900_000 },
+        next: null,
+      },
+    }
+    source.emit('rift', sample)
     source.emit('error')
-    expect(updates).toEqual([{ state: 'open' }, null])
-    answers.notifications = { items: [], upcoming: [], rift: { state: 'open' } }
+    expect(updates).toEqual([sample, null])
+    answers.notifications = { items: [], upcoming: [], rift: sample }
     try {
       const list = await web.invoke<{ rift?: unknown }>('notifications')
       expect(list.rift).toBeUndefined()
@@ -70,7 +80,7 @@ describe('a viewer whose connection comes back', () => {
       delete answers.notifications
     }
     source.emit('open')
-    await vi.waitFor(() => expect(updates).toEqual([{ state: 'open' }, null, 'reload']))
+    await vi.waitFor(() => expect(updates).toEqual([sample, null, 'reload']))
   })
 
   it('revokes authority on disconnect and keeps newer status while the old reply is pending', async () => {

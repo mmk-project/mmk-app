@@ -304,6 +304,7 @@ export async function createFixture(source?: {
   }
   let editing: NativePlacement | undefined
   const riftAnchor = Date.now()
+  let riftSeq = 0
   const commands: Partial<Record<Command, (args: Record<string, unknown>) => unknown>> = {
     get_config: () => config,
     web_role: () => params.has('hostSettings'),
@@ -562,7 +563,8 @@ export async function createFixture(source?: {
     notifications: ({ device }) => {
       const d = devices.get(String(device))
       const l = sampleNotices(deviceLang(d?.lang, d?.browser ?? ''), Date.now() / 1000)
-      const rift = params.get('region') === 'jp' ? undefined : sampleRift(params.get('rift'), riftAnchor)
+      const schedule = params.get('region') === 'jp' ? null : sampleRift(params.get('rift'), riftAnchor)
+      const rift = { seq: ++riftSeq, schedule }
       return { ...l, items: [...sent, ...l.items], rift }
     },
     notify_device: ({ id, lang, browser }) => {

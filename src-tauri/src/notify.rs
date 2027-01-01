@@ -804,7 +804,7 @@ pub struct NotifyList {
     pub upcoming: Vec<Notification>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
-    pub rift: Option<crate::abyss::RiftSchedule>,
+    pub rift: Option<crate::abyss::RiftSample>,
 }
 
 /// Time left when the reminder was scheduled, in the same format as the live countdown.

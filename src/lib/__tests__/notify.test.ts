@@ -37,22 +37,30 @@ describe('notify', () => {
         openUntil: 1_810_000,
         next,
       }
-      vi.spyOn(api, 'notifications').mockResolvedValue({ items: [], upcoming: [], rift })
+      vi.spyOn(api, 'notifications').mockResolvedValue({ items: [], upcoming: [], rift: { seq: 1, schedule: rift } })
       await store.load()
       const current = () => store.riftAt(Date.now() / 1000)
       expect(current()).toMatchObject({ state: 'open', nowMs: 1_809_000, next })
       await vi.advanceTimersByTimeAsync(1000)
       expect(current()?.state).toBe('forecast')
+      store.updateRift({ seq: 2, schedule: rift })
+      expect(current()).toMatchObject({ state: 'forecast', nowMs: 1_810_000 })
       await vi.advanceTimersByTimeAsync(129_690_000)
       expect(current()).toMatchObject({ state: 'forecast', nowMs: 131_500_000, next })
       await vi.advanceTimersByTimeAsync(900_000)
       expect(current()).toMatchObject({ state: 'expired', next: null })
+      store.updateRift({
+        seq: 3,
+        schedule: { ...rift, measured: next, next: null, nowMs: 132_399_000, openUntil: next.expiresAt },
+      })
+      expect(current()?.state).toBe('expired')
       expect(api.notifications).toHaveBeenCalledTimes(1)
+      store.updateRift(null)
       const late = Promise.withResolvers<NotifyList>()
       vi.mocked(api.notifications).mockReturnValueOnce(late.promise)
       const loading = store.load()
       await vi.advanceTimersByTimeAsync(2_000)
-      late.resolve({ items: [], upcoming: [], rift })
+      late.resolve({ items: [], upcoming: [], rift: { seq: 3, schedule: rift } })
       await loading
       expect(current()?.state).not.toBe('open')
       store.$dispose()
@@ -74,10 +82,10 @@ describe('notify', () => {
       const store = useNotifyStore(createPinia())
       const old = Promise.withResolvers<NotifyList>()
       const rift: RiftSchedule = { state: 'unknown', nowMs: 1_000_000, measured: null, next: null, openUntil: null }
-      const list: NotifyList = { items: [], upcoming: [], rift }
+      const list: NotifyList = { items: [], upcoming: [], rift: { seq: 1, schedule: rift } }
       vi.spyOn(api, 'notifications').mockReturnValueOnce(old.promise).mockResolvedValue(list)
       const loading = store.load()
-      store.updateRift({ ...rift, state: 'maintenance' })
+      store.updateRift({ seq: 2, schedule: { ...rift, state: 'maintenance' } })
       old.resolve(list)
       await loading
       const current = () => store.riftAt(Date.now() / 1000)
@@ -86,6 +94,35 @@ describe('notify', () => {
       expect(current()).toBeNull()
       await store.load()
       expect(current()?.state).toBe('unknown')
+      const maintenance = { seq: 4, schedule: { ...rift, state: 'maintenance' as const } }
+      vi.mocked(api.notifications).mockResolvedValueOnce({ ...list, rift: maintenance })
+      const newer = store.load()
+      store.updateRift({ seq: 2, schedule: rift })
+      await newer
+      expect(current()?.state).toBe('maintenance')
+      store.updateRift({
+        seq: 3,
+        schedule: {
+          ...rift,
+          state: 'open',
+          openUntil: 1_900_000,
+          measured: { startsAt: 1_000_000, expiresAt: 1_900_000 },
+        },
+      })
+      expect(current()?.state).toBe('maintenance')
+      store.updateRift({ seq: 5, schedule: null })
+      store.updateRift(maintenance)
+      expect(current()).toBeNull()
+      store.updateRift({ seq: 6, schedule: rift })
+      const first = Promise.withResolvers<NotifyList>()
+      vi.mocked(api.notifications)
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce({ ...list, rift: { seq: 7, schedule: rift } })
+      const pending = store.load()
+      await store.load()
+      first.resolve({ ...list, rift: { ...maintenance, seq: 8 } })
+      await pending
+      expect(current()?.state).toBe('maintenance')
       setGameRegion('jp')
       expect(current()).toBeNull()
       setGameRegion('tw')

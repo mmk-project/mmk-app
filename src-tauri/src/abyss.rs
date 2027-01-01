@@ -92,6 +92,26 @@ impl RiftSchedule {
     }
 }
 
+/// A list read and a live event may arrive out of order. A withdrawal
+/// carries the same host-local sequence even when there is no schedule.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct RiftSample {
+    pub seq: u64,
+    pub schedule: Option<RiftSchedule>,
+    #[serde(skip)]
+    at: Clock,
+}
+
+impl RiftSample {
+    pub fn at_delivery(mut self, now: Clock) -> Self {
+        if let Some(schedule) = &mut self.schedule {
+            schedule.now_ms += self.at.elapsed(now);
+        }
+        self
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Stage {
@@ -330,8 +350,25 @@ impl AbyssState {
         measured.filter(|w| w.contains(utc) && w.expires_at > self.closed_through)
     }
 
+    /// Both callers take samples under the same notification store lock.
+    pub fn sample(
+        &self,
+        region: &str,
+        replay: bool,
+        rules: &NotifyConfig,
+        now: Clock,
+    ) -> RiftSample {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        RiftSample {
+            seq: SEQ.fetch_add(1, Ordering::Relaxed),
+            schedule: self.rift(region, replay, rules, now),
+            at: now,
+        }
+    }
+
     /// A read never arms a notice, changes a receipt or reveals who entered.
-    pub fn rift(
+    fn rift(
         &self,
         region: &str,
         replay: bool,

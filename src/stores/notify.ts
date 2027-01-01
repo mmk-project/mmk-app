@@ -6,7 +6,7 @@ import { api, readOnly } from '@/lib/backend'
 import { gameRegion, lang, langPref } from '@/lib/i18n'
 import { browserTag, DEFAULT_PREFS, deviceId, popsUp, unreadCount, withNotice } from '@/lib/notify'
 import { usePersisted } from '@/lib/persisted'
-import type { DevicePrefs, Notification, RiftSchedule } from '@/types'
+import type { DevicePrefs, Notification, RiftSample, RiftSchedule } from '@/types'
 import { report } from '@/lib/report'
 
 /** How long a pop-up stays (ms), and how many show at once. */
@@ -24,11 +24,38 @@ export const useNotifyStore = defineStore('notify', () => {
   const unread = computed(() => unreadCount(items.value, seen.value))
 
   const sample = shallowRef<{ data: RiftSchedule; received: number; mono: number } | null>(null)
-  let riftVersion = 0
+  let epoch = 0
+  let sequence = -1
   const clock = () => ({ received: Date.now(), mono: performance.now() })
-  function updateRift(data: RiftSchedule | null, at = clock()) {
-    riftVersion++
-    sample.value = data ? { data, ...at } : null
+  function updateRift(frame: RiftSample | null, at = clock()) {
+    if (!frame) {
+      // A reconnect may be to a new host with a new sequence.
+      epoch++
+      sequence = -1
+      sample.value = null
+      return
+    }
+    if (frame.seq <= sequence) return
+    sequence = frame.seq
+    const data = frame.schedule
+    if (!data) {
+      sample.value = null
+      return
+    }
+    // A newer sample can spend time in transit. Do not restart the same
+    // window's clock when a delayed source change reaches this viewer.
+    const previous = sample.value
+    const same =
+      previous &&
+      [data.measured, data.next].some(
+        (window) =>
+          window &&
+          (window.startsAt === previous.data.measured?.startsAt || window.startsAt === previous.data.next?.startsAt),
+      )
+    const floor = same
+      ? previous.data.nowMs + Math.floor(Math.max(0, at.mono - previous.mono, at.received - previous.received))
+      : 0
+    sample.value = { data: { ...data, nowMs: Math.max(data.nowMs, floor) }, ...at }
   }
   watch(
     gameRegion,
@@ -71,13 +98,16 @@ export const useNotifyStore = defineStore('notify', () => {
   async function load() {
     asOf.value = Date.now() / 1000
     const current = ++request
-    const version = riftVersion
+    const connection = epoch
+    const before = sequence
     // Count the round trip conservatively. A delayed list must not extend an opening.
     const sent = clock()
     try {
       const l = await api.notifications(deviceId())
+      // The host may process concurrent requests in a different order.
+      if (connection === epoch && l.rift) updateRift(l.rift, sent)
       if (current !== request) return
-      if (version === riftVersion) updateRift(l.rift ?? null, sent)
+      if (!l.rift && connection === epoch && before === sequence) updateRift(null)
       asOf.value = Date.now() / 1000
       items.value = l.items.filter((n) => n.at > asOf.value - DAY)
       upcoming.value = l.upcoming
@@ -86,7 +116,7 @@ export const useNotifyStore = defineStore('notify', () => {
       if (top < seen.value) seen.value = top
     } catch (e) {
       // Asked again on the next reconnect.
-      if (current === request && version === riftVersion) updateRift(null)
+      if (current === request && connection === epoch && before === sequence) sample.value = null
       report('notifications')(e)
     }
   }
