@@ -168,6 +168,17 @@ fn save_config(app: &App) -> Result<(), Msg> {
     app.config.save()
 }
 
+fn open_settings(
+    dir: &std::path::Path,
+    config: &config::KeptFile<Config>,
+) -> [config::OperationLog; 2] {
+    let mut logs = ["local", "host"]
+        .map(|scope| config::OperationLog::open(dir.join(format!("settings-{scope}.json"))));
+    // Only the desktop may have changed either permission.
+    logs[0].recover_consent(config);
+    logs
+}
+
 #[derive(Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -576,7 +587,7 @@ fn submit_settings(
             },
             ..Default::default()
         };
-        if !log.begin(record.clone()) {
+        if !log.begin_settings(record.clone(), config) {
             return failed(log);
         }
         // A system change (adapter detection, window movement, --web)
@@ -1967,6 +1978,7 @@ pub fn run() {
             }
             let kept_config =
                 config::KeptFile::<Config>::load(data_dir.join("config.json"), "config", &found);
+            let settings = open_settings(&data_dir, &kept_config);
             let mut config = kept_config.lock().clone().clamped();
             let new_key = config.web_key.is_empty();
             if new_key {
@@ -2074,9 +2086,7 @@ pub fn run() {
                         data_dir.join(format!("command-{}.json", kind.field())),
                     ))
                 }),
-                settings: Mutex::new(["local", "host"].map(|scope| {
-                    config::OperationLog::open(data_dir.join(format!("settings-{scope}.json")))
-                })),
+                settings: Mutex::new(settings),
                 engine,
                 region: dirs,
                 default_captures_dir,
@@ -2329,6 +2339,108 @@ mod tests {
         assert!(failed.rotate_key(false).is_none());
         assert_eq!(failed.lock().web_key, view);
         assert!(!failed.reserved());
+    }
+
+    #[test]
+    fn settings_recovery_failed_consent_save_cannot_reenable_after_restart() {
+        use serde_json::json;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let open = || {
+            config::KeptFile::<Config>::load(
+                dir.join("config.json"),
+                "config",
+                &fs::Found::default(),
+            )
+        };
+        let file = open();
+        file.lock().abyss_share = true;
+        file.lock().abyss_subscribe = true;
+        file.save().unwrap();
+        let prefs = config::KeptFile::<Option<Prefs>>::load(
+            dir.join("prefs.json"),
+            "prefs",
+            &fs::Found::default(),
+        );
+        let mut logs = open_settings(dir, &file);
+        let submit = |log: &mut config::OperationLog, file: &config::KeptFile<Config>, input| {
+            submit_settings(
+                log,
+                (file, &prefs),
+                serde_json::from_value(input).unwrap(),
+                None,
+                SettingsLive {
+                    active: "tw",
+                    automatic: "tw",
+                    live_port: None,
+                    capturing: false,
+                    follows: false,
+                },
+                |_, _| None,
+                |_| panic!(),
+            )
+        };
+        let id = "0123456789abcdef0123456789abcdef";
+        let revoke = json!({"operation":"apply","id":id,"version":logs[0].next,
+            "base":{"abyssShare":true,"abyssSubscribe":true},"changes":{"abyssShare":false,"abyssSubscribe":false}});
+        std::fs::rename(file.path(), dir.join("old")).unwrap();
+        std::fs::create_dir(file.path()).unwrap();
+        assert_eq!(submit(&mut logs[0], &file, revoke).outcome, "partial");
+        std::fs::remove_dir(file.path()).unwrap();
+        std::fs::rename(dir.join("old"), file.path()).unwrap();
+        let reopened = open();
+        assert!(reopened.lock().abyss_share);
+        let mut logs = open_settings(dir, &reopened);
+        assert!(!reopened.lock().abyss_share);
+        assert!(!reopened.lock().abyss_subscribe);
+        // Replacing the only receipt with an unrelated preferences edit
+        // must not resurrect either previous value on a second restart.
+        let edit = json!({"operation":"apply","id":id,"version":logs[0].next,
+            "prefsBase":{"showPets":true},"prefs":{"showPets":false}});
+        std::fs::rename(reopened.path(), dir.join("old")).unwrap();
+        std::fs::create_dir(reopened.path()).unwrap();
+        assert_eq!(
+            submit(&mut logs[0], &reopened, edit.clone()).outcome,
+            "failed"
+        );
+        assert_eq!(logs[0].record.as_ref().unwrap().config, "failed");
+        std::fs::remove_dir(reopened.path()).unwrap();
+        std::fs::rename(dir.join("old"), reopened.path()).unwrap();
+        assert_eq!(submit(&mut logs[0], &reopened, edit).outcome, "ok");
+        let again = open();
+        let _ = open_settings(dir, &again);
+        assert!(!again.lock().abyss_share);
+        assert!(!again.lock().abyss_subscribe);
+    }
+
+    #[test]
+    fn settings_recovery_interrupted_consent_only_suppresses_affected_choices() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let file = config::KeptFile::<Config>::load(
+            dir.join("config.json"),
+            "config",
+            &fs::Found::default(),
+        );
+        for (applied, result, expected) in [
+            (false, "unknown", false),
+            (true, "failed", false),
+            (true, "ok", true),
+        ] {
+            file.lock().abyss_share = true;
+            file.lock().abyss_subscribe = true;
+            let log = config::OperationLog::open(dir.join("settings-local.json"));
+            assert!(log.write(&config::OperationRecord {
+                target: "local".into(),
+                fields: vec!["abyssSubscribe".into()],
+                applied,
+                config: result.into(),
+                ..Default::default()
+            }));
+            let _ = open_settings(dir, &file);
+            assert!(file.lock().abyss_share);
+            assert_eq!(file.lock().abyss_subscribe, expected);
+        }
     }
 
     #[test]

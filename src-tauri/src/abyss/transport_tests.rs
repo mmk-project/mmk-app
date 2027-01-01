@@ -330,3 +330,105 @@ fn a_failed_revocation_is_never_mistaken_for_an_acknowledgement() {
     );
     assert_eq!(calls, [false]);
 }
+
+#[tokio::test]
+async fn failed_replay_start_resumes_receiving_without_a_running_game() {
+    let replay = parking_lot::Mutex::new(None);
+    let mut consent = Consent::default();
+    consent.subscribe = true;
+    let (inbox, rx) = mpsc::channel();
+    let (sub, prefs) = Subscription::new(inbox.clone());
+    let (tx, mut opens) = tokio::sync::mpsc::unbounded_channel();
+    let reader = tokio::spawn(Subscription::run("tw", prefs, inbox, move || {
+        tx.send(()).unwrap();
+        async { Some(stream::pending()) }
+    }));
+    let mut refresh = || {
+        consent.replay = replay.lock().is_some();
+        sub.enable(consent.receiving());
+    };
+    refresh();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), opens.recv())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    *replay.lock() = Some(());
+    refresh();
+    assert!(matches!(
+        &rx.try_recv().unwrap()[..],
+        [Input::Snapshot(None)]
+    ));
+    crate::dev::recover_replay(&replay, false, &crate::config::Restart::Failed, refresh);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), opens.recv())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(!consent.live);
+    drop(sub);
+    reader.await.unwrap();
+}
+
+#[test]
+fn a_failed_revocation_finishes_without_any_capture_or_settings_events() {
+    let state = Arc::new(parking_lot::Mutex::new(Consent::default()));
+    let (tx, rx) = mpsc::channel();
+    let calls = Arc::new(AtomicUsize::new(0));
+    {
+        let mut p = state.lock();
+        p.live = true;
+        p.share = true;
+        assert_eq!(p.sync(Some(true), |on| on), Reporting::Active);
+        p.share = false;
+        assert_eq!(p.sync(Some(true), |_| false), Reporting::Unavailable);
+        let attempts = calls.clone();
+        p.retry_revocation(
+            &state,
+            move || attempts.fetch_add(1, Ordering::SeqCst) > 0,
+            move |status| tx.send(status).unwrap(),
+        );
+    }
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        Reporting::Off
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        state
+            .lock()
+            .sync(Some(true), |_| panic!("duplicate control")),
+        Reporting::Off
+    );
+}
+
+#[test]
+fn pending_disable_cannot_cancel_a_later_acknowledged_grant() {
+    let state = Arc::new(parking_lot::Mutex::new(Consent::default()));
+    let (tx, rx) = mpsc::channel();
+    {
+        let mut p = state.lock();
+        p.live = true;
+        p.share = true;
+        assert_eq!(p.sync(Some(true), |on| on), Reporting::Active);
+        p.share = false;
+        assert_eq!(p.sync(Some(true), |_| false), Reporting::Unavailable);
+        p.retry_revocation(
+            &state,
+            move || {
+                tx.send(()).unwrap();
+                true
+            },
+            |_| {},
+        );
+        assert_eq!(p.sync(Some(true), |on| !on), Reporting::Off);
+        p.share = true;
+        assert_eq!(p.sync(Some(true), |on| on), Reporting::Active);
+    }
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(2)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+}

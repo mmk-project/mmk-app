@@ -174,6 +174,7 @@ pub(super) struct Consent {
     pub(super) replay: bool,
     enabled: bool,
     failed: bool,
+    retrying: bool,
 }
 
 impl Consent {
@@ -205,6 +206,10 @@ impl Consent {
                 }
             }
         }
+        self.reporting()
+    }
+
+    fn reporting(&self) -> Reporting {
         if self.failed {
             Reporting::Unavailable
         } else if self.enabled {
@@ -215,11 +220,47 @@ impl Consent {
             Reporting::Off
         }
     }
+
+    /// If the DLL did not acknowledge revocation, retry only the disable
+    /// control. No capture tick, new grant or WebSocket event is needed.
+    pub(super) fn retry_revocation(
+        &mut self,
+        state: &Arc<Mutex<Self>>,
+        disable: impl Fn() -> bool + Send + 'static,
+        publish: impl FnOnce(Reporting) + Send + 'static,
+    ) {
+        if !self.failed || !self.enabled || self.retrying {
+            return;
+        }
+        self.retrying = true;
+        let state = state.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let mut delay = Duration::from_millis(100);
+            loop {
+                std::thread::sleep(delay);
+                delay = (delay * 2).min(Duration::from_secs(2));
+                let mut p = state.lock();
+                if !p.failed || !p.enabled {
+                    // A synchronous transition already settled it. The user
+                    // could have granted a fresh permission since then.
+                    p.retrying = false;
+                    return;
+                }
+                if disable() {
+                    p.enabled = false;
+                    p.retrying = false;
+                    p.failed = p.share;
+                    publish(p.reporting());
+                    return;
+                }
+            }
+        });
+    }
 }
 
 pub(crate) struct Host {
     region: &'static str,
-    consent: Mutex<Consent>,
+    consent: Arc<Mutex<Consent>>,
     subscription: Subscription,
     status: Arc<Mutex<Status>>,
 }
@@ -230,7 +271,7 @@ impl Host {
         tauri::async_runtime::spawn(Subscription::run(region, prefs, inbox, connect));
         Self {
             region,
-            consent: Mutex::default(),
+            consent: Arc::default(),
             subscription,
             status,
         }
@@ -267,7 +308,19 @@ impl Host {
         });
         host.subscription
             .enable(host.region == "tw" && prefs.receiving());
-        let mut status = host.status.lock();
+        host.publish(app, reporting);
+        if let Some(core) = core {
+            let app = app.clone();
+            prefs.retry_revocation(
+                &host.consent,
+                move || core.set_abyss_reporting(false),
+                move |status| app.state::<Self>().publish(&app, status),
+            );
+        }
+    }
+
+    fn publish(&self, app: &AppHandle, reporting: Reporting) {
+        let mut status = self.status.lock();
         if status.abyss_reporting != Some(reporting) {
             status.abyss_reporting = Some(reporting);
             let payload = status.clone();

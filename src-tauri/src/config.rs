@@ -844,6 +844,8 @@ impl OperationRecord {
 /// An old request can never become new again, even after a subsequent receipt or a restart.
 pub struct OperationLog {
     path: PathBuf,
+    // A recovered opt-out must reach disk before its only receipt can be replaced.
+    consent_pending: bool,
     pub readable: bool,
     pub next: String,
     pub record: Option<OperationRecord>,
@@ -863,22 +865,55 @@ impl OperationLog {
         Self {
             path,
             readable,
+            consent_pending: false,
             record,
             next: crate::web::new_key(),
             expected: None,
         }
     }
 
+    /// Before starting either transport, treat any uncertain local edit as
+    /// an opt-out. Receipts intentionally don't contain the submitted values.
+    pub fn recover_consent(&mut self, config: &KeptFile<Config>) {
+        let uncertain = |field: &str| {
+            !self.readable
+                || self.record.as_ref().is_some_and(|r| {
+                    !r.rejected
+                        && (!r.applied || r.config != "ok")
+                        && r.fields.iter().any(|name| name == field)
+                })
+        };
+        let mut c = config.lock();
+        let old = (c.abyss_share, c.abyss_subscribe);
+        c.abyss_share &= !uncertain("abyssShare");
+        c.abyss_subscribe &= !uncertain("abyssSubscribe");
+        self.consent_pending = old != (c.abyss_share, c.abyss_subscribe);
+    }
+
+    pub fn begin_settings(&mut self, record: OperationRecord, config: &KeptFile<Config>) -> bool {
+        self.begin_with(record, || config.save().is_ok())
+    }
+
     pub fn begin(&mut self, record: OperationRecord) -> bool {
+        self.begin_with(record, || false)
+    }
+
+    fn begin_with(
+        &mut self,
+        record: OperationRecord,
+        persist_consent: impl FnOnce() -> bool,
+    ) -> bool {
         if !self.readable
             || record.version != self.next
             || record.id.len() != 32
             || !record.id.bytes().all(|b| b.is_ascii_hexdigit())
+            || (self.consent_pending && !persist_consent())
             || !self.write(&record)
         {
             return false;
         }
         self.next = crate::web::new_key();
+        self.consent_pending = false;
         self.expected = None;
         self.record = Some(record);
         true
