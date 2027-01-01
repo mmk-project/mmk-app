@@ -1513,30 +1513,38 @@ fn watch_notices(app: AppHandle, inbox: std::sync::mpsc::Receiver<Vec<abyss::Inp
                     ));
                 }
             }
-            // Repeated status reports should neither run all planners again
-            // nor move the next deadline into the future.
-            let deadline = std::time::Instant::now() + delay;
-            loop {
-                match inbox
-                    .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
-                {
-                    Ok(mut batch) => {
-                        batch.extend(inbox.try_iter().flatten());
-                        if st.region.region == "tw"
-                            && notifier.observe_abyss(batch, notify::unix_now())
-                        {
-                            break;
-                        }
-                    }
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
-                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
-                }
-                if std::time::Instant::now() >= deadline {
-                    break;
-                }
+            if !wait_for_notices(&notifier, &inbox, st.region.region, delay) {
+                return;
             }
         }
     });
+}
+
+// Repeated status reports should neither run all planners again
+// nor move the next deadline into the future.
+fn wait_for_notices(
+    notifier: &notify::Notifier,
+    inbox: &std::sync::mpsc::Receiver<Vec<abyss::Input>>,
+    region: &str,
+    delay: std::time::Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + delay;
+    loop {
+        match inbox.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+            Ok(mut batch) => {
+                batch.extend(inbox.try_iter().flatten());
+                if region == "tw" && notifier.observe_abyss(batch, notify::unix_now()) {
+                    break;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return false,
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+    }
+    true
 }
 
 /// The item icons drawn with no dye though dyeable (their colours are not known), once icons can be loaded.

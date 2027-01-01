@@ -148,7 +148,11 @@ impl Subscription {
             *failures = 0;
             // Order publication with the synchronous clear in enable(false).
             let active = prefs.borrow();
-            if *active != current || inbox.send(vec![Input::Snapshot(Some(snapshot))]).is_err() {
+            if *active != current
+                || inbox
+                    .send(vec![Input::Snapshot(Some((snapshot, now)))])
+                    .is_err()
+            {
                 return;
             }
         }

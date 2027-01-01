@@ -107,9 +107,21 @@ fn skipped_revisions_replace_all_fields_and_equal_only_refreshes_the_clock() {
     two.confirmed = None;
     two.source = Source::Mmd;
     let at = Clock::at(now as f64 / 1000.);
-    assert!(state.apply(Input::Snapshot(Some(one.clone())), at).wake);
-    assert!(state.apply(Input::Snapshot(Some(two.clone())), at).wake);
-    assert!(!state.apply(Input::Snapshot(Some(one.clone())), at).wake);
+    assert!(
+        state
+            .apply(Input::Snapshot(Some((one.clone(), at))), at)
+            .wake
+    );
+    assert!(
+        state
+            .apply(Input::Snapshot(Some((two.clone(), at))), at)
+            .wake
+    );
+    assert!(
+        !state
+            .apply(Input::Snapshot(Some((one.clone(), at))), at)
+            .wake
+    );
     assert_eq!(state.community.as_ref().unwrap().1, two);
     let mut same = one;
     same.revision = two.revision;
@@ -272,7 +284,7 @@ async fn withdrawing_and_reopening_discards_a_handshake_that_just_finished() {
     })
     .await
     .unwrap();
-    assert!(matches!(&batch[..],[Input::Snapshot(Some(s))] if s.revision == 7));
+    assert!(matches!(&batch[..],[Input::Snapshot(Some((s,_)))] if s.revision == 7));
     drop(sub);
     task.await.unwrap();
 }
@@ -431,4 +443,146 @@ fn pending_disable_cannot_cancel_a_later_acknowledged_grant() {
         rx.recv_timeout(Duration::from_secs(2)),
         Err(mpsc::RecvTimeoutError::Disconnected)
     );
+}
+
+#[tokio::test]
+async fn queued_snapshots_age_from_receipt_including_same_revision_clock_updates() {
+    let (tx, rx) = mpsc::channel();
+    let (sub, prefs) = Subscription::new(tx);
+    let now = Clock::at(crate::notify::unix_now());
+    let mut first = snapshot(now.ms - 894_000);
+    first["serverNowMs"] = json!(now.ms);
+    let mut second = first.clone();
+    second["serverNowMs"] = json!(now.ms + 1_000);
+    sub.enable(true);
+    let task = tokio::spawn(Subscription::run(
+        "tw",
+        prefs,
+        sub.inbox.clone(),
+        move || {
+            let frames = vec![
+                Ok(Message::text(first.to_string())),
+                Ok(Message::text(second.to_string())),
+            ];
+            async move { Some(stream::iter(frames).chain(stream::pending())) }
+        },
+    ));
+    let mut state = AbyssState::default();
+    for step in [0, 1_000] {
+        let batch = tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                if let Ok(batch) = rx.try_recv() {
+                    return batch;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let delayed = Clock {
+            ms: now.ms + 10_000,
+            mono: std::time::Instant::now() + Duration::from_secs(10),
+        };
+        for input in batch {
+            assert!(state.apply(input, delayed).wake);
+        }
+        let utc = state.time(delayed).0;
+        assert!(utc >= now.ms + step + 10_000);
+        assert!(
+            !state
+                .community
+                .as_ref()
+                .unwrap()
+                .1
+                .confirmed
+                .unwrap()
+                .contains(utc)
+        );
+    }
+    drop(sub);
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn snapshot_wakes_the_waiting_notice_thread_and_reaches_the_sink_in_under_one_second() {
+    use crate::notify::{self, Channel, Device, Notice, Notifier, NotifyConfig, Sink, Undelivered};
+    use std::{collections::HashMap, time::Instant};
+    struct Probe(mpsc::Sender<Instant>);
+    impl Sink for Probe {
+        fn channel(&self) -> Channel {
+            Channel::App
+        }
+        fn deliver(
+            &self,
+            n: &Notice,
+            _: &HashMap<String, Device>,
+            _: Option<&[String]>,
+        ) -> Result<(), Undelivered> {
+            assert!(matches!(
+                n.subject,
+                notify::Subject::Abyss {
+                    stage: super::Stage::Open(_)
+                }
+            ));
+            self.0.send(Instant::now()).unwrap();
+            Ok(())
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, inbox) = mpsc::channel();
+    let (sub, prefs) = Subscription::new(tx);
+    let (sink, deliveries) = mpsc::channel();
+    let notifier = Notifier::new(
+        dir.path().join("notify.json"),
+        vec![Box::new(Probe(sink))],
+        &Default::default(),
+    );
+    let (waiting, ready) = tokio::sync::oneshot::channel();
+    let worker = tokio::task::spawn_blocking(move || {
+        notifier.observe_abyss(vec![Input::Identity(1), Input::Synced], notify::unix_now());
+        waiting.send(()).unwrap();
+        assert!(crate::wait_for_notices(
+            &notifier,
+            &inbox,
+            "tw",
+            notify::TICK
+        ));
+        let now = (notify::unix_now() * 1000.).floor() / 1000.;
+        let rules = NotifyConfig {
+            abyss_first_minute: 0,
+            abyss_last_minute: 1439,
+            ..Default::default()
+        };
+        let plan = notifier.plan_abyss(Some("1"), &rules, now, true);
+        assert_eq!(notifier.tick(&plan, &rules, now, false), 1);
+        let received = notifier
+            .store
+            .lock()
+            .abyss
+            .community
+            .as_ref()
+            .unwrap()
+            .0
+            .mono;
+        deliveries.try_recv().unwrap().duration_since(received)
+    });
+    ready.await.unwrap();
+    sub.enable(true);
+    let task = tokio::spawn(Subscription::run(
+        "tw",
+        prefs,
+        sub.inbox.clone(),
+        || async {
+            let text = snapshot(Clock::at(notify::unix_now()).ms).to_string();
+            Some(stream::iter([Ok(Message::text(text))]).chain(stream::pending()))
+        },
+    ));
+    let elapsed = worker.await.unwrap();
+    drop(sub);
+    task.await.unwrap();
+    println!(
+        "snapshot receipt to notice sink: {:.3} ms",
+        elapsed.as_secs_f64() * 1000.
+    );
+    assert!(elapsed < Duration::from_secs(1));
 }

@@ -718,3 +718,29 @@ fn expired_game_sample_keeps_the_monotonic_lower_bound_after_a_wall_clock_rollba
     login(&mut later_sample, 1);
     assert_eq!(tick(&mut later_sample, "1", later, &rules()), 0);
 }
+
+#[test]
+fn expired_forecast_does_not_close_a_later_confirmed_window() {
+    let mut s = Store::default();
+    login(&mut s, 1);
+    let mut data = snapshot(START - 300_000);
+    data.confirmed = None;
+    data.next = Some(window(START));
+    s.abyss.merge_snapshot(data, clock(START - 300_000));
+    assert_eq!(tick(&mut s, "1", clock(START - 300_000), &rules()), 1);
+    let now = clock(START + 905_000);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+    let start = START + 30_000;
+    s.abyss
+        .observe(signal(Kind::Window, now.ms, start, 0), Origin::Live, now);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 1);
+    assert_eq!(s.log[1].until, seconds(START + 930_000));
+    assert!(
+        s.abyss
+            .slots
+            .iter()
+            .any(|slot| slot.preview == Some(1) && slot.notice == Some(2))
+    );
+    assert_eq!(tick(&mut s, "1", clock(START + 930_000), &rules()), 0);
+    assert_eq!(tick(&mut s, "1", now, &rules()), 0);
+}

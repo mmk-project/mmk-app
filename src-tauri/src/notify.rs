@@ -1395,6 +1395,8 @@ impl Store {
 /// devices (`InApp`, over the UI's events: `Channel::App`, and every notice for the bell's list) are one; others (the
 /// desktop's own notifications, Web Push, an overlay) plug in here.
 pub trait Sink: Send + Sync {
+    /// Refresh an already listed notice without creating another pop-up.
+    fn refresh(&self) {}
     /// The channel it delivers on.
     fn channel(&self) -> Channel;
     /// Deliver `n`, which was just sent (or failed here before: then only to `targets`, those not reached). `devices`
@@ -1486,7 +1488,21 @@ impl Notifier {
     /// Look at `plan` at `now`: send what is due to every sink, and try again what failed before. Returns how many
     /// notices were sent new. Sinks are called with the store unlocked; what they did is kept after.
     pub fn tick(&self, plan: &[Planned], rules: &NotifyConfig, now: f64, quiet: bool) -> usize {
-        let (fresh, again, given_up, devices) = {
+        let start = std::time::Instant::now();
+        self.tick_with_clock(plan, rules, now, quiet, || {
+            unix_now().max(now + start.elapsed().as_secs_f64())
+        })
+    }
+
+    fn tick_with_clock(
+        &self,
+        plan: &[Planned],
+        rules: &NotifyConfig,
+        now: f64,
+        quiet: bool,
+        clock: impl Fn() -> f64,
+    ) -> usize {
+        let (fresh, again, given_up, devices, refresh) = {
             let mut s = self.store.lock();
             let had = s.since;
             let retries = s.retries.len();
@@ -1497,6 +1513,15 @@ impl Notifier {
                 .cloned()
                 .collect();
             let fresh = s.due(plan, rules, now, quiet);
+            // All languages show the same stage and local minute. Deadline-only
+            // corrections need no UI event, and an upgrade is not a new alert.
+            let refresh = prior.iter().any(|old| {
+                s.log.iter().any(|new| {
+                    old.id == new.id
+                        && old.subject != new.subject
+                        && old.shown(Language::ZhTw).body != new.shown(Language::ZhTw).body
+                })
+            });
             let Due { attempts, given_up } = s.retries_due(now);
             if !fresh.is_empty()
                 || had != s.since
@@ -1506,8 +1531,13 @@ impl Notifier {
             {
                 self.save(&s);
             }
-            (fresh, attempts, given_up, s.devices.clone())
+            (fresh, attempts, given_up, s.devices.clone(), refresh)
         };
+        if refresh {
+            for sink in &self.sinks {
+                sink.refresh();
+            }
+        }
         for (r, why) in &given_up {
             crate::log::warn(format_args!(
                 "notify: notice {} not delivered to {:?} after {} tries, given up ({why:?}): {}",
@@ -1515,13 +1545,27 @@ impl Notifier {
             ));
         }
         let mut done = vec![];
+        let mut expired = HashSet::new();
+        let mut late = |n: &Notice| {
+            if matches!(n.subject, Subject::Abyss { .. }) && clock() >= n.until {
+                expired.insert(n.id);
+                return true;
+            }
+            false
+        };
         for n in &fresh {
             for sink in &self.sinks {
+                if late(n) {
+                    break;
+                }
                 done.push((n.id, sink.channel(), sink.deliver(n, &devices, None)));
             }
         }
         for a in &again {
             for sink in self.sinks.iter().filter(|x| x.channel() == a.channel) {
+                if late(&a.notice) {
+                    break;
+                }
                 done.push((
                     a.notice.id,
                     a.channel,
@@ -1534,6 +1578,7 @@ impl Notifier {
             for (id, channel, got) in done {
                 s.delivered(id, channel, got, now);
             }
+            s.retries.retain(|r| !expired.contains(&r.notice));
             self.save(&s);
         }
         fresh.len()
@@ -2803,6 +2848,96 @@ mod tests {
     }
 
     #[test]
+    fn abyss_dispatch_rechecks_the_deadline_after_a_blocking_sink() {
+        use crate::abyss::{Input, Origin};
+        use mmk_proto::wire::{AbyssSignal, abyss_signal::Kind};
+        use std::sync::Arc;
+        struct Blocking(Arc<Mutex<f64>>);
+        impl Sink for Blocking {
+            fn channel(&self) -> Channel {
+                Channel::Push
+            }
+            fn deliver(
+                &self,
+                _: &Notice,
+                _: &HashMap<String, Device>,
+                _: Option<&[String]>,
+            ) -> Result<(), Undelivered> {
+                *self.0.lock() += 10.;
+                Ok(())
+            }
+        }
+        for retry in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let seen = Arc::new(Mutex::new(vec![]));
+            let clock = Arc::new(Mutex::new(NOW));
+            let n = Notifier::new(
+                dir.path().join("notify.json"),
+                vec![
+                    Box::new(Blocking(clock.clone())),
+                    Box::new(Kept::new(&seen)),
+                    Box::new(Kept(seen.clone(), Channel::Native, Default::default())),
+                    Box::new(Kept(seen.clone(), Channel::Overlay, Default::default())),
+                ],
+                &Default::default(),
+            );
+            let mut rules = NotifyConfig {
+                abyss_first_minute: 0,
+                abyss_last_minute: 1439,
+                ..Default::default()
+            };
+            rules.abyss.channels = Channel::PROVIDED.to_vec();
+            let t = (NOW * 1000.) as i64;
+            let start = t - 895_000;
+            let first = if retry { NOW - 60. } else { NOW };
+            let observed = (first * 1000.) as i64;
+            n.observe_abyss(
+                vec![
+                    Input::Identity(1),
+                    Input::Synced,
+                    Input::Signal(
+                        AbyssSignal {
+                            kind: Kind::Window as i32,
+                            observed_at_ms: observed,
+                            server_sample_ms: Some(observed),
+                            starts_at_ms: Some(start),
+                            expires_at_ms: Some(start + 900_000),
+                            area: None,
+                        },
+                        Origin::Live,
+                    ),
+                ],
+                first,
+            );
+            if retry {
+                let initial = n.plan_abyss(Some("1"), &rules, first, true);
+                let mut s = n.store.lock();
+                let fresh = s.due(&initial, &rules, first, false);
+                s.delivered(
+                    fresh[0].id,
+                    Channel::App,
+                    Err(Undelivered::whole("offline")),
+                    first,
+                );
+            }
+            let mut plan = vec![planned("earlier", NOW, NOW + 60.)];
+            plan.extend(n.plan_abyss(Some("1"), &rules, NOW, true));
+            assert!(
+                plan.iter()
+                    .any(|p| matches!(p.subject, Subject::Abyss { .. }))
+            );
+            n.tick_with_clock(&plan, &rules, NOW, false, || *clock.lock());
+            assert_eq!(seen.lock().len(), 3);
+            assert!(
+                seen.lock()
+                    .iter()
+                    .all(|n| !matches!(n.subject, Subject::Abyss { .. }))
+            );
+            assert!(n.store.lock().retries.is_empty());
+        }
+    }
+
+    #[test]
     fn abyss_live_dispatch_fans_out_once_and_only_updates_the_bell_on_confirmation() {
         use crate::abyss::{Input, Origin};
         use mmk_proto::wire::{AbyssSignal, abyss_signal::Kind};
@@ -2810,6 +2945,24 @@ mod tests {
         let path = dir.path().join("notify.json");
         let sinks =
             Channel::PROVIDED.map(|channel| (channel, std::sync::Arc::new(Mutex::new(Vec::new()))));
+        struct Bell(std::sync::Arc<Mutex<usize>>);
+        impl Sink for Bell {
+            fn channel(&self) -> Channel {
+                Channel::App
+            }
+            fn refresh(&self) {
+                *self.0.lock() += 1;
+            }
+            fn deliver(
+                &self,
+                _: &Notice,
+                _: &HashMap<String, Device>,
+                _: Option<&[String]>,
+            ) -> Result<(), Undelivered> {
+                Ok(())
+            }
+        }
+        let refreshed = std::sync::Arc::new(Mutex::new(0));
         let notifier = Notifier::new(
             path.clone(),
             sinks
@@ -2817,6 +2970,9 @@ mod tests {
                 .map(|(channel, seen)| {
                     Box::new(Kept(seen.clone(), *channel, Default::default())) as Box<dyn Sink>
                 })
+                .chain(std::iter::once(
+                    Box::new(Bell(refreshed.clone())) as Box<dyn Sink>
+                ))
                 .collect(),
             &Default::default(),
         );
@@ -2850,9 +3006,14 @@ mod tests {
         ));
         assert!(!notifier.observe_abyss(vec![Input::Identity(1), Input::Synced], NOW));
         let plan = |at| notifier.plan_abyss(Some("1"), &rules, at, true);
-        assert_eq!(notifier.tick(&plan(NOW), &rules, NOW, false), 1);
+        let tick = |at| notifier.tick_with_clock(&plan(at), &rules, at, false, || at);
+        assert_eq!(tick(NOW), 1);
+        assert_eq!(*refreshed.lock(), 0);
         assert!(notifier.observe_abyss(vec![signal(Kind::Window, start + 1000)], NOW + 1.));
-        assert_eq!(notifier.tick(&plan(NOW + 1.), &rules, NOW + 1., false), 0);
+        assert_eq!(tick(NOW + 1.), 0);
+        assert_eq!(*refreshed.lock(), 1);
+        assert_eq!(tick(NOW + 2.), 0);
+        assert_eq!(*refreshed.lock(), 1);
         for (_, seen) in &sinks {
             assert_eq!(seen.lock().len(), 1);
             assert_eq!(seen.lock()[0].id, 1);

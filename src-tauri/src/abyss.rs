@@ -154,7 +154,8 @@ pub enum Input {
     Synced,
     Reset,
     Signal(AbyssSignal, Origin),
-    Snapshot(Option<Snapshot>),
+    /// Keep the socket receipt time even if the delivery thread is busy.
+    Snapshot(Option<(Snapshot, Clock)>),
 }
 
 pub type Inbox = std::sync::mpsc::Sender<Vec<Input>>;
@@ -182,6 +183,7 @@ struct Slot {
     /// Only a verified entry suppresses that character's catch-up across restarts.
     entered_by: Vec<String>,
     suppressed: bool,
+    measured: bool,
     closed: bool,
 }
 
@@ -193,7 +195,7 @@ impl Slot {
         self.notice = self.notice.or(hint.notice);
         self.hinted_at = self.hinted_at.or(hint.hinted_at);
         self.suppressed |= hint.suppressed;
-        self.closed |= hint.closed;
+        // The hint's grouping deadline is not evidence that an entrance closed.
         for id in hint.entered_by {
             if !self.entered_by.contains(&id) {
                 self.entered_by.push(id);
@@ -287,7 +289,16 @@ impl AbyssState {
             })
             .or_else(|| self.slots.iter().position(alias));
         if let Some(mut i) = same {
-            self.slots[i].start = Some(start);
+            let slot = &mut self.slots[i];
+            if measured && !slot.measured {
+                // A late correction may outlive the forecast. Keep both receipts,
+                // but only a measured expiry is final across clock changes.
+                slot.closed = false;
+                slot.measured = true;
+            }
+            if measured || !slot.measured {
+                slot.start = Some(start);
+            }
             while let Some(j) = self.slots.iter().position(alias) {
                 let hint = self.slots.remove(j);
                 if j < i {
@@ -300,6 +311,7 @@ impl AbyssState {
         self.slots.push(Slot {
             id: start,
             start: Some(start),
+            measured,
             ..Default::default()
         });
         self.slots.last_mut().unwrap()
@@ -475,9 +487,9 @@ impl AbyssState {
             Input::Synced => self.session.synced = true,
             Input::Reset if self.session == Session::default() => return Effects::default(),
             Input::Reset => persist = self.end_session(now),
-            Input::Snapshot(Some(s)) => {
+            Input::Snapshot(Some((s, received))) => {
                 return Effects {
-                    wake: self.merge_snapshot(s, now),
+                    wake: self.merge_snapshot(s, received),
                     persist: false,
                 };
             }
