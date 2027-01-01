@@ -23,27 +23,24 @@ const summonHours = Array.from({ length: 24 }, (_, value) => ({
   value,
   text: String(value).padStart(2, '0') + ':00',
 }))
-type Characters = 'summonCharacters' | 'abyssCharacters'
-function selected(key: Characters) {
-  return String(props.draft.value[key]).split(',').filter(Boolean)
-}
+const selected = computed(() => String(props.draft.value.summonCharacters).split(',').filter(Boolean))
 const people = computed(() => progress.progress.characters)
 const characterChoices = computed(() => [
   { value: '*', text: t.value.summonAll },
   ...people.value.map((c) => ({ value: c.id, text: c.name || l.value['common.nameUnknown'] })),
 ])
-function selection(key: Characters) {
-  const ids = selected(key)
+const selection = computed(() => {
+  const ids = selected.value
   if (!ids.length) return t.value.summonAll
   const names = people.value.filter((c) => ids.includes(c.id)).map((c) => c.name)
   return names.length === ids.length && names.every(Boolean)
     ? names.join(l.value['common.listSeparator'])
     : t.value.summonCount(ids.length)
-}
-function chooseCharacters(key: Characters, value: unknown) {
+})
+function chooseCharacters(value: unknown) {
   if (!Array.isArray(value)) return
-  const ids = selected(key).length && value.includes('*') ? [] : value.filter((id) => id !== '*')
-  props.draft.set(key, ids.sort().join(','))
+  const ids = selected.value.length && value.includes('*') ? [] : value.filter((id) => id !== '*')
+  props.draft.set('summonCharacters', ids.sort().join(','))
 }
 const labels = computed(() => channels.map((c) => (c.icon === 'pin' ? t.value.widget : l.value[c.name])))
 function setChannels(key: (typeof deliveries)[number]['key'], selected: unknown) {
@@ -100,15 +97,15 @@ const { numberField, error } = settingsNumbers(props, bounds)
       <div v-if="rule.key === 'channels6'" class="timing flex items-center gap-1">
         <span class="text-chip text-xs">{{ t.summonCharacters }}</span>
         <ChoiceSelect
-          :model-value="selected('summonCharacters').length ? selected('summonCharacters') : ['*']"
+          :model-value="selected.length ? selected : ['*']"
           :disabled="!draft.enabled('summonCharacters')"
           data-testid="summon-characters"
           class="ctl-number-width gap-1 px-2 justify-between disabled:opacity-50"
-          :aria-label="t.summonCharacters + ' · ' + selection('summonCharacters')"
+          :aria-label="t.summonCharacters + ' · ' + selection"
           :choices="characterChoices"
-          @update:model-value="chooseCharacters('summonCharacters', $event)"
+          @update:model-value="chooseCharacters"
         >
-          <template #value>{{ selection('summonCharacters') }}</template>
+          <template #value>{{ selection }}</template>
         </ChoiceSelect>
       </div>
       <ChoiceSegments
@@ -151,20 +148,6 @@ const { numberField, error } = settingsNumbers(props, bounds)
         </span>
       </div>
       <template v-if="rule.key === 'channels7'">
-        <div class="basis-full flex flex-wrap items-center justify-end gap-1 text-chip text-xs">
-          <span class="text-chip text-xs">{{ t.summonCharacters }}</span>
-          <ChoiceSelect
-            :model-value="selected('abyssCharacters').length ? selected('abyssCharacters') : ['*']"
-            :disabled="!draft.enabled('abyssCharacters')"
-            data-testid="abyss-characters"
-            class="ctl-number-width gap-1 px-2 justify-between disabled:opacity-50"
-            :aria-label="l[rule.name] + ' · ' + t.summonCharacters + ' · ' + selection('abyssCharacters')"
-            :choices="characterChoices"
-            @update:model-value="chooseCharacters('abyssCharacters', $event)"
-          >
-            <template #value>{{ selection('abyssCharacters') }}</template>
-          </ChoiceSelect>
-        </div>
         <div class="basis-full flex flex-wrap items-center justify-end gap-1 text-chip text-xs">
           <span>{{ t.summonHours }}</span>
           <NotificationTime :draft="draft" :locale="locale" kind="abyss" />

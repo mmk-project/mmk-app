@@ -539,7 +539,6 @@ async fn snapshot_wakes_the_waiting_notice_thread_and_reaches_the_sink_in_under_
     );
     let (waiting, ready) = tokio::sync::oneshot::channel();
     let worker = tokio::task::spawn_blocking(move || {
-        notifier.observe_abyss(vec![Input::Identity(1), Input::Synced], notify::unix_now());
         waiting.send(()).unwrap();
         assert!(crate::wait_for_notices(
             &notifier,
@@ -553,8 +552,11 @@ async fn snapshot_wakes_the_waiting_notice_thread_and_reaches_the_sink_in_under_
             abyss_last_minute: 1439,
             ..Default::default()
         };
-        let plan = notifier.plan_abyss(Some("1"), &rules, now, true);
-        assert_eq!(notifier.tick(&plan, &rules, now, false), 1);
+        let plan = notifier.plan_abyss(None, &rules, now, true);
+        assert_eq!(
+            notifier.tick_scoped(&plan, &rules, now, false, notify::PlanScope::AbyssOnly),
+            1
+        );
         let received = notifier
             .store
             .lock()

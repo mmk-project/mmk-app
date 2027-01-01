@@ -1,11 +1,12 @@
-//! Notifications: what is worth telling of our characters' progress, and when.
+//! Notifications for character progress and regional rift events.
 //!
-//! From what is kept of the characters (progress.rs) and the game's names, `plan` works out every notice to come: a
+//! From what is kept of the characters (progress.rs) and the game's names, `plan` works out character notices: a
 //! processing job done, daily or weekly missions left unfinished before they start over, followed barter products
 //! that can be bought again, a quest or part-time job about to run out, or the hourly summoning barrier. The plan is made again from what is known
 //! now on every look (`start`, every `TICK`), so it is rebuilt after a restart from what was kept, and a notice
-//! whose cause went away (the job taken, the missions done) is never sent. One due is sent once (`Store::due`, by
-//! its key), kept in the list every device shows, and handed to each `Sink`.
+//! whose cause went away (the job taken, the missions done) is never sent. Regional rift events are planned
+//! independently of game names and login. `Store::due_for` marks each notice sent once by its key, keeps it in
+//! the list every device shows, and hands it to each `Sink`.
 //!
 //! A notice is kept as what it is about (`Subject`), not in words: it is put in words when it goes out, in the
 //! language of the device it goes to (`Device`: its own choice and its browser's language, as it last said), one
@@ -194,8 +195,6 @@ pub struct NotifyConfig {
     pub summon_last_hour: u32,
     #[serde(default = "default_abyss")]
     pub abyss: NotifyRule,
-    #[serde(default)]
-    pub abyss_characters: Vec<String>,
     /// Local minutes from midnight, inclusive. 0 through 1439 covers the whole day.
     #[serde(default = "abyss_first")]
     pub abyss_first_minute: u32,
@@ -219,7 +218,6 @@ impl Default for NotifyConfig {
             summon_first_hour: default_summon_first_hour(),
             summon_last_hour: default_summon_last_hour(),
             abyss: default_abyss(),
-            abyss_characters: Vec::new(),
             abyss_first_minute: abyss_first(),
             abyss_last_minute: abyss_last(),
             quiet: QuietHours::default(),
@@ -1068,7 +1066,7 @@ pub struct Store {
     pub retries: Vec<Retry>,
 }
 
-/// A delivery of a notice that failed on one channel, to be tried again (`Notifier::tick`) until the notice's `until`.
+/// A delivery of a notice that failed on one channel, to be tried again (`Notifier::tick_scoped`) until the notice's `until`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Retry {
@@ -1133,6 +1131,13 @@ pub struct Due {
     pub given_up: Vec<(Retry, GaveUp)>,
 }
 
+/// Before game names load, only regional rift notifications can be planned or retried.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PlanScope {
+    Full,
+    AbyssOnly,
+}
+
 impl Store {
     fn sent_before(&self, p: &Planned) -> bool {
         if self.sent.contains_key(&p.key) || self.abyss.receipt(p).is_some() {
@@ -1184,14 +1189,16 @@ impl Store {
     /// The notices of `plan` due at `now` and not sent yet, now kept in the list (their keys marked, so they are made
     /// once), going where `rules` say; `quiet`: in quiet hours. Each is then to be delivered (`attempts`), and what was
     /// not delivered is kept to be tried again (`delivered`).
-    pub fn due(
+    fn due_for(
         &mut self,
         plan: &[Planned],
         rules: &NotifyConfig,
         now: f64,
         quiet: bool,
+        scope: PlanScope,
     ) -> Vec<Notice> {
-        if self.since <= 0.0 {
+        let first_run = self.since <= 0.0;
+        if scope == PlanScope::Full && first_run {
             self.since = now;
         }
         self.sent.retain(|_, until| *until > now);
@@ -1218,15 +1225,18 @@ impl Store {
                 }
                 continue;
             }
-            // After a clock correction, "since" may itself be in the future.
-            // Only a currently confirmed opening can be due now in that case.
-            let catch_up = p.at == now
-                && matches!(
-                    p.subject,
-                    Subject::Abyss {
-                        stage: crate::abyss::Stage::Open(_)
-                    }
-                );
+            let catch_up = match p.subject {
+                // A confirmed opening remains due even after a clock correction.
+                Subject::Abyss {
+                    stage: crate::abyss::Stage::Open(_),
+                } => p.at == now,
+                // The rift planner already enforces the armed wake deadline.
+                // A first game-data load can fall between arming and delivery.
+                Subject::Abyss {
+                    stage: crate::abyss::Stage::Preview(_),
+                } => first_run,
+                _ => false,
+            };
             if p.at > now
                 || now >= p.until
                 || (p.at < self.since && !catch_up)
@@ -1268,12 +1278,18 @@ impl Store {
 
     /// The failed deliveries to try again at `now`; those past their notice's `until`, or whose notice is no longer
     /// listed, are given up: no longer kept, and returned to be logged (a listed notice keeps its channel as failed).
-    pub fn retries_due(&mut self, now: f64) -> Due {
+    pub fn retries_due(&mut self, now: f64, scope: PlanScope) -> Due {
         let mut out = Due::default();
         let log = &self.log;
         self.retries.retain(|r| {
             let gave_up = match log.iter().find(|n| n.id == r.notice) {
                 None => GaveUp::Unlisted,
+                Some(n)
+                    if scope == PlanScope::AbyssOnly
+                        && !matches!(n.subject, Subject::Abyss { .. }) =>
+                {
+                    return true;
+                }
                 Some(n) if now >= n.until => GaveUp::Late,
                 Some(n) => {
                     if r.next <= now {
@@ -1487,9 +1503,16 @@ impl Notifier {
 
     /// Look at `plan` at `now`: send what is due to every sink, and try again what failed before. Returns how many
     /// notices were sent new. Sinks are called with the store unlocked; what they did is kept after.
-    pub fn tick(&self, plan: &[Planned], rules: &NotifyConfig, now: f64, quiet: bool) -> usize {
+    pub fn tick_scoped(
+        &self,
+        plan: &[Planned],
+        rules: &NotifyConfig,
+        now: f64,
+        quiet: bool,
+        scope: PlanScope,
+    ) -> usize {
         let start = std::time::Instant::now();
-        self.tick_with_clock(plan, rules, now, quiet, || {
+        self.tick_with_clock(plan, rules, now, quiet, scope, || {
             unix_now().max(now + start.elapsed().as_secs_f64())
         })
     }
@@ -1500,6 +1523,7 @@ impl Notifier {
         rules: &NotifyConfig,
         now: f64,
         quiet: bool,
+        scope: PlanScope,
         clock: impl Fn() -> f64,
     ) -> usize {
         let (fresh, again, given_up, devices, refresh) = {
@@ -1512,7 +1536,7 @@ impl Notifier {
                 .filter(|n| matches!(n.subject, Subject::Abyss { .. }))
                 .cloned()
                 .collect();
-            let fresh = s.due(plan, rules, now, quiet);
+            let fresh = s.due_for(plan, rules, now, quiet, scope);
             // All languages show the same stage and local minute. Deadline-only
             // corrections need no UI event, and an upgrade is not a new alert.
             let refresh = prior.iter().any(|old| {
@@ -1522,7 +1546,7 @@ impl Notifier {
                         && old.shown(Language::ZhTw).body != new.shown(Language::ZhTw).body
                 })
             });
-            let Due { attempts, given_up } = s.retries_due(now);
+            let Due { attempts, given_up } = s.retries_due(now, scope);
             if !fresh.is_empty()
                 || had != s.since
                 || !given_up.is_empty()
@@ -1665,6 +1689,24 @@ mod tests {
         ArbeitJobState, BarterPurchaseState, MissionProgress, QuestState, Records,
     };
     use crate::rules::DAY;
+
+    impl Store {
+        pub fn due(
+            &mut self,
+            plan: &[Planned],
+            rules: &NotifyConfig,
+            now: f64,
+            quiet: bool,
+        ) -> Vec<Notice> {
+            self.due_for(plan, rules, now, quiet, PlanScope::Full)
+        }
+    }
+
+    impl Notifier {
+        fn tick(&self, plan: &[Planned], rules: &NotifyConfig, now: f64, quiet: bool) -> usize {
+            self.tick_scoped(plan, rules, now, quiet, PlanScope::Full)
+        }
+    }
 
     const NOW: f64 = 1_800_000_000.0;
 
@@ -2114,7 +2156,12 @@ mod tests {
             crate::push::tests::retry_subscription(tmp.path().join("retry.json"));
         let reopened = Notifier::new(path.clone(), vec![Box::new(retry)], &found);
         assert_eq!(
-            reopened.store.lock().retries_due(NOW + 122.).attempts[0].targets,
+            reopened
+                .store
+                .lock()
+                .retries_due(NOW + 122., PlanScope::Full)
+                .attempts[0]
+                .targets,
             Some(vec!["b".into()])
         );
         let drift = queue(&metal(&[NOW + 61.3]));
@@ -2812,8 +2859,63 @@ mod tests {
     }
 
     #[test]
+    fn abyss_without_game_data_leaves_other_retries_and_first_run_cutoff_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let seen = std::sync::Arc::new(Mutex::new(vec![]));
+        let n = Notifier::new(
+            dir.path().join("notify.json"),
+            vec![Box::new(Kept::new(&seen))],
+            &Default::default(),
+        );
+        let cfg = NotifyConfig::default();
+        let mut store = n.store.lock();
+        store.due(&[planned("daily", NOW, NOW + 600.)], &cfg, NOW, false);
+        store.delivered(1, Channel::App, Err(Undelivered::whole("offline")), NOW);
+        let pending = store.retries.clone();
+        drop(store);
+
+        n.tick_scoped(&[], &cfg, NOW + 60., false, PlanScope::AbyssOnly);
+        assert!(seen.lock().is_empty());
+        assert_eq!(n.store.lock().retries, pending);
+        n.tick(&[], &cfg, NOW + 61., false);
+        assert_eq!(seen.lock().len(), 1);
+
+        *n.store.lock() = Store::default();
+        n.tick_scoped(&[], &cfg, NOW + 62., false, PlanScope::AbyssOnly);
+        assert_eq!(n.store.lock().since, 0.);
+
+        // An already armed preview may run just after its deadline.
+        let preview = Planned {
+            key: "preview".into(),
+            at: NOW + 63.,
+            until: NOW + 363.,
+            character: String::new(),
+            subject: Subject::Abyss {
+                stage: crate::abyss::Stage::Preview(crate::abyss::Window {
+                    starts_at: ((NOW + 363.) * 1000.) as i64,
+                    expires_at: ((NOW + 1263.) * 1000.) as i64,
+                }),
+            },
+        };
+        // Loading names during that wake must not swallow the armed preview either.
+        for scope in [PlanScope::AbyssOnly, PlanScope::Full] {
+            *n.store.lock() = Store::default();
+            assert_eq!(
+                n.tick_scoped(
+                    std::slice::from_ref(&preview),
+                    &cfg,
+                    NOW + 63.1,
+                    false,
+                    scope
+                ),
+                1
+            );
+        }
+    }
+
+    #[test]
     fn abyss_preview_retries_stop_outside_the_current_local_minute_range() {
-        use crate::abyss::{AbyssState, Clock, Input, Snapshot, plan_abyss};
+        use crate::abyss::{AbyssState, Clock, Snapshot, plan_abyss};
         let rules = NotifyConfig::default();
         let at = NOW + (1320. - f64::from(crate::engine::local_minute(NOW))) * 60.;
         let t = (at * 1000.) as i64;
@@ -2825,14 +2927,12 @@ mod tests {
         .unwrap();
         let mut state = AbyssState::default();
         let now = Clock::at(at);
-        state.apply(Input::Identity(1), now);
-        state.apply(Input::Synced, now);
         state.merge_snapshot(snapshot, now);
         let mut store = Store {
             abyss: state,
             ..Default::default()
         };
-        let plan = plan_abyss(&mut store.abyss, Some("1"), &rules, now);
+        let plan = plan_abyss(&mut store.abyss, None, &rules, now);
         let fresh = store.due(&plan, &rules, at, false);
         assert_eq!(fresh.len(), 1);
         store.delivered(
@@ -2842,9 +2942,14 @@ mod tests {
             at,
         );
         assert_eq!(store.retries.len(), 1);
-        let plan = plan_abyss(&mut store.abyss, Some("1"), &rules, Clock::at(at + 60.));
+        let plan = plan_abyss(&mut store.abyss, None, &rules, Clock::at(at + 60.));
         store.due(&plan, &rules, at + 60., false);
-        assert!(store.retries_due(at + 60.).attempts.is_empty());
+        assert!(
+            store
+                .retries_due(at + 60., PlanScope::Full)
+                .attempts
+                .is_empty()
+        );
     }
 
     #[test]
@@ -2892,25 +2997,21 @@ mod tests {
             let first = if retry { NOW - 60. } else { NOW };
             let observed = (first * 1000.) as i64;
             n.observe_abyss(
-                vec![
-                    Input::Identity(1),
-                    Input::Synced,
-                    Input::Signal(
-                        AbyssSignal {
-                            kind: Kind::Window as i32,
-                            observed_at_ms: observed,
-                            server_sample_ms: Some(observed),
-                            starts_at_ms: Some(start),
-                            expires_at_ms: Some(start + 900_000),
-                            area: None,
-                        },
-                        Origin::Live,
-                    ),
-                ],
+                vec![Input::Signal(
+                    AbyssSignal {
+                        kind: Kind::Window as i32,
+                        observed_at_ms: observed,
+                        server_sample_ms: Some(observed),
+                        starts_at_ms: Some(start),
+                        expires_at_ms: Some(start + 900_000),
+                        area: None,
+                    },
+                    Origin::Live,
+                )],
                 first,
             );
             if retry {
-                let initial = n.plan_abyss(Some("1"), &rules, first, true);
+                let initial = n.plan_abyss(None, &rules, first, true);
                 let mut s = n.store.lock();
                 let fresh = s.due(&initial, &rules, first, false);
                 s.delivered(
@@ -2921,12 +3022,12 @@ mod tests {
                 );
             }
             let mut plan = vec![planned("earlier", NOW, NOW + 60.)];
-            plan.extend(n.plan_abyss(Some("1"), &rules, NOW, true));
+            plan.extend(n.plan_abyss(None, &rules, NOW, true));
             assert!(
                 plan.iter()
                     .any(|p| matches!(p.subject, Subject::Abyss { .. }))
             );
-            n.tick_with_clock(&plan, &rules, NOW, false, || *clock.lock());
+            n.tick_with_clock(&plan, &rules, NOW, false, PlanScope::Full, || *clock.lock());
             assert_eq!(seen.lock().len(), 3);
             assert!(
                 seen.lock()
@@ -2996,17 +3097,11 @@ mod tests {
                 Origin::Live,
             )
         };
-        assert!(notifier.observe_abyss(
-            vec![
-                Input::Identity(1),
-                Input::Synced,
-                signal(Kind::Announcement, start)
-            ],
-            NOW
-        ));
-        assert!(!notifier.observe_abyss(vec![Input::Identity(1), Input::Synced], NOW));
-        let plan = |at| notifier.plan_abyss(Some("1"), &rules, at, true);
-        let tick = |at| notifier.tick_with_clock(&plan(at), &rules, at, false, || at);
+        assert!(notifier.observe_abyss(vec![signal(Kind::Announcement, start)], NOW));
+        let plan = |at| notifier.plan_abyss(None, &rules, at, true);
+        let tick = |at| {
+            notifier.tick_with_clock(&plan(at), &rules, at, false, PlanScope::AbyssOnly, || at)
+        };
         assert_eq!(tick(NOW), 1);
         assert_eq!(*refreshed.lock(), 0);
         assert!(notifier.observe_abyss(vec![signal(Kind::Window, start + 1000)], NOW + 1.));
@@ -3021,7 +3116,7 @@ mod tests {
         let list = notifier.store.lock().list(&[], NOW + 1., Language::ZhTw);
         assert_eq!(list.items.len(), 1);
         assert_eq!(list.items[0].id, 1);
-        assert!(list.items[0].body.contains("入口至"));
+        assert!(list.items[0].body.starts_with("紫洞開啟，將於 "));
         let persisted: Store =
             serde_json::from_slice(&serde_json::to_vec(&*notifier.store.lock()).unwrap()).unwrap();
         written(&path, &persisted);
@@ -3197,14 +3292,14 @@ mod tests {
             why: "down".into(),
         };
         s.retries = vec![retry(1), retry(2)];
-        let due = s.retries_due(NOW + 3.0);
+        let due = s.retries_due(NOW + 3.0, PlanScope::Full);
         assert_eq!(due.given_up, [(retry(1), GaveUp::Unlisted)]);
         assert_eq!(
             due.attempts.iter().map(|a| a.notice.id).collect::<Vec<_>>(),
             [2]
         );
         assert_eq!(s.retries, [retry(2)]);
-        let due = s.retries_due(NOW + 1000.0);
+        let due = s.retries_due(NOW + 1000.0, PlanScope::Full);
         assert_eq!(due.given_up, [(retry(2), GaveUp::Late)]);
         assert!(due.attempts.is_empty());
         assert!(s.retries.is_empty());

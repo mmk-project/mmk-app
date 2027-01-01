@@ -15,7 +15,7 @@ const WORDS: Record<Lang, Words> = {
     barter: (w) => ['以物易物：可以再買了', `${w || '帳號共用'}：高級治療藥水、精鐵礦 ×5`],
     quest: (w) => ['任務快結束：送信給村長', `${w}：30 分後到期`],
     summonCircle: (w) => [TABLES['zh-TW']['notice.summonCircle.title'], w + ' · 3'],
-    abyss: () => [TABLES['zh-TW']['notice.abyss.title'], TABLES['zh-TW']['notice.abyss.announcement']],
+    abyss: () => [TABLES['zh-TW']['notice.abyss.title'], TABLES['zh-TW']['notice.abyss.hint']],
     soon: () => ['加工完成：皮革', '皮革加工'],
   },
   ja: {
@@ -26,7 +26,7 @@ const WORDS: Record<Lang, Words> = {
     barter: (w) => ['物々交換：再び購入できます', `${w || 'アカウント共有'}：高級治療ポーション、精鉄鉱石 ×5`],
     quest: (w) => ['クエスト期限間近：村長へ手紙を届ける', `${w}：30分後に期限`],
     summonCircle: (w) => [TABLES.ja['notice.summonCircle.title'], w + ' · 3'],
-    abyss: () => [TABLES.ja['notice.abyss.title'], TABLES.ja['notice.abyss.announcement']],
+    abyss: () => [TABLES.ja['notice.abyss.title'], TABLES.ja['notice.abyss.hint']],
     soon: () => ['加工完了：革', '革加工'],
   },
   en: {
@@ -37,7 +37,7 @@ const WORDS: Record<Lang, Words> = {
     barter: (w) => ['Barter: back in stock', `${w || 'Account-wide'}: Superior Healing Potion, Fine Iron Ore ×5`],
     quest: (w) => ['Quest ending soon: A Letter for the Chief', `${w}: ends in 30 min`],
     summonCircle: (w) => [TABLES.en['notice.summonCircle.title'], w + ' · 3'],
-    abyss: () => [TABLES.en['notice.abyss.title'], TABLES.en['notice.abyss.announcement']],
+    abyss: () => [TABLES.en['notice.abyss.title'], TABLES.en['notice.abyss.hint']],
     soon: () => ['Processing done: Leather', 'Leatherwork'],
   },
 }
@@ -64,7 +64,7 @@ const note = (
   who = '冒險家',
   key: NoticeKind | 'soon' = kind,
 ): Notification => {
-  if (kind === 'altering' || kind === 'alteringAll') who = ''
+  if (kind === 'altering' || kind === 'alteringAll' || kind === 'abyss') who = ''
   const [title, body] = WORDS[lang][key](who)
   return { id, kind, at, character: who, title, body, quiet: false, channels: id ? ['app', 'remote'] : [], failed: [] }
 }

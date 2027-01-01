@@ -380,7 +380,6 @@ impl Config {
                 .notify
                 .summon_characters
                 .iter()
-                .chain(&next.notify.abyss_characters)
                 .any(|id| id.parse::<u64>().is_err())
             || (next.device_manual && next.device.as_deref().is_none_or(str::is_empty))
             || (changes.contains_key("webKey") || changes.contains_key("webAdminKey"))
@@ -1218,9 +1217,15 @@ mod remote_tests {
         assert_eq!(rules["abyss"]["leadMins"], 5);
         assert_eq!(rules["abyssFirstMinute"], 480);
         assert_eq!(rules["abyssLastMinute"], 1320);
-        let base = changes(json!({"notify":{"abyssCharacters":[]}}));
-        let bad = changes(json!({"notify":{"abyssCharacters":["not an id"]}}));
-        assert!(c.checked_changes(&base, &bad, false).is_err());
+        let mut legacy = serde_json::to_value(&c.notify).unwrap();
+        legacy["abyssCharacters"] = json!(["123"]);
+        legacy["summonCharacters"] = json!(["456"]);
+        legacy["abyssFirstMinute"] = json!(1420);
+        legacy["abyssLastMinute"] = json!(9);
+        legacy["abyss"]["leadMins"] = json!(60);
+        let upgraded: crate::notify::NotifyConfig = serde_json::from_value(legacy.clone()).unwrap();
+        legacy.as_object_mut().unwrap().remove("abyssCharacters");
+        assert_eq!(serde_json::to_value(upgraded).unwrap(), legacy);
         let base = changes(json!({"notify":{"abyss":{"leadMins":5}}}));
         for lead in [0, 60, 61] {
             let patch = changes(json!({"notify":{"abyss":{"leadMins":lead}}}));

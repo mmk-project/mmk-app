@@ -49,7 +49,6 @@ const server = [
   'summonCharacters',
   'summonFirstHour',
   'summonLastHour',
-  'abyssCharacters',
   'abyssFirstMinute',
   'abyssLastMinute',
   'quiet',
@@ -143,8 +142,7 @@ export function createDraft(target: Target, source: Settings) {
     if (!keys.includes(key)) return false
     if (key === 'summonCharacters' || key === 'summonFirstHour' || key === 'summonLastHour')
       return !!value.notice && !!value.channels6
-    if (key === 'abyssCharacters' || key === 'abyssFirstMinute' || key === 'abyssLastMinute')
-      return !!value.notice && !!value.channels7
+    if (key === 'abyssFirstMinute' || key === 'abyssLastMinute') return !!value.notice && !!value.channels7
     if (key === 'quiet' || deliveries.some((r) => r.key === key)) return !!value.notice
     if (key === 'from' || key === 'to') return !!value.notice && !!value.quiet
     const rule = deliveries.find((r) => r.lead === key)
@@ -324,7 +322,6 @@ export function settingsValues(c: Config, p: Prefs): Settings {
     summonCharacters: [...n.summonCharacters].sort().join(','),
     summonFirstHour: n.summonFirstHour,
     summonLastHour: n.summonLastHour,
-    abyssCharacters: [...n.abyssCharacters].sort().join(','),
     abyssFirstMinute: time(n.abyssFirstMinute),
     abyssLastMinute: time(n.abyssLastMinute),
     quiet: n.quiet.on,
@@ -385,7 +382,6 @@ export function configPatch(v: Partial<Settings>, devices: DeviceInfo[]): Partia
   if (v.summonCharacters !== undefined) n.summonCharacters = String(v.summonCharacters).split(',').filter(Boolean)
   if (v.summonFirstHour !== undefined) n.summonFirstHour = v.summonFirstHour
   if (v.summonLastHour !== undefined) n.summonLastHour = v.summonLastHour
-  if (v.abyssCharacters !== undefined) n.abyssCharacters = String(v.abyssCharacters).split(',').filter(Boolean)
   if (v.abyssFirstMinute !== undefined) n.abyssFirstMinute = minutes(v.abyssFirstMinute)
   if (v.abyssLastMinute !== undefined) n.abyssLastMinute = minutes(v.abyssLastMinute)
   const quiet: Record<string, unknown> = {}

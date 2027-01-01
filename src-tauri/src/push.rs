@@ -453,7 +453,7 @@ impl Sink for WebPush {
     }
 
     /// To every phone subscribed (or only those of `targets`, the subscriptions not reached before), one after
-    /// another: the notices' own thread waits for the services (`Notifier::tick` runs on a thread of its own). A phone
+    /// another: the notice worker waits for the services. A phone
     /// the service says is gone is forgotten, not failed.
     fn deliver(
         &self,
