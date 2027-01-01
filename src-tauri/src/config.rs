@@ -1215,8 +1215,6 @@ mod remote_tests {
         let c: Config = serde_json::from_value(old).unwrap();
         let rules = serde_json::to_value(&c.notify).unwrap();
         assert_eq!(rules["abyss"]["leadMins"], 5);
-        assert_eq!(rules["abyssFirstMinute"], 480);
-        assert_eq!(rules["abyssLastMinute"], 1320);
         let mut legacy = serde_json::to_value(&c.notify).unwrap();
         legacy["abyssCharacters"] = json!(["123"]);
         legacy["summonCharacters"] = json!(["456"]);
@@ -1224,7 +1222,9 @@ mod remote_tests {
         legacy["abyssLastMinute"] = json!(9);
         legacy["abyss"]["leadMins"] = json!(60);
         let upgraded: crate::notify::NotifyConfig = serde_json::from_value(legacy.clone()).unwrap();
-        legacy.as_object_mut().unwrap().remove("abyssCharacters");
+        for key in ["abyssCharacters", "abyssFirstMinute", "abyssLastMinute"] {
+            legacy.as_object_mut().unwrap().remove(key);
+        }
         assert_eq!(serde_json::to_value(upgraded).unwrap(), legacy);
         let base = changes(json!({"notify":{"abyss":{"leadMins":5}}}));
         for lead in [0, 60, 61] {

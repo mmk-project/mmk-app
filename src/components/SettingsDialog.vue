@@ -286,18 +286,17 @@ async function requestApply(confirmed = false) {
   const bad = d.validate()
   if (bad) {
     close('settings-result')
-    const badTab = bad === 'quietTime' || bad === 'abyssTime' ? 'notify' : bounds[bad][2]
+    const badTab = bad === 'quietTime' ? 'notify' : bounds[bad][2]
     select(badTab)
     await nextTick()
     // TabsContent mounts through Presence after the selected tab changes.
     requestAnimationFrame(() => {
       if (d !== draft.value || tab.value !== badTab) return
-      if (bad === 'quietTime' || bad === 'abyssTime') {
-        const kind = bad === 'quietTime' ? 'quiet' : 'abyss'
-        const { partial } = kind === 'quiet' ? d.range : d.abyssRange
+      if (bad === 'quietTime') {
+        const { partial } = d.range
         if (!partial) return
         const side = partial.start ? 'end' : 'start'
-        const input = root.value?.querySelector<HTMLElement>('[data-testid=' + kind + '-' + side + '] [role=spinbutton]')
+        const input = root.value?.querySelector<HTMLElement>('[data-testid=quiet-' + side + '] [role=spinbutton]')
         input?.focus({ preventScroll: true })
         input?.scrollIntoView({ block: 'center' })
       } else if (d.errors[bad]) root.value?.querySelector<HTMLElement>('#cfg-' + bad)?.focus()

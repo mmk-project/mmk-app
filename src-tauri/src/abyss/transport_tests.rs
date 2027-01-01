@@ -547,11 +547,7 @@ async fn snapshot_wakes_the_waiting_notice_thread_and_reaches_the_sink_in_under_
             notify::TICK
         ));
         let now = (notify::unix_now() * 1000.).floor() / 1000.;
-        let rules = NotifyConfig {
-            abyss_first_minute: 0,
-            abyss_last_minute: 1439,
-            ..Default::default()
-        };
+        let rules = NotifyConfig::default();
         let plan = notifier.plan_abyss(None, &rules, now, true);
         assert_eq!(
             notifier.tick_scoped(&plan, &rules, now, false, notify::PlanScope::AbyssOnly),

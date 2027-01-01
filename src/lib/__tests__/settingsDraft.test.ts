@@ -47,39 +47,30 @@ describe('settings drafts', () => {
     },
   )
 
-  it.each(['local', 'host'] as const)('keeps rift times and lead independent of characters on %s', (target) => {
+  it.each(['local', 'host'] as const)('keeps rift channels and lead without character or hour filters on %s', (target) => {
     const source = settings()
     const draft = createDraft(target, source)
     expect(draft.value).toMatchObject({
       channels7: 3,
       lead7: 5,
       summonCharacters: '',
-      abyssFirstMinute: '08:00',
-      abyssLastMinute: '22:00',
     })
     expect(draft.value).not.toHaveProperty('abyssCharacters')
-    draft.editTime('23:59', '00:00', 'abyss')
+    expect(draft.value).not.toHaveProperty('abyssFirstMinute')
+    expect(draft.value).not.toHaveProperty('abyssLastMinute')
     for (const lead of [0, 60]) {
       draft.input('lead7', String(lead))
       expect(configPatch(draft.batch()!.changes, [])).toEqual({
         notify: {
           abyss: { leadMins: lead },
-          abyssFirstMinute: 1439,
-          abyssLastMinute: 0,
         },
       })
     }
     draft.accept()
-    draft.editTime('00:00', undefined, 'abyss')
-    expect(draft.batch()).toBeUndefined()
-    draft.editTime('00:00', '23:59', 'abyss')
-    expect(configPatch(draft.batch()!.changes, [])).toEqual({
-      notify: { abyssFirstMinute: 0, abyssLastMinute: 1439 },
-    })
     draft.input('lead7', '61')
     expect(draft.batch()).toBeUndefined()
     draft.set('channels7', 0)
-    expect(draft.enabled('abyssFirstMinute')).toBe(false)
+    expect(draft.enabled('lead7')).toBe(false)
     expect(draft.batch()?.changes.channels7).toBe(0)
     draft.set('channels7', 3)
     expect(draft.value.lead7).toBe(60)

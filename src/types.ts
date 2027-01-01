@@ -974,11 +974,6 @@ export type NotifyConfig = {
   summonFirstHour: number
   summonLastHour: number
   abyss: NotifyRule
-  /**
-   * Local minutes from midnight, inclusive. 0 through 1439 covers the whole day.
-   */
-  abyssFirstMinute: number
-  abyssLastMinute: number
   quiet: QuietHours
 }
 
@@ -2944,8 +2939,6 @@ export const DEFAULT_CONFIG: Config = {
       channels: ['app', 'remote'],
       leadMins: 5,
     },
-    abyssFirstMinute: 480,
-    abyssLastMinute: 1320,
     quiet: {
       on: false,
       from: 1380,

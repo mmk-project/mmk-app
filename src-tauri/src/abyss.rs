@@ -62,16 +62,19 @@ impl Stage {
             let m = crate::engine::local_minute(seconds(ms));
             format!("{:02}:{:02}", m / 60, m % 60)
         };
-        let body = match self {
-            Self::Preview(w) => text(
+        let timed = |key, w: Window| {
+            text(
                 lang,
-                "notice.abyss.preview",
+                key,
                 &[
                     ("start", &clock(w.starts_at)),
                     ("end", &clock(w.expires_at)),
                 ],
-            ),
-            Self::Open(w) => text(lang, "notice.abyss.open", &[("end", &clock(w.expires_at))]),
+            )
+        };
+        let body = match self {
+            Self::Preview(w) => timed("notice.abyss.preview", w),
+            Self::Open(w) => timed("notice.abyss.open", w),
             Self::Hint => text(lang, "notice.abyss.hint", &[]),
         };
         (text(lang, "notice.abyss.title", &[]), body)
@@ -572,7 +575,6 @@ pub fn plan_abyss(
         }
     }
     let enabled = rules.enabled && !rules.abyss.channels.is_empty();
-    let active = rules.allows_abyss_minute(crate::engine::local_minute(seconds(now.ms)));
     let host = |at| seconds(now.ms + (at - utc));
     let mut plan = vec![];
     let armed = state.armed.take();
@@ -585,11 +587,7 @@ pub fn plan_abyss(
         // Only an already scheduled wake can cross the boundary by a small
         // scheduling delay. Late snapshots and wake from sleep never send old previews.
         let due = utc <= at || (armed == Some(at) && utc - at < 1_000);
-        if !slot.closed
-            && utc < w.starts_at
-            && (slot.preview.is_some() || due)
-            && rules.allows_abyss_minute(crate::engine::local_minute(host(at)))
-        {
+        if !slot.closed && utc < w.starts_at && (slot.preview.is_some() || due) {
             plan.push(Planned {
                 key: slot.key(true),
                 at: host(at),
@@ -638,7 +636,7 @@ pub fn plan_abyss(
         }
         observed_entry
     });
-    if !active || !enabled {
+    if !enabled {
         slot.suppressed = true;
     }
     let uncertain = current.is_some() && !trusted && until - utc <= UNCERTAINTY;

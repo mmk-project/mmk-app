@@ -449,9 +449,9 @@ const zhTW = {
   'notice.unknownWord': '（不明）',
   'notice.summonCircle.title': '召喚結界提醒',
   'notice.abyss.title': '紫洞提醒',
-  'notice.abyss.preview': '紫洞預計於 {start} 開啟，將於 {end} 前關閉',
-  'notice.abyss.open': '紫洞開啟，將於 {end} 前關閉',
-  'notice.abyss.hint': '收到紫洞伺服器公告，請開啟大地圖更新紫洞開放時段。',
+  'notice.abyss.preview': '時段：{start} ~ {end}',
+  'notice.abyss.open': '紫洞已開放，時段：{start} ~ {end}',
+  'notice.abyss.hint': '偵測到紫洞訊號，紫洞可能已經開放。',
   'notice.summonCircle.body': '{who}・剩餘可領獎次數 {left} 次',
   'notice.weekly.title': '每週任務還沒完成',
 
