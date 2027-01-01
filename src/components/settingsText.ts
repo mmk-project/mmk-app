@@ -147,6 +147,11 @@ export function settingsText(locale: Lang) {
     core: t('核心版本', 'Core version', 'コアバージョン'),
     hostVersion: t('主機版本', 'Host version', 'ホストバージョン'),
     pageVersion: t('本頁版本', 'Viewer version', 'ビューアーバージョン'),
+    riftCredit: t(
+      '感謝 MMDtw 提供紫洞時段預測。',
+      'Thanks to MMDtw for the purple rift forecasts.',
+      '紫の穴の予測時間帯を提供してくださった MMDtw さんに感謝します。',
+    ),
     order: t('分開套用連線與推播', 'Apply connection and push separately', '接続とプッシュ通知を別々に適用'),
     onlyLink: t('只切換連線', 'Switch connection only', '接続のみ切り替える'),
     onlyPush: t('只套用目前連線的推播', 'Apply push to the current connection only', '現在の接続の通知のみ適用'),
