@@ -227,6 +227,7 @@ impl Fights {
                 | Kind::TargetStatus(_)
                 | Kind::AimChange(_)
                 | Kind::AttackTarget(_)
+                | Kind::Abyss(_)
                 | Kind::QuestChange(_)
                 | Kind::AlteringChange(_)
                 | Kind::CoreReset(_),
@@ -283,7 +284,8 @@ pub fn time(e: &wire::Event) -> Option<f64> {
         Kind::AimChange(_) | Kind::AttackTarget(_) | Kind::TargetStatus(_) => return None,
         Kind::QuestChange(x) => x.t,
         Kind::AlteringChange(x) => x.t,
-        Kind::Status(_)
+        Kind::Abyss(_)
+        | Kind::Status(_)
         | Kind::HitCorrected(_)
         | Kind::SkillGrades(_)
         | Kind::RawPacket(_)
@@ -937,6 +939,13 @@ mod version_tests {
         assert_eq!(decode(snapshot).unwrap(), opening);
         assert_eq!(decode(bytes).unwrap(), events);
         assert_eq!(record(Some(&marker)), plain);
+        let abyss = ev(Kind::Abyss(wire::AbyssSignal {
+            kind: wire::abyss_signal::Kind::Announcement as i32,
+            observed_at_ms: 1_799_999_999_987,
+            ..Default::default()
+        }));
+        assert_eq!(time(&abyss), None);
+        assert_eq!(record(Some(&abyss)), plain);
         let identity_lost = ev(Kind::TargetStatus(wire::TargetStatus {
             entity: 9,
             identity_lost: true,
@@ -1011,9 +1020,9 @@ mod version_tests {
             "the messages records hold changed: raise CODEC_VERSION, then set RECORD_SCHEMA_FNV to the new value.\n{schema}"
         );
     }
-    // Live-only fields (including inventory slices and purchase observations) enter the
+    // Live-only fields (including inventory slices, purchases and abyss signals) enter the
     // Event-wide fingerprint. The byte comparisons above verify codec 4 stays unchanged.
-    const RECORD_SCHEMA_FNV: &str = "54bdcf9234c75a67";
+    const RECORD_SCHEMA_FNV: &str = "2964c65d07bb5e02";
 
     /// The guard above notices what moved C2: `Hit.skill` (5) as 1.21 had it.
     #[test]

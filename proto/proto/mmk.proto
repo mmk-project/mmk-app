@@ -6,14 +6,14 @@
 // Versioning (CONTRACT_MAJOR / CONTRACT_MINOR in src/lib.rs, also mmk-proto's crate version):
 // - What is checked: the app loads only a core of its own major version (src-tauri/src/mmk_core.rs, the Hello
 //   answer; src-tauri/src/core_dl.rs, the download), and the core's release version has the contract's major. The
-//   minor is told in Hello and not checked by either side.
+//   minor is told in Hello and gates individual requests such as SetAbyssReporting.
 // - What a minor version holds, before the first official release (now): every change of the contract since the
 //   last released core, adding and also removing fields (a removed number is `reserved`, never used again) or
 //   changing a meaning. Nothing is kept for an older reader or writer: an app and a core of the same minor are used
 //   together.
 // - After the first official release: not decided yet (to be set before that release).
 //
-// Times are packet times in Unix seconds. Entity ids are the game's, and hold only within one zone (a new
+// Times are packet times in Unix seconds unless marked otherwise. Entity ids hold only within one zone (a new
 // Zone event starts them over).
 //
 // Positions (Positions, PlaceSpot, PlaceSeen, MapObject): what is known and what is not, as the core's research
@@ -49,6 +49,7 @@ message Request {
     ListClients list_clients = 13;
     CheckSource check_source = 14;
     FinishIcons finish_icons = 15;
+    SetAbyssReporting set_abyss_reporting = 16;
   }
 }
 
@@ -98,6 +99,11 @@ message SetOptions {
   bool tap = 1;
   reserved 2, 3;
   reserved "rewrite", "raw";
+}
+
+// Since contract 3.6. Answered with Ack. Off by default, independent of SetOptions.tap.
+message SetAbyssReporting {
+  bool enabled = 1;
 }
 
 // No sample checks the running client. Samples use start/end and never trigger events.
@@ -986,7 +992,31 @@ message Event {
     TargetStatus target_status = 31;
     AlteringChange altering_change = 32;
     AttackTarget attack_target = 33;
+    AbyssSignal abyss = 34;
   }
+}
+
+// Since contract 3.6. All times are UTC Unix milliseconds. Omit unknown values.
+message AbyssSignal {
+  enum Kind {
+    UNSPECIFIED = 0;
+    WINDOW = 1;
+    SHORTCUT = 2;
+    ANNOUNCEMENT = 3;
+    ENTERED = 4;
+    VISITED = 5;
+    CLEARED = 6;
+    CLOCK_SAMPLE = 7;
+  }
+  Kind kind = 1;
+  // Window includes both endpoints. Visited and Cleared identify the start of their window.
+  optional int64 starts_at_ms = 2;
+  optional int64 expires_at_ms = 3;
+  int64 observed_at_ms = 4;
+  // Server time at observation, when known.
+  optional int64 server_sample_ms = 5;
+  // Hunting area identifier only, omitted if unrecognized.
+  optional string area = 6;
 }
 
 // A fixed place came into view: an NPC who gives part-time jobs, or a moon gate. Told each time it appears; the zone
