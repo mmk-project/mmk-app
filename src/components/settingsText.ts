@@ -46,16 +46,7 @@ export function settingsText(locale: Lang) {
       'Share game information such as rift times with other players.',
       '紫の穴の時刻など、ゲームの情報を他のプレイヤーと共有します。',
     ),
-    sharingSupport: t(
-      '開啟會儲存授權，支援分享時才會上傳。',
-      'Uploads require your permission and sharing support.',
-      '許可を保存し、共有機能が利用可能な場合に送信します。',
-    ),
-    sharingUnavailable: t(
-      '目前無法分享，開啟只會儲存授權。',
-      'Sharing is unavailable. Only your choice will be saved.',
-      '現在は共有できません。オンにしても許可のみ保存されます。',
-    ),
+    sharingUnavailable: t('目前無法分享。', 'Sharing is unavailable.', '現在は共有できません。'),
     askSharing: t('要匿名共享遊戲資訊嗎？', 'Share game information anonymously?', 'ゲーム情報を匿名で共有しますか？'),
     allowSharing: t('同意分享', 'Allow sharing', '共有を許可'),
     declineSharing: t('不分享', 'Don’t share', '共有しない'),

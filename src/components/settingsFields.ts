@@ -174,7 +174,7 @@ export function settingsGroups(
             },
             toggle('tray', l['settings.general.startInTray']),
             ...(remote ? [] : [toggle('abyssShare', t.abyssShare,
-              t.abyssShareHint + ' ' + (caps.abyssReporting === 'unavailable' ? t.sharingUnavailable : t.sharingSupport),
+              caps.abyssReporting === 'unavailable' ? `${t.abyssShareHint} ${t.sharingUnavailable}` : t.abyssShareHint,
             )]),
             {
               kind: 'radio',
