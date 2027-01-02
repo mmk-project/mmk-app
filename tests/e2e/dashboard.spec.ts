@@ -274,6 +274,51 @@ test('home summarizes challenges and quests, retaining each job after the board 
   ).toHaveCount(2)
 })
 
+test('landscape phones scroll six full-width jobs without moving the dashboard', async ({ page }) => {
+  await page.setViewportSize({ width: 568, height: 320 })
+  await open(page, { viewer: true })
+  const home = page.getByTestId('dashboard')
+  const board = home.getByTestId('jobs')
+  const list = board.getByRole('list')
+  const rows = list.getByRole('listitem')
+  await expect(rows).toHaveCount(3)
+  await page.evaluate(async () => {
+    const url = performance
+      .getEntriesByType('resource')
+      .find((e) => new URL(e.name).pathname === '/src/lib/backend.ts')!.name
+    const { api } = (await import(url)) as typeof import('../../src/lib/backend')
+    const current = await api.progressNow()
+    const jobs = current!.characters[0]!.arbeit!.rows
+    jobs.push(...jobs.map((job) => ({ ...job, quest: job.quest + 3 })))
+    api.progressNow = async () => current
+    Reflect.get(window, '__fixtureEmit')('progress', await api.progress())
+  })
+  await expect(rows).toHaveCount(6)
+  for (const [width, height] of [
+    [568, 320],
+    [740, 360],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    await expect(list).toHaveAttribute('tabindex', '0')
+    await list.press('Home')
+    await expect(rows.first()).toBeInViewport({ ratio: 1 })
+    expect(await list.evaluate((el) => [...el.children].every((row) => row.clientWidth === el.clientWidth))).toBe(true)
+    const heading = board.getByRole('heading')
+    const before = await heading.boundingBox()
+    const outer = await home.boundingBox()
+    await expect(rows.last()).not.toBeInViewport({ ratio: 1 })
+    await list.press('End')
+    await expect(rows.last()).toBeInViewport({ ratio: 1 })
+    expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    expect(await heading.boundingBox()).toEqual(before)
+    expect(await home.boundingBox()).toEqual(outer)
+    await fits(page)
+    await page.setViewportSize({ width: height, height: width })
+    await expect(page.locator('#page-header time')).toBeHidden()
+    await expect(list).toHaveCSS('overflow-y', 'visible')
+  }
+})
+
 test('portrait scrolls through six queues and each job, with the timestamp restored on rotation', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   await open(page, { viewer: true })

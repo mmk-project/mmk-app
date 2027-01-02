@@ -128,8 +128,8 @@ strong {
 }
 @container dashboard (width >= 31rem) {
   :root[data-short] .entries {
-    @apply grid-cols-2;
-    gap: 0.5em 1em;
+    @apply grid-cols-1 min-h-0 overflow-y-auto overscroll-y-contain py-0.5;
+    row-gap: 1em;
   }
   :root[data-short] .npc {
     width: clamp(1.375rem, 4cqw, 2.25rem);
@@ -142,9 +142,6 @@ strong {
   }
 }
 @container dashboard (31rem <= width < 40rem) {
-  :root[data-short] .entries {
-    column-gap: 0.55em;
-  }
   :root[data-short] strong {
     font-size: 1.05em;
   }

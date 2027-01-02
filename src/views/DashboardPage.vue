@@ -186,7 +186,13 @@ const work = computed(() => {
         </h2>
         <template v-if="jobs">
           <small v-if="stale">{{ t('dashboard.previous') }}</small>
-          <DashboardJobs :rows="jobs.rows" :now="now" :stale="stale" :all-open="allOpen" />
+          <DashboardJobs
+            :rows="jobs.rows"
+            :now="now"
+            :stale="stale"
+            :all-open="allOpen"
+            :tabindex="effective(width, height, percent).short ? 0 : undefined"
+          />
         </template>
         <p v-else class="ui-empty">{{ t(received?.quests ? 'quests.noJobData' : 'common.waitingUpdate') }}</p>
       </section>
@@ -392,6 +398,8 @@ h2 span {
     grid-template-rows: auto 1fr auto;
   }
   :root[data-short] .jobs {
+    @apply min-h-0;
+    contain: size;
     border-width: 1px 0 0 1px;
   }
   :root[data-short] .summaries {
