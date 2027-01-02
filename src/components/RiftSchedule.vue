@@ -280,4 +280,9 @@ const status = computed(() => {
     font-size: 0.625rem;
   }
 }
+@container dashboard (width >= 31rem) {
+  :root[data-short] .banner .zone {
+    @apply sr-only;
+  }
+}
 </style>

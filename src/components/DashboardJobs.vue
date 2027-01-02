@@ -10,7 +10,7 @@ import { useNamesStore } from '@/stores/names'
 import type { ArbeitRow } from '@/types'
 import UiIcon from './UiIcon.vue'
 
-const props = defineProps<{ rows: ArbeitRow[]; now: number; stale: boolean; allOpen: boolean }>()
+const props = defineProps<{ rows: ArbeitRow[]; now: number; stale: boolean }>()
 const names = useNamesStore()
 const jobs = computed(() =>
   props.rows.map((row) => ({
@@ -26,7 +26,6 @@ const jobs = computed(() =>
 )
 function status(row: Pick<ArbeitRow, 'status' | 'expired' | 'deadline'>) {
   if (row.status === 'done') return t('quests.completed')
-  if (row.status === 'open') return props.allOpen && !props.stale ? '' : t('quests.notAccepted')
   if (row.expired || (row.deadline && row.deadline <= props.now)) return t('quests.expired')
   return t('quests.progress')
 }
@@ -51,7 +50,9 @@ function status(row: Pick<ArbeitRow, 'status' | 'expired' | 'deadline'>) {
               class="bg-chest text-on-accent stroke-3 rounded-sm inline-block align-middle mr-0.5 size-[1.1em]!"
             />{{ row.title }}</strong
           >
-          <span :class="row.status === 'done' ? 'text-guaranteed' : 'text-muted'">{{ status(row) }}</span>
+          <span v-if="row.status !== 'open'" :class="row.status === 'done' ? 'text-guaranteed' : 'text-muted'">{{
+            status(row)
+          }}</span>
           <time v-if="!stale && row.status === 'accepted' && row.deadline > now && !row.expired" class="text-muted">{{
             t('quests.timeLeft', { time: countdown(row.deadline - now) })
           }}</time>

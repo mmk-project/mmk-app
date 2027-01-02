@@ -46,6 +46,14 @@ export interface TargetSnapshotView extends Pick<TargetView, 'id' | 'instance' |
   effects: CombatEffect[]
 }
 
+export function targetHealth(target: Pick<TargetView, 'current' | 'maximum'> | null | undefined) {
+  if (target?.current == null || !target.maximum || target.maximum === '0') return null
+  return Math.round((1000 * Number(target.current)) / Number(target.maximum)) / 10
+}
+
+const healthFormat = new Intl.NumberFormat()
+export const healthValue = (n: string | null) => (n == null ? '—' : healthFormat.format(BigInt(n)))
+
 // The meter can be silent while effects expire. Share one clock for all deadlines on
 // this target. The watch scope stops it on page disposal or when no timers remain.
 export function useEffectCountdown(active: () => boolean) {

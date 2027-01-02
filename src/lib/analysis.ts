@@ -336,25 +336,45 @@ function playerHits(f: Fight, who: Who | null, [a, z]: Span, length: number) {
   return bins
 }
 
+const binEnd = (a: number, z: number, j: number, length: number) =>
+  a + Math.ceil(((j + 1) * (z - a)) / length)
+
+/** Running DPS from the timeline alone, including the final partial interval. */
+export function dpsLine(
+  damage: ArrayLike<number>,
+  step: number,
+  duration: number,
+  span: Span = [0, damage.length],
+  start = span[0] * step,
+) {
+  const [a, z] = span
+  const length = Math.min(512, Math.max(0, z - a))
+  const dps = new Float64Array(length)
+  let dmg = 0, i = a
+  for (let j = 0; j < length; j++) {
+    const end = binEnd(a, z, j, length)
+    for (; i < end; i++) dmg += damage[i]!
+    const elapsed = Math.min(duration, end * step - start)
+    dps[j] = elapsed > 0 ? dmg / elapsed : 0
+  }
+  return dps
+}
+
 /** Each card traces its running value since the selection began. Include every
  * hit, even when several timeline slots share a pixel. */
 export function statLines(f: Fight, who: Who | null, span: Span) {
   const [a, z] = span
-  const length = Math.min(512, Math.max(0, z - a))
+  const dps = dpsLine(who?.dmg ?? f.team, f.S, selectedSeconds(f, span), span, f.selection?.from)
+  const length = dps.length
   const bins = playerHits(f, who, span, length)
-  const damage = who?.dmg ?? f.team
   const hits = who?.hits ?? f.teamHits
   const crits = who?.crits ?? f.teamCrits
-  const start = f.selection?.from ?? a * f.S
-  const duration = selectedSeconds(f, span)
-  const dps = new Float64Array(length)
   const crit: number[] = [], rapid: number[] = [], powerful: number[] = [], double: number[] = []
-  let dmg = 0, hit = 0, critical = 0, eligible = 0, r = 0, p = 0, d = 0
+  let hit = 0, critical = 0, eligible = 0, r = 0, p = 0, d = 0
   let i = a
   for (let j = 0; j < length; j++) {
-    const end = a + Math.ceil(((j + 1) * (z - a)) / length)
+    const end = binEnd(a, z, j, length)
     for (; i < end; i++) {
-      dmg += damage[i]!
       hit += hits[i]!
       critical += crits[i]!
     }
@@ -363,8 +383,6 @@ export function statLines(f: Fight, who: Who | null, span: Span) {
     r += b[1]
     p += b[2]
     d += b[3]
-    const elapsed = Math.min(duration, end * f.S - start)
-    dps[j] = elapsed > 0 ? dmg / elapsed : 0
     crit.push(hit ? critical / hit : NaN)
     rapid.push(eligible ? r / eligible : NaN)
     powerful.push(eligible ? p / eligible : NaN)
