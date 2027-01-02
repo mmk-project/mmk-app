@@ -89,7 +89,7 @@ if (extraPath) {
     process.exit(2)
   }
 } else if (textMode) {
-  console.error('public-scan: --text needs the local rules (MMK_SCAN_RULES / git config mmk.scanRules). See docs/CONTRIBUTING.md.')
+  console.error('public-scan: --text needs the local rules (MMK_SCAN_RULES / git config mmk.scanRules). See CONTRIBUTING.md.')
   process.exit(1)
 } else if (prePush) {
   // The hook passes the remote's URL: a push to this public repository itself needs the private rules, elsewhere (a fork)
@@ -97,12 +97,12 @@ if (extraPath) {
   const url = process.argv[process.argv.indexOf('--pre-push') + 1] ?? ''
   if (PUBLIC_REMOTE.test(url)) {
     console.error(
-      'public-scan: no local rules (MMK_SCAN_RULES / git config mmk.scanRules): a push to this repository needs them. See docs/CONTRIBUTING.md.',
+      'public-scan: no local rules (MMK_SCAN_RULES / git config mmk.scanRules): a push to this repository needs them. See CONTRIBUTING.md.',
     )
     process.exit(1)
   }
   console.error(
-    'public-scan: warning: no local rules (MMK_SCAN_RULES / git config mmk.scanRules); only the generic rules ran. See docs/CONTRIBUTING.md.',
+    'public-scan: warning: no local rules (MMK_SCAN_RULES / git config mmk.scanRules); only the generic rules ran. See CONTRIBUTING.md.',
   )
 }
 

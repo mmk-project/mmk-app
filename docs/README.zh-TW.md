@@ -11,4 +11,4 @@ MMK 是非官方工具，被動擷取封包，不讀取遊戲記憶體。
 
 請在私人網路上使用[遠端檢視](GUIDE.zh-TW.md#remote)。[行動裝置推播](GUIDE.zh-TW.md#home-screen)需要 [HTTPS](GUIDE.zh-TW.md#tailscale)。
 
-[使用指南](GUIDE.zh-TW.md) · [常見問題](GUIDE.zh-TW.md#help) · [回報問題](https://github.com/mmk-project/mmk-app/issues) · [參與開發](CONTRIBUTING.md) · [MIT 授權](../LICENSE)
+[使用指南](GUIDE.zh-TW.md) · [常見問題](GUIDE.zh-TW.md#help) · [回報問題](https://github.com/mmk-project/mmk-app/issues) · [參與開發](../CONTRIBUTING.md) · [MIT 授權](../LICENSE)
