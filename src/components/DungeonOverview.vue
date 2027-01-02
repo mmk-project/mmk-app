@@ -580,6 +580,113 @@ ul {
     width: 100%;
   }
 }
+/* In landscape the dashboard sets the layout. Its left column can cross
+   several breakpoints used by the standalone dungeon view. */
+@container dashboard (width >= 31rem) {
+  :root[data-short] .dashboard {
+    container-name: none;
+  }
+  :root[data-short] .dashboard .content {
+    font-size: 0.625rem;
+    line-height: 1.1;
+  }
+  :root[data-short] .dashboard header {
+    min-height: 2em;
+    font-size: 1.1em;
+  }
+  :root[data-short] .dashboard .groups {
+    @apply grid-flow-row grid-cols-1 py-0 gap-1;
+  }
+  :root[data-short] .dashboard .kind {
+    @apply items-center gap-x-1.5;
+    grid-template-columns: 18% minmax(0, 1fr);
+    grid-template-rows: auto;
+  }
+  :root[data-short] .dashboard h3 {
+    @apply gap-0.5;
+    font-size: 1.1em;
+  }
+  :root[data-short] .dashboard .reward,
+  :root[data-short] .dashboard .counter span {
+    @apply ml-0;
+  }
+  :root[data-short] .dashboard .reward {
+    flex-basis: calc(100% - 2.25em);
+  }
+  :root[data-short] .dashboard ul {
+    @apply grid-cols-3 gap-2;
+  }
+  :root[data-short] .dashboard .raids ul {
+    @apply grid-cols-2;
+  }
+  :root[data-short] .dashboard .four {
+    @apply grid-cols-4 gap-1;
+  }
+  :root[data-short] .dashboard .hunt,
+  :root[data-short] .dashboard .boss {
+    @apply gap-1;
+  }
+  :root[data-short] .dashboard .hunt .field {
+    @apply size-[1.1em] self-start;
+  }
+  :root[data-short] .dashboard .counter {
+    gap: 0.15em 0;
+  }
+  :root[data-short] .dashboard .counter b {
+    @apply w-full;
+  }
+  :root[data-short] .dashboard .bar {
+    height: 2px;
+  }
+  :root[data-short] .dashboard .depths .boss {
+    @apply overflow-visible;
+    min-height: 3em;
+  }
+  :root[data-short] .dashboard .boss .art {
+    @apply relative;
+    height: clamp(1.5rem, 8vh, 2.25rem);
+  }
+  :root[data-short] .dashboard .raid {
+    @apply w-8;
+  }
+  :root[data-short] .dashboard .abyss {
+    width: 40%;
+    mask-image: none;
+  }
+  :root[data-short] .dashboard .four .abyss {
+    width: 30%;
+  }
+  :root[data-short] .dashboard .abyss img {
+    @apply w-200% max-w-none left-auto;
+  }
+  :root[data-short] .dashboard .caption {
+    @apply flex-col items-start gap-0.5 m-0 p-0;
+  }
+}
+@container dashboard (31rem <= width < 40rem) and (height < 17rem) {
+  :root[data-short] .dashboard .groups {
+    @apply gap-0.5;
+  }
+  :root[data-short] .dashboard .kind,
+  :root[data-short] .dashboard ul {
+    @apply gap-1;
+  }
+  :root[data-short] .dashboard .counter,
+  :root[data-short] .dashboard .caption {
+    @apply gap-y-0;
+  }
+  :root[data-short] .dashboard h3 {
+    font-size: 1em;
+    display: block;
+  }
+  :root[data-short] .dashboard h3 .field {
+    @apply inline-block align-middle mr-0.5;
+  }
+  :root[data-short] .dashboard .reward::before {
+    content: '';
+    display: block;
+  }
+}
 @container dungeons (width < 31rem) {
   :root[data-short] .dashboard .content {
     font-size: 0.6875rem;

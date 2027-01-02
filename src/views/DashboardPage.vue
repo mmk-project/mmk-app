@@ -389,12 +389,12 @@ h2 span {
 @container dashboard (width >= 31rem) {
   :root[data-short] .board {
     --gap: 0.35em;
-    --activity-pad: 1.5cqw;
+    --activity-pad: 0.625rem;
     --ring-size: clamp(1.75rem, 8.8cqh, 2.25rem);
     font-size: 0.6875rem;
     line-height: 1.15;
-    grid-template-areas: 'rift summary' 'dungeons jobs' 'work jobs';
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: 'rift summary summary' 'dungeons dungeons jobs' 'work work jobs';
+    grid-template-columns: 50% minmax(0, 1fr) calc(100% / 3);
     grid-template-rows: auto 1fr auto;
   }
   :root[data-short] .jobs {
@@ -425,6 +425,14 @@ h2 span {
   :root[data-short] h2 > a {
     font-size: 1.1em;
   }
+  :root[data-short] .jobs h2 > a {
+    column-gap: 0.18em;
+  }
+}
+@container dashboard (width >= 47.5rem) {
+  :root[data-short] .board {
+    grid-template-columns: 50% minmax(0, 1fr) 25%;
+  }
 }
 @container dashboard (31rem <= width < 40rem) {
   :root[data-short] .board {
@@ -436,6 +444,18 @@ h2 span {
   }
   :root[data-short] .summary small {
     column-gap: 0.2em;
+  }
+}
+@container dashboard (31rem <= width < 40rem) and (height < 17rem) {
+  :root[data-short] .board {
+    --gap: 0.2em;
+  }
+  :root[data-short] .summaries {
+    @apply p-0.5 gap-0.5;
+    grid-template-columns: 1fr 1fr 0.9fr;
+  }
+  :root[data-short] .summary > b {
+    font-size: 1em;
   }
 }
 </style>

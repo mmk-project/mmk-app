@@ -193,7 +193,8 @@ h3 {
 }
 @container dashboard (width >= 31rem) {
   :root[data-short] .stations {
-    gap: 0.3em 2cqw;
+    @apply grid-cols-3;
+    gap: 0.3em 3.2cqw;
     font-size: 0.6875rem;
   }
 
@@ -206,7 +207,7 @@ h3 {
   }
   :root[data-short] .slots {
     margin-top: 0.2em;
-    gap: 1px;
+    gap: 0.125rem;
   }
 }
 @container dashboard (31rem <= width < 40rem) {

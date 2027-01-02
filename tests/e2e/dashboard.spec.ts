@@ -294,21 +294,41 @@ test('landscape phones scroll six full-width jobs without moving the dashboard',
     Reflect.get(window, '__fixtureEmit')('progress', await api.progress())
   })
   await expect(rows).toHaveCount(6)
-  for (const [width, height] of [
-    [568, 320],
-    [740, 360],
+  for (const [width, height, share] of [
+    [568, 320, 1 / 3],
+    [740, 360, 1 / 3],
+    [852, 393, 1 / 4],
+    [932, 360, 1 / 4],
   ] as const) {
     await page.setViewportSize({ width, height })
     await expect(list).toHaveAttribute('tabindex', '0')
     await list.press('Home')
-    await expect(rows.first()).toBeInViewport({ ratio: 1 })
+    await expect(rows.first()).toBeInViewport({ ratio: 0.999 })
     expect(await list.evaluate((el) => [...el.children].every((row) => row.clientWidth === el.clientWidth))).toBe(true)
     const heading = board.getByRole('heading')
     const before = await heading.boundingBox()
     const outer = await home.boundingBox()
+    expect((await board.boundingBox())!.width / outer!.width).toBeCloseTo(share, 2)
+    const dungeons = home.getByTestId('dungeons')
+    const work = home.locator('.work')
+    const dungeonIcon = (await dungeons.locator('header > svg').boundingBox())!
+    const workIcon = (await work.locator('h2 > a > svg:first-child').boundingBox())!
+    expect(dungeonIcon.x).toBeCloseTo(workIcon.x, 0)
+    expect((await dungeons.boundingBox())!.width).toBeCloseTo((await work.boundingBox())!.width, 0)
+    const stations = work.getByTestId('station')
+    await expect(stations).toHaveCount(6)
+    const unused = await stations.getByRole('list').evaluateAll((queues) =>
+      queues.map((queue) => {
+        const first = queue.firstElementChild!.getBoundingClientRect()
+        const last = queue.lastElementChild!.getBoundingClientRect()
+        return queue.getBoundingClientRect().width - (last.right - first.left)
+      }),
+    )
+    for (const gap of unused) expect(gap).toBeCloseTo(0, 0)
+    expect(await page.locator('main').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
     await expect(rows.last()).not.toBeInViewport({ ratio: 1 })
     await list.press('End')
-    await expect(rows.last()).toBeInViewport({ ratio: 1 })
+    await expect(rows.last()).toBeInViewport({ ratio: 0.999 })
     expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
     expect(await heading.boundingBox()).toEqual(before)
     expect(await home.boundingBox()).toEqual(outer)

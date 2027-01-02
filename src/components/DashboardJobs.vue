@@ -129,13 +129,17 @@ strong {
 @container dashboard (width >= 31rem) {
   :root[data-short] .entries {
     @apply grid-cols-1 min-h-0 overflow-y-auto overscroll-y-contain py-0.5;
-    row-gap: 1em;
+    row-gap: 0.25rem;
   }
   :root[data-short] .npc {
     width: clamp(1.375rem, 4cqw, 2.25rem);
   }
   :root[data-short] li {
     gap: 0.4em;
+    padding-block: 0.1875rem;
+  }
+  :root[data-short] li:not(:last-child) {
+    @apply border-b border-line;
   }
   :root[data-short] .info {
     row-gap: 0.1em;
