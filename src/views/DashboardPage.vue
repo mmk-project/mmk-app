@@ -397,7 +397,7 @@ h2 span {
     grid-template-columns: 50% minmax(0, 1fr) calc(100% / 3);
     grid-template-rows: auto 1fr auto;
   }
-  :root[data-short] .dungeons {
+  :root[data-short] .board > :deep(.dungeons) {
     width: 50cqw;
     justify-self: center;
   }
