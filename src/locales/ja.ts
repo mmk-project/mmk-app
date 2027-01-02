@@ -249,8 +249,10 @@ export default {
   'common.weeklyMissionsUnfinished': 'ウィークリーミッション未完了',
 
   // dashboard
-  'dashboard.slots': '使用枠',
-  'dashboard.idle': '空き',
+  'dashboard.questProgress': 'クエスト進捗',
+  'dashboard.refreshed': '掲示板は更新済み',
+  'dashboard.previous': '前回の記録',
+  'dashboard.refresh': '{time}後に更新',
   'dashboard.ready': '受取可能 {count}',
   'dashboard.noWorkData': '加工データはまだありません',
 
@@ -489,7 +491,6 @@ export default {
   'progress.blackHoles': '黒穴',
   'progress.claimed': '受取済み',
   'progress.dailyChallenges': 'デイリーチャレンジ',
-  'progress.dailyMissions': 'デイリークエスト',
   'progress.reset': 'リセット済み',
   'progress.dayLabel': '本日',
   'progress.weekLabel': '今週',
@@ -506,9 +507,6 @@ export default {
   'progress.resetsIn': '{time}後にリセット',
   'progress.summoningBarrier': '召喚結界',
   'progress.tierN': '{best} 階',
-  'progress.today': '本日 {used}/{max}',
-  'progress.week': '今週 {used}/{max}',
-  'progress.weeklyMissions': 'ウィークリークエスト',
   'progress.weeklyReward': '週間報酬',
 
   // quests

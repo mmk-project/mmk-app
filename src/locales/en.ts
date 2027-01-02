@@ -250,8 +250,10 @@ export default {
   'common.weeklyMissionsUnfinished': 'Weekly missions unfinished',
 
   // dashboard
-  'dashboard.slots': 'Slots used',
-  'dashboard.idle': 'Idle',
+  'dashboard.questProgress': 'Quest progress',
+  'dashboard.refreshed': 'Board refreshed',
+  'dashboard.previous': 'Last recorded',
+  'dashboard.refresh': 'Refresh in {time}',
   'dashboard.ready': '{count} ready',
   'dashboard.noWorkData': 'No processing data yet',
 
@@ -490,7 +492,6 @@ export default {
   'progress.blackHoles': 'Black holes',
   'progress.claimed': 'Claimed',
   'progress.dailyChallenges': 'Daily challenges',
-  'progress.dailyMissions': 'Daily missions',
   'progress.reset': 'Reset',
   'progress.dayLabel': 'Today',
   'progress.weekLabel': 'This week',
@@ -507,9 +508,6 @@ export default {
   'progress.resetsIn': 'resets in {time}',
   'progress.summoningBarrier': 'Summoning barrier',
   'progress.tierN': 'Tier {best}',
-  'progress.today': 'Today {used}/{max}',
-  'progress.week': 'This week {used}/{max}',
-  'progress.weeklyMissions': 'Weekly missions',
   'progress.weeklyReward': 'Weekly reward',
 
   // quests

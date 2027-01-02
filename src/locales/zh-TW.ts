@@ -248,8 +248,10 @@ const zhTW = {
   'common.weeklyMissionsUnfinished': '每週任務未完成',
 
   // dashboard
-  'dashboard.slots': '已用槽位',
-  'dashboard.idle': '空閒',
+  'dashboard.questProgress': '任務進度',
+  'dashboard.refreshed': '看板已刷新',
+  'dashboard.previous': '上次記錄',
+  'dashboard.refresh': '{time} 刷新',
   'dashboard.ready': '可領取 {count}',
   'dashboard.noWorkData': '尚無加工資料',
 
@@ -479,7 +481,6 @@ const zhTW = {
   'progress.blackHoles': '黑色坑洞',
   'progress.claimed': '已領取',
   'progress.dailyChallenges': '每日挑戰',
-  'progress.dailyMissions': '每日任務',
   'progress.dungeons': '副本',
   'progress.huntingGrounds': '狩獵區',
   'progress.member': '會員',
@@ -496,9 +497,6 @@ const zhTW = {
   'progress.dayLabel': '本日',
   'progress.weekLabel': '本週',
   'progress.weeklyChallenges': '每週挑戰',
-  'progress.today': '本日 {used}/{max}',
-  'progress.week': '本週 {used}/{max}',
-  'progress.weeklyMissions': '每週任務',
   'progress.weeklyReward': '每週獎勵',
 
   // quests

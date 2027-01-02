@@ -1,25 +1,32 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { AvatarFallback, AvatarImage, AvatarRoot } from 'reka-ui'
+import { useWindowSize } from '@vueuse/core'
 import ActivityHeader from '@/components/ActivityHeader.vue'
-import ActivityMeter from '@/components/ActivityMeter.vue'
+import ChallengeRing from '@/components/ChallengeRing.vue'
+import DashboardJobs from '@/components/DashboardJobs.vue'
+import DashboardStations from '@/components/DashboardStations.vue'
+import DungeonOverview from '@/components/DungeonOverview.vue'
 import RiftSchedule from '@/components/RiftSchedule.vue'
 import UiIcon from '@/components/UiIcon.vue'
-import { workBoard } from '@/components/widgets'
 import { useActivityPage } from '@/lib/activityPage'
-import { shortStationName } from '@/lib/altering'
+import { facilities, latestAltering } from '@/lib/altering'
 import { countdown } from '@/lib/format'
 import { lang, t } from '@/lib/i18n'
-import { activeGroups, arbeitLog, questLog, type QuestRow } from '@/lib/quests'
-import { dungeonProgress, dungeonRecords, missionProgress } from '@/lib/records'
+import { dungeonRecords, missionProgress } from '@/lib/records'
+import { BREAKPOINTS, effective, useZoom } from '@/lib/zoom'
 import { useAppStore } from '@/stores/app'
 import { useNamesStore } from '@/stores/names'
 import { usePrefsStore } from '@/stores/prefs'
 
-const { store, chars, char, pick, charNow, now } = useActivityPage()
+const { chars, char, pick, charNow, now } = useActivityPage()
 const app = useAppStore()
 const names = useNamesStore()
 const prefs = usePrefsStore()
+const { width, height } = useWindowSize()
+const { percent } = useZoom()
+const phonePortrait = computed(
+  () => width.value <= height.value && effective(width.value, height.value, percent.value).w < BREAKPOINTS.sm,
+)
 const received = computed(() => app.status.received)
 // Missions, general records and the processing queue can arrive independently.
 const people = computed(() =>
@@ -29,136 +36,46 @@ const people = computed(() =>
     updated: Math.max(updated, records?.updated ?? 0, records?.alteringUpdated ?? 0),
   })),
 )
-
-const previewLimit = 6
-type Detail = { title: string; value: string; secondary?: boolean; member?: string; locked?: boolean }
-
-// ProgressNow refreshes periodically. A deadline can pass between two replies.
-function stale(list: { stale: boolean; reset: number }) {
-  return list.stale || (list.reset > 0 && list.reset <= now.value)
-}
-
-function pending(rows: QuestRow[]) {
-  const visible = []
-  for (const row of rows) {
-    if (!row.title || row.expired || (row.deadline && row.deadline <= now.value)) continue
-    visible.push(row)
-    if (visible.length === previewLimit) break
-  }
-  return visible
-}
-
-// Keep names and game text off the countdown tick.
-const missions = computed(() => {
+const challenges = computed(() => {
   const current = charNow.value
   if (!received.value?.missions || !current) return
   return (['daily', 'weekly'] as const).map((key) => {
     const list = current[key]
     const { rows, done } = missionProgress(list, prefs.hideMembershipMissions)
-    const available = rows.filter((row) => names.names.missions[row.key]?.title)
-    // Tall desktops append completed, then locked missions after actionable rows.
-    const details: Detail[] = available
-      .sort((a, b) => Number(a.locked) - Number(b.locked) || Number(a.done) - Number(b.done))
-      .slice(0, 2 * previewLimit)
-      .map((row) => {
-        const entry = names.names.missions[row.key]!
-        const member = row.locked
-          ? t('progress.noMembership', { name: entry.membershipName || t('progress.member') })
-          : row.membership
-            ? t('progress.member')
-            : undefined
-        return {
-          title: entry.title,
-          value:
-            row.done && !row.locked
-              ? t(row.rewarded ? 'quests.completed' : 'altering.ready')
-              : row.count + ' / ' + (row.goal ?? '?'),
-          secondary: row.done || row.locked,
-          member,
-          locked: row.locked,
-        }
-      })
     return {
-      title: t(key === 'daily' ? 'progress.dailyMissions' : 'progress.weeklyMissions'),
+      key,
+      title: t(key === 'daily' ? 'progress.dailyChallenges' : 'progress.weeklyChallenges'),
       count: done,
-      max: rows.length,
+      total: rows.length,
       reset: list.reset,
       stale: list.stale,
-      details,
     }
   })
 })
-const progress = computed(() => {
-  const current = charNow.value
-  if (!missions.value || !current) return
-  const records = dungeonRecords(char.value?.records, names.names, current, now.value)
-  const dungeons = dungeonProgress(records)
-  const details: Detail[] = []
-  if (records?.holes && !stale(current.daily)) {
-    details.push({ title: t('progress.blackHoles'), value: t('progress.today', records.holes.today) })
-  }
-  if (records && !stale(current.weekly)) {
-    const { summon, abyss, raids } = records
-    if (summon) details.push({ title: t('progress.summoningBarrier'), value: t('progress.week', summon) })
-    if (abyss)
-      details.push({ title: t('progress.abyss'), value: t('progress.week', { used: abyss.taken, max: abyss.max }) })
-    for (const raid of raids) {
-      if (details.length >= previewLimit) break
-      if (raid.name)
-        details.push({
-          title: raid.name,
-          value: raid.difficulties.length
-            ? raid.difficulties.map((d) => d.name).join(' / ') || t('quests.completed')
-            : t('progress.notCleared'),
-        })
-    }
-  }
-  return [
-    ...missions.value,
-    {
-      title: t('progress.dungeons'),
-      count: dungeons?.count ?? 0,
-      max: dungeons?.max ?? 0,
-      reset: 0,
-      stale: false,
-      details,
-    },
-  ]
-})
+const records = computed(() =>
+  received.value?.missions ? dungeonRecords(char.value?.records, names.names, charNow.value, now.value) : null,
+)
 const quests = computed(() => {
-  if (!received.value?.quests) return
-  const active = activeGroups(questLog(charNow.value?.quests ?? null))
-  if (!active) return
+  const rows = received.value?.quests && charNow.value?.quests
+  if (!rows) return
   return {
-    accepted: active.find((group) => group.key === 'accepted')?.rows ?? [],
-    open: active.find((group) => group.key === 'open')?.rows.length ?? 0,
+    accepted: rows.filter((row) => row.status === 'accepted').length,
+    open: rows.filter((row) => row.status === 'open').length,
   }
 })
 const jobs = computed(() => received.value?.quests && charNow.value?.arbeit)
-const acceptedJobs = computed(() => {
-  if (!jobs.value || jobs.value.stale) return []
-  return arbeitLog(jobs.value).find((group) => group.key === 'accepted')?.rows ?? []
-})
+const stale = computed(
+  () => !!jobs.value && (jobs.value.stale || (jobs.value.next > 0 && jobs.value.next <= now.value)),
+)
+const allOpen = computed(
+  () => !!jobs.value && jobs.value.rows.length > 0 && jobs.value.rows.every((row) => row.status === 'open'),
+)
 const work = computed(() => {
   if (!received.value?.altering) return
-  const { latest, facilities, board } = workBoard(store.progress, names.names, names.iconsReady, now.value)
+  const latest = latestAltering(chars.value, char.value)
   if (!latest) return
-  return board.all.map(({ facility, done, left, works }, index) => {
-    // Use named works directly. The widget falls back to numeric item IDs.
-    const counts = new Map<string, number>()
-    for (const { name } of works) {
-      if (name) counts.set(name, (counts.get(name) ?? 0) + 1)
-    }
-    const station = facilities[index]!
-    return {
-      ...station,
-      facility,
-      done,
-      left,
-      items: [...counts].slice(0, previewLimit),
-      shortName: shortStationName(station.name, lang.value),
-    }
-  })
+  const { all } = facilities(latest.altering, names.names, now.value)
+  return { rows: all, ready: all.reduce((sum, row) => sum + row.done, 0) }
 })
 </script>
 
@@ -171,291 +88,346 @@ const work = computed(() => {
       :people="people"
       :locale="lang"
       :now="now"
+      :hide-time="phonePortrait"
     />
     <strong v-else>{{ t('nav.dashboard') }}</strong>
   </Teleport>
-  <div class="dashboard mx-auto max-w-360 h-full text-sm tabular-nums short:text-xs" data-testid="dashboard">
-    <RiftSchedule dashboard class="bg-panel px-3 py-2 short:py-1" />
-    <div class="board grid grid-cols-1 border-t border-line-strong bg-panel">
-      <div class="activities min-w-0">
-        <section>
-          <h2>
-            <a href="#/progress" draggable="false">
-              <UiIcon name="tasks" />{{ t('nav.dailyWeekly') }}<UiIcon name="chevron" class="-rotate-90 ml-auto" />
-            </a>
-          </h2>
-          <div v-if="progress">
-            <div v-for="row in progress" :key="row.title" class="summary">
-              <div class="flex items-center flex-wrap gap-x-2">
-                <span class="font-medium text-strong">{{ row.title }}</span>
-                <span v-if="row.reset" class="text-xs text-muted">
-                  {{ t('progress.resetsIn', { time: countdown(row.reset - now) }) }}
-                </span>
-                <strong v-if="row.max" class="ml-auto text-base short:text-sm text-accent"
-                  >{{ row.count }}/{{ row.max }}</strong
-                >
-                <span v-else class="ml-auto text-xs text-muted">{{ t('common.waitingUpdate') }}</span>
-              </div>
-              <ActivityMeter
-                v-if="row.max"
-                class="h-1 mt-0.5 bg-line-strong rounded overflow-hidden"
-                :count="row.count"
-                :max="row.max"
-                :done="row.count === row.max"
-                :aria-label="row.title"
-              />
-              <p v-if="stale(row)" class="mt-1 text-warn text-xs">{{ t('progress.resetPending') }}</p>
-              <ul v-else-if="row.details.length">
-                <li v-for="(item, i) in row.details" :key="i" class="detail" :class="{ secondary: item.secondary }">
-                  <span
-                    v-if="item.member"
-                    role="img"
-                    :title="item.member"
-                    :aria-label="item.member"
-                    class="rounded-sm bg-chest text-on-accent self-center"
-                    :class="{ 'opacity-60': item.locked }"
-                  >
-                    <UiIcon name="member" :size="14" class="stroke-3" />
-                  </span>
-                  <span class="flex-1 min-w-0 wrap-anywhere">{{ item.title }}</span>
-                  <span class="text-muted text-right max-w-1/2 wrap-anywhere">{{ item.value }}</span>
-                </li>
-              </ul>
-            </div>
-          </div>
-          <p v-else class="ui-empty">{{ t(received?.missions ? 'common.noMissionData' : 'common.waitingUpdate') }}</p>
-        </section>
-
-        <section>
-          <h2>
-            <a href="#/quests" draggable="false">
-              <UiIcon name="list" />{{ t('nav.questsAndJobs') }}<UiIcon name="chevron" class="-rotate-90 ml-auto" />
-            </a>
-          </h2>
-          <div v-if="received?.quests">
-            <div v-if="quests" class="summary">
-              <div class="flex items-center gap-x-3 flex-wrap">
-                <span class="mr-auto font-medium text-strong">{{ t('quests.quests') }}</span>
-                <span class="text-chip"
-                  >{{ t('quests.progress') }} <strong>{{ quests.accepted.length }}</strong></span
-                >
-                <span class="text-chip"
-                  >{{ t('quests.notAccepted') }} <strong>{{ quests.open }}</strong></span
-                >
-              </div>
-              <ul v-if="quests.accepted.length">
-                <li v-for="quest in pending(quests.accepted)" :key="quest.instance" class="detail flex-wrap">
-                  <div class="flex-1 min-w-0 wrap-anywhere">
-                    <span>{{ quest.title }}</span>
-                    <span v-if="quest.phase === 'ready'" class="ml-2 text-guaranteed">{{ t('quests.ready') }}</span>
-                    <p v-if="quest.sub" class="extra text-muted text-xs">{{ quest.sub }}</p>
-                  </div>
-                  <span v-if="quest.deadline" class="text-muted">{{
-                    t('quests.timeLeft', { time: countdown(quest.deadline - now) })
-                  }}</span>
-                  <p
-                    v-for="(goal, i) in quest.objectives.slice(0, 2)"
-                    :key="i"
-                    class="objective basis-full text-xs text-muted gap-2"
-                  >
-                    <span class="flex-1 min-w-0 wrap-anywhere">{{ goal.text }}</span>
-                    <span
-                      >{{ goal.count }}<template v-if="goal.goal"> / {{ goal.goal }}</template></span
-                    >
-                  </p>
-                </li>
-              </ul>
-            </div>
-            <p v-else class="ui-empty">{{ t('common.noMissionData') }}</p>
-            <div v-if="jobs" class="summary">
-              <div class="flex items-center gap-x-2 flex-wrap">
-                <span class="font-medium text-strong">{{ t('quests.partTimeJobs') }}</span>
-                <span v-if="jobs.next" class="text-xs text-muted">
-                  {{ t('quests.renewsIn', { time: countdown(jobs.next - now) }) }}
-                </span>
-                <span class="ml-auto text-chip">
-                  {{ t('quests.completed') }} <strong>{{ jobs.done }}/{{ jobs.rows.length }}</strong>
-                </span>
-              </div>
-              <p v-if="jobs.stale || (jobs.next && jobs.next <= now)" class="text-warn text-xs">
-                {{ t('quests.boardRenewed') }}
-              </p>
-              <ul v-else-if="acceptedJobs.length">
-                <li v-for="job in pending(acceptedJobs)" :key="job.quest" class="detail">
-                  <div class="flex-1 min-w-0 wrap-anywhere">
-                    <span>{{ job.title }}</span>
-                    <p v-if="job.sub" class="extra text-muted text-xs">{{ job.sub }}</p>
-                  </div>
-                  <span v-if="job.deadline" class="text-muted">{{
-                    t('quests.timeLeft', { time: countdown(job.deadline - now) })
-                  }}</span>
-                </li>
-              </ul>
-            </div>
-            <p v-else class="ui-empty">{{ t('quests.noJobData') }}</p>
-          </div>
-          <p v-else class="ui-empty">{{ t('common.waitingUpdate') }}</p>
-        </section>
-      </div>
-      <section class="processing">
+  <div class="home h-full tabular-nums" data-testid="dashboard">
+    <div class="board grid grid-cols-1 bg-panel wrap-anywhere" :class="{ previous: stale }">
+      <RiftSchedule dashboard class="rift-area" />
+      <section class="summaries grid items-center">
+        <template v-if="challenges">
+          <a
+            v-for="row in challenges"
+            :key="row.key"
+            class="summary"
+            href="#/progress"
+            :aria-label="row.title"
+            draggable="false"
+          >
+            <ChallengeRing
+              v-if="row.total"
+              :count="row.count"
+              :goal="row.total"
+              :label="row.title"
+              :class="{ complete: row.count === row.total }"
+            />
+            <b>{{ row.title }}</b>
+            <small v-if="!row.total">{{ t('common.waitingUpdate') }}</small>
+            <small v-else-if="row.stale || (row.reset && row.reset <= now)" :title="t('progress.resetPending')">{{
+              t('progress.reset')
+            }}</small>
+            <small v-else-if="row.reset">{{ t('progress.resetsIn', { time: countdown(row.reset - now) }) }}</small>
+          </a>
+        </template>
+        <p v-else class="col-span-2 text-muted">
+          {{ t(received?.missions ? 'common.noMissionData' : 'common.waitingUpdate') }}
+        </p>
+        <a class="summary" href="#/quests" :aria-label="t('dashboard.questProgress')" draggable="false">
+          <span class="quest-icon grid place-items-center rounded-full text-accent">
+            <UiIcon name="scroll" class="size-50%!" />
+          </span>
+          <b>{{ t('dashboard.questProgress') }}</b>
+          <small v-if="quests" class="flex flex-wrap gap-x-1">
+            <span
+              >{{ t('quests.progress') }} <b class="text-accent">{{ quests.accepted }}</b></span
+            >
+            <span
+              >{{ t('quests.notAccepted') }} <b class="text-accent">{{ quests.open }}</b></span
+            >
+          </small>
+          <small v-else>{{ t(received?.quests ? 'common.noMissionData' : 'common.waitingUpdate') }}</small>
+        </a>
+      </section>
+      <DungeonOverview :records="records" dashboard>
+        <a
+          href="#/progress"
+          class="to-progress ml-auto ui-focus hover:text-accent text-muted"
+          :aria-label="t('nav.dailyWeekly')"
+          draggable="false"
+        >
+          <UiIcon name="arrowRight" class="size-[1.15em]!" />
+        </a>
+      </DungeonOverview>
+      <section class="work panel border-t border-line-strong">
         <h2>
           <a href="#/altering" :aria-label="t('common.processing')" draggable="false">
             <UiIcon name="hammer" />{{ t('common.processing') }}
-            <span class="text-xs font-normal text-muted">{{ t('common.accountWide') }}</span>
-            <UiIcon name="chevron" class="-rotate-90 ml-auto" />
+            <small v-if="work?.ready" class="inline-flex items-center gap-1 text-guaranteed! ml-auto">
+              <UiIcon name="box" class="size-[1.1em]!" />{{ t('dashboard.ready', { count: work.ready }) }}
+            </small>
+            <UiIcon name="arrowRight" :class="{ 'ml-auto': !work?.ready }" />
           </a>
         </h2>
-        <div v-if="work">
-          <div v-for="row in work" :key="row.facility" data-testid="station" class="station summary">
-            <div class="flex items-center gap-2">
-              <AvatarRoot class="grid place-items-center size-5 shrink-0 text-muted" aria-hidden="true">
-                <AvatarImage v-if="row.image" :src="row.image" alt="" class="size-full object-contain" />
-                <AvatarFallback as-child><UiIcon name="pickaxe" /></AvatarFallback>
-              </AvatarRoot>
-              <span class="station-name flex-1 min-w-0 wrap-anywhere font-medium text-strong" :title="row.name">
-                <template v-if="row.shortName">
-                  <span class="full">{{ row.name }}</span>
-                  <span class="short">{{ row.shortName }}</span>
-                </template>
-                <template v-else>{{ row.name }}</template>
-              </span>
-              <span v-if="row.capacity != null || row.works.length" class="text-muted text-xs">
-                {{ t('dashboard.slots') }}
-                <span class="text-chip"
-                  >{{ row.works.length }}/{{ row.capacity == null ? '?' : row.displaySlots }}</span
-                >
-              </span>
-              <div class="end flex flex-wrap gap-x-2 items-center justify-end text-right">
-                <strong v-if="row.done" class="block text-guaranteed">{{
-                  t('dashboard.ready', { count: row.done })
-                }}</strong>
-                <span v-if="row.left" class="text-accent whitespace-nowrap">{{ countdown(row.left) }}</span>
-                <span v-else-if="!row.done" class="text-muted">{{
-                  t(row.capacity == null ? 'altering.unknownSlots' : 'dashboard.idle')
-                }}</span>
-              </div>
-            </div>
-            <ul v-if="row.items.length" class="pl-7">
-              <li v-for="[name, count] in row.items" :key="name" class="detail">
-                <span class="flex-1 min-w-0 wrap-anywhere">{{ name }}</span>
-                <span class="text-muted">× {{ count }}</span>
-              </li>
-            </ul>
-          </div>
-        </div>
+        <DashboardStations v-if="work" :rows="work.rows" :class="{ compact: stale }" />
         <p v-else class="ui-empty">{{ t(received?.altering ? 'dashboard.noWorkData' : 'common.waitingUpdate') }}</p>
+      </section>
+      <section class="jobs panel border-line-strong" data-testid="jobs">
+        <h2>
+          <a href="#/quests" :aria-label="t('nav.questsAndJobs')" draggable="false">
+            <UiIcon name="shop" />{{ t('quests.partTimeJobs') }}
+            <template v-if="jobs">
+              <small v-if="stale" class="ml-auto text-warn!" :title="t('quests.boardRenewed')">{{
+                t('dashboard.refreshed')
+              }}</small>
+              <template v-else>
+                <span
+                  ><b class="text-accent">{{ jobs.done }}</b
+                  >/{{ jobs.rows.length }}</span
+                >
+                <small v-if="allOpen">{{ t('quests.notAccepted') }}</small>
+                <small v-if="jobs.next" class="ml-auto">{{
+                  t('dashboard.refresh', { time: countdown(jobs.next - now) })
+                }}</small>
+              </template>
+            </template>
+            <UiIcon v-if="!stale" name="arrowRight" :class="{ 'ml-auto': !jobs || !jobs.next }" />
+          </a>
+        </h2>
+        <template v-if="jobs">
+          <small v-if="stale">{{ t('dashboard.previous') }}</small>
+          <DashboardJobs :rows="jobs.rows" :now="now" :stale="stale" :all-open="allOpen" />
+        </template>
+        <p v-else class="ui-empty">{{ t(received?.quests ? 'quests.noJobData' : 'common.waitingUpdate') }}</p>
       </section>
     </div>
   </div>
 </template>
 
 <style scoped>
-.dashboard {
+.home {
   container: dashboard / size;
 }
-.board section {
-  @apply min-w-0;
+@media (orientation: portrait) {
+  :global(.iphone-app .frame-insets:has(.home)) {
+    padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  }
 }
-h2 > a {
-  @apply flex gap-2 items-center px-3 py-1 ctl-row text-strong font-semibold bg-raised hover:bg-hover ui-focus short:(ctl-row-compact text-sm);
+.board {
+  --activity-pad: clamp(0.625rem, 2cqw, 2.25rem);
+  --rift-height: clamp(5rem, 15cqh, 11.25rem);
+  --ring-size: clamp(2.85rem, 5.5cqw, 6rem);
+  --gap: clamp(0.65rem, 1.7cqh, 1.75rem);
+  font-size: clamp(0.8125rem, min(1.2cqw, 2.12cqh), 1.375rem);
+  line-height: 1.25;
+  min-height: 100%;
+  grid-template-areas: 'rift' 'summary' 'dungeons' 'work' 'jobs';
+  grid-template-rows: auto auto auto auto 1fr;
 }
-h2 svg:first-child {
-  @apply text-accent;
+.rift-area {
+  grid-area: rift;
 }
-h2 svg:last-child {
-  @apply text-muted;
+.summaries {
+  grid-area: summary;
+  padding: var(--gap) var(--activity-pad);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr) minmax(0, 1fr);
+  column-gap: 0.65em;
 }
 .summary {
-  @apply px-3 py-1.5 border-b border-line last:border-b-0 short:(px-2 py-1);
+  @apply ui-focus grid items-center min-w-0 hover:text-accent;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 0.85em;
+  row-gap: 0.35em;
 }
-.detail {
-  @apply hidden gap-x-2 items-baseline pt-1 text-3.25 text-chip;
+.summary > :first-child:not(b) {
+  @apply row-span-2;
 }
-.objective,
-.extra {
-  @apply hidden;
+.summary > b {
+  font-size: 1.08em;
 }
-.station-name {
-  container: station / inline-size;
+.summary > b:first-child,
+.summary > b:first-child + small {
+  grid-column: 1/-1;
 }
-.station-name .short {
-  @apply hidden;
+.complete {
+  --ring-color: var(--colors-guaranteed);
 }
-@container station (width < 9.5rem) {
-  .station-name .full {
-    @apply hidden;
+.quest-icon {
+  width: var(--ring-size);
+  aspect-ratio: 1;
+  background: color-mix(in srgb, var(--colors-accent) 9%, transparent);
+}
+.to-progress::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.work {
+  grid-area: work;
+}
+.jobs {
+  grid-area: jobs;
+  border-top-width: 1px;
+  background: color-mix(in srgb, var(--colors-raised) 28%, var(--colors-panel));
+}
+.panel {
+  @apply flex flex-col min-w-0;
+  padding: var(--gap) var(--activity-pad);
+  row-gap: var(--gap);
+}
+.work {
+  justify-content: center;
+}
+h2 > a {
+  @apply flex items-center flex-wrap ui-focus text-strong font-bold hover:text-accent;
+  column-gap: 0.55em;
+  font-size: 1.16em;
+}
+h2 a > svg:first-child {
+  @apply text-accent size-[1.1em]!;
+}
+h2 a > svg:last-child {
+  @apply text-muted size-[1.1em]!;
+}
+small {
+  @apply text-chip font-normal;
+  font-size: max(0.625rem, 0.85em);
+}
+h2 small {
+  font-size: max(0.625rem, 0.73em);
+}
+h2 span {
+  font-size: max(0.625rem, 0.87em);
+}
+@container dashboard (width < 45rem) {
+  .board {
+    --gap: 1rem;
+    --rift-height: 5rem;
+    font-size: 0.8125rem;
   }
-  .station-name .short {
-    @apply inline;
+}
+@container dashboard (width < 31rem) {
+  .summaries {
+    gap: 0.25em;
   }
-}
-.end {
-  @apply w-20 text-3.25 leading-tight shrink-0;
-}
-[data-theme='warm'] .station img {
-  filter: brightness(0.26) sepia(0.36);
-}
-@container dashboard (width < 38rem) {
   .summary {
-    @apply py-1;
+    @apply flex flex-col text-center self-start gap-1;
+  }
+  .summary b {
+    font-size: 1em;
+  }
+  .summary small {
+    @apply justify-center;
   }
 }
-@container dashboard (width >= 38rem) {
+@container dashboard (width < 22rem) {
   .board {
-    grid-template-columns: 1fr 1.1fr;
-  }
-  .processing {
-    @apply border-l border-line-strong;
+    font-size: 0.75rem;
   }
 }
-@container dashboard (width >= 64rem) {
+@container dashboard ((width >= 45rem) and (height < 47rem)) or (width >= 62rem) {
   .board {
-    grid-template-columns: 1fr 1fr 1.12fr;
+    grid-template-areas: 'rift jobs' 'summary jobs' 'dungeons jobs' 'work work';
+    grid-template-columns: minmax(0, 1fr) clamp(15rem, 29%, 26.25rem);
+    grid-template-rows: auto auto 1fr auto;
   }
-  .activities {
-    display: contents;
-  }
-  .activities > section + section {
-    @apply border-l border-line-strong;
-  }
-}
-@container dashboard (width >= 48rem) {
-  .end {
-    @apply w-36 text-sm;
+  .jobs {
+    border-width: 0 0 0 1px;
   }
 }
-/* Keep summaries first on phones. Larger boards expose more rows in place. */
-@container dashboard (height >= 46rem) or ((width >= 38rem) and (height >= 30rem)) {
-  .detail:first-child {
-    @apply flex;
+@container dashboard (width >= 45rem) {
+  .board.previous {
+    grid-template-columns: minmax(0, 1fr) clamp(15rem, 29%, 26.25rem);
+    grid-template-rows: auto auto 1fr auto;
+    grid-template-areas: 'rift rift' 'summary summary' 'dungeons dungeons' 'work jobs';
+  }
+  .previous .jobs {
+    border-width: 1px 0 0 1px;
   }
 }
-@container dashboard (width >= 38rem) and (height >= 35rem) {
-  .detail:nth-child(-n + 2) {
-    @apply flex;
+@container dashboard (45rem <= width < 62rem) and (height < 47rem) {
+  .board {
+    --activity-pad: 0.75rem;
+    --gap: 0.65rem;
+  }
+  .summary {
+    column-gap: 0.4em;
+  }
+  h2 > a {
+    column-gap: 0.4em;
+    font-size: 1.08em;
+  }
+  .summary small {
+    font-size: 0.625rem;
   }
 }
-@container dashboard (width >= 38rem) and (height >= 41rem) {
-  .detail:nth-child(-n + 3) {
-    @apply flex;
+@container dashboard (width >= 31rem) and (height >= 28rem) {
+  .summary > b {
+    align-self: end;
   }
-  .extra {
-    @apply block;
-  }
-}
-@container dashboard ((width >= 38rem) and (height >= 52rem)) or ((width >= 64rem) and (height >= 41rem)) {
-  .detail:nth-child(-n + 6) {
-    @apply flex;
+  .summary small {
+    align-self: start;
   }
 }
-.detail.secondary {
-  @apply hidden text-muted;
+@container dashboard (width >= 99rem) {
+  .rift-area {
+    --rift-font: clamp(1.125rem, 2.4cqw, 1.625rem);
+    --activity-pad: clamp(1.5rem, 3.8cqw, 2.25rem);
+  }
+  .board,
+  .board.previous {
+    grid-template-areas: 'rift summary' 'dungeons dungeons' 'work jobs';
+    grid-template-columns: minmax(0, 0.96fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr 1fr;
+    --rift-height: min(18cqh, 15rem);
+  }
+  .board.previous {
+    grid-template-columns: minmax(0, 0.98fr) minmax(0, 0.32fr) minmax(0, 0.7fr);
+    grid-template-areas: 'rift summary summary' 'dungeons dungeons dungeons' 'work work jobs';
+    grid-template-rows: auto 1fr auto;
+  }
+  .jobs {
+    border-top-width: 1px;
+  }
 }
-@container dashboard (width >= 64rem) and (height >= 56rem) {
-  .detail,
-  .detail.secondary,
-  .objective {
-    @apply flex;
+@container dashboard (width >= 31rem) {
+  :root[data-short] .board {
+    --gap: 0.35em;
+    --activity-pad: 1.5cqw;
+    --ring-size: clamp(1.75rem, 8.8cqh, 2.25rem);
+    font-size: 0.6875rem;
+    line-height: 1.15;
+    grid-template-areas: 'rift summary' 'dungeons jobs' 'work jobs';
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+  }
+  :root[data-short] .jobs {
+    border-width: 1px 0 0 1px;
+  }
+  :root[data-short] .summaries {
+    padding-block: 0.18em;
+    gap: 0.32em;
+  }
+  :root[data-short] .summary {
+    gap: 0.05em 0.2em;
+    justify-content: center;
+    grid-template-columns: auto auto;
+  }
+  :root[data-short] .summary > :first-child {
+    grid-row: auto;
+  }
+  :root[data-short] .summary small {
+    grid-column: 1/-1;
+    text-align: center;
+    justify-content: center;
+  }
+  :root[data-short] .quest-icon {
+    width: 1.7em;
+  }
+  :root[data-short] h2 > a {
+    font-size: 1.1em;
+  }
+}
+@container dashboard (31rem <= width < 40rem) {
+  :root[data-short] .board {
+    --activity-pad: 0.35rem;
+    font-size: 0.625rem;
+  }
+  :root[data-short] .summary {
+    font-size: 0.625rem;
+  }
+  :root[data-short] .summary small {
+    column-gap: 0.2em;
   }
 }
 </style>

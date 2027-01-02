@@ -193,7 +193,7 @@ const status = computed(() => {
   @apply h-full leading-tight;
   padding: 0.6em var(--activity-pad, clamp(0.625rem, 2cqw, 2rem));
   min-height: var(--rift-height, clamp(5rem, 8.5cqw, 9rem));
-  font-size: clamp(0.875rem, 1.4cqw, 1.625rem);
+  font-size: var(--rift-font, clamp(0.875rem, 1.4cqw, 1.625rem));
   text-shadow: 0 1px 0.4em var(--colors-panel);
 }
 .details {

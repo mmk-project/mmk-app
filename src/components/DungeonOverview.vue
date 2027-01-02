@@ -9,7 +9,7 @@ import { useNamesStore } from '@/stores/names'
 import ActivityMeter from './ActivityMeter.vue'
 import UiIcon from './UiIcon.vue'
 
-const props = defineProps<{ records: ReturnType<typeof dungeonRecords> }>()
+const props = defineProps<{ records: ReturnType<typeof dungeonRecords>; dashboard?: boolean }>()
 const names = useNamesStore()
 const summary = computed(() => dungeonProgress(props.records))
 const fields = computed(() => {
@@ -61,7 +61,7 @@ const [DefineResult, Result] = createReusableTemplate<{ levels: { name: string; 
       </span>
     </div>
   </DefineResult>
-  <section data-testid="dungeons" class="dungeons min-w-0 grid tabular-nums">
+  <section data-testid="dungeons" class="dungeons min-w-0 grid tabular-nums" :class="{ dashboard }">
     <div class="content min-w-0 grid" :class="{ 'with-rift': $slots.rift }">
       <slot name="rift" />
       <header class="flex items-center flex-wrap gap-x-2">
@@ -510,6 +510,127 @@ ul {
   }
   :root[data-short] .art:not(.field) {
     height: 2em;
+  }
+}
+.dashboard {
+  @apply border-t border-line-strong;
+  grid-area: dungeons;
+}
+.dashboard header {
+  position: relative;
+}
+@container dungeons (48rem <= width < 75rem) {
+  .dashboard .raid {
+    width: clamp(3.75rem, 7.7cqw, 5.5rem);
+    height: clamp(3.25rem, 7cqw, 4rem);
+  }
+  .dashboard .depths .boss {
+    min-height: clamp(2.8rem, 5cqw, 3.75rem);
+  }
+}
+/* The dashboard shares a row with jobs, so its side column can be narrower
+   than the corresponding full-width dungeon view. */
+@container dungeons (30rem <= width < 48rem) {
+  .dashboard .groups {
+    @apply grid-flow-col grid-cols-none;
+    padding-block: 0.25em 0.8em;
+  }
+  .dashboard .kind {
+    @apply grid-cols-1;
+    grid-template-rows: auto 1fr;
+  }
+  .dashboard ul {
+    @apply grid-cols-1;
+    gap: 0.3em;
+  }
+  .dashboard .reward {
+    @apply ml-auto w-auto;
+  }
+  .dashboard .hunt {
+    display: flex;
+    gap: 0.4em;
+  }
+  .dashboard .hunt .field {
+    @apply relative size-[1.4em];
+  }
+  .dashboard .counter {
+    gap: 0.2em 0.25em;
+  }
+  .dashboard .counter b {
+    width: auto;
+    text-indent: 0;
+  }
+  .dashboard .counter span {
+    margin-left: auto;
+  }
+  .dashboard .depths .boss {
+    @apply flex-row self-center;
+    min-height: 3.2em;
+  }
+  .dashboard .depths .caption {
+    @apply items-start text-left gap-0;
+    margin-right: 55%;
+    padding-left: 0.35em;
+  }
+  .dashboard .abyss {
+    @apply absolute size-full;
+    mask-image: linear-gradient(to right, #0003 12%, #000 68%);
+  }
+  .dashboard .abyss img {
+    width: 100%;
+  }
+}
+@container dungeons (width < 31rem) {
+  :root[data-short] .dashboard .content {
+    font-size: 0.6875rem;
+    line-height: 1.09;
+  }
+  :root[data-short] .dashboard header {
+    min-height: 2em;
+    font-size: 1.1em;
+  }
+  :root[data-short] .dashboard .groups {
+    gap: 0.35em;
+    padding-block: 0.15em 0.4em;
+  }
+  :root[data-short] .dashboard .kind {
+    grid-template-columns: 20% minmax(0, 1fr);
+    gap: 0.25em;
+  }
+  :root[data-short] .dashboard ul {
+    gap: 0.35em;
+  }
+  :root[data-short] .dashboard .raid {
+    width: 2.6em;
+    height: 2.6em;
+  }
+  :root[data-short] .dashboard .caption {
+    gap: 0.12em;
+  }
+  :root[data-short] .dashboard .counter {
+    row-gap: 0.15em;
+  }
+  :root[data-short] .dashboard .abyss {
+    width: 75%;
+    aspect-ratio: 2.3;
+  }
+}
+@container dungeons (width < 20rem) {
+  :root[data-short] .dashboard .content {
+    font-size: 0.625rem;
+  }
+  :root[data-short] .dashboard .groups {
+    gap: 0.23em;
+  }
+  :root[data-short] .dashboard .kind {
+    grid-template-columns: 21% minmax(0, 1fr);
+  }
+  :root[data-short] .dashboard .counter b {
+    text-indent: 1.15em;
+  }
+  :root[data-short] .dashboard .raid {
+    width: 2.35em;
+    height: 2.35em;
   }
 }
 </style>
