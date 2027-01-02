@@ -7,7 +7,7 @@ import { useNotifyStore } from '@/stores/notify'
 import type { RiftWindow } from '@/types'
 import UiIcon from './UiIcon.vue'
 
-defineProps<{ compact?: boolean }>()
+defineProps<{ compact?: boolean; dashboard?: boolean }>()
 const notify = useNotifyStore()
 const now = useDisplayTime()
 const schedule = computed(() => notify.riftAt(now.value))
@@ -49,7 +49,7 @@ const status = computed(() => {
 
 <template>
   <section data-testid="rift" :aria-label="t('rift.title')" class="rift min-w-0 tabular-nums">
-    <div class="schedule" :class="{ compact }">
+    <div class="schedule" :class="{ compact, dashboard }">
       <div class="title flex items-center gap-x-2 gap-y-0.5 flex-wrap">
         <strong class="flex items-center gap-1.5 text-hit-target">
           <UiIcon v-if="!compact" name="ongoing" :size="20" />{{ t('rift.title') }}
@@ -95,20 +95,24 @@ const status = computed(() => {
 .window {
   @apply justify-between;
 }
-.compact {
+.compact,
+.dashboard {
   @apply gap-y-0.5;
 }
 .compact :is(.title, .zone, .state, .state strong, .window, .window > :first-child) {
   @apply text-xs;
 }
 @container rift (width < 32rem) {
-  .compact {
+  .compact,
+  .dashboard {
     @apply flex flex-wrap gap-x-2;
   }
-  .compact .state {
+  .compact .state,
+  .dashboard .state {
     @apply ml-auto;
   }
-  .compact .window {
+  .compact .window,
+  .dashboard .window {
     @apply basis-full;
   }
 }
@@ -137,6 +141,34 @@ const status = computed(() => {
   }
   .window > :last-child {
     @apply text-base font-semibold;
+  }
+}
+.dashboard .state strong {
+  @apply text-base;
+}
+@container rift (width < 32rem) {
+  .dashboard {
+    @apply items-center;
+  }
+  .dashboard .title {
+    @apply text-sm;
+  }
+  .dashboard .window {
+    @apply text-3.25;
+  }
+}
+@container rift (width >= 52rem) {
+  .dashboard > * {
+    @apply flex-row items-center gap-x-2;
+  }
+  .dashboard .window > :last-child {
+    @apply text-sm;
+  }
+  .schedule.dashboard {
+    grid-template-columns: auto 1fr 1fr auto;
+  }
+  .dashboard .window {
+    @apply justify-center;
   }
 }
 </style>

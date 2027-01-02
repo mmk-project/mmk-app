@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import AutoFitText from './AutoFitText.vue'
 import UiIcon from './UiIcon.vue'
+import { shortStationName } from '@/lib/altering'
 import { countdown } from '@/lib/format'
 import { computed } from 'vue'
 import { AvatarRoot, AvatarImage, AvatarFallback } from 'reka-ui'
@@ -20,12 +21,6 @@ const desktopGrid = computed(() => {
 })
 const waiting = computed(() => !max.value && props.facilities.every((f) => f.capacity === undefined))
 
-function shortStationName(name: string) {
-  if (props.config || props.locale === 'zh-TW') return ''
-  const short = name.replace(props.locale === 'en' ? /\s+processing$/i : /\s*加工$/, '')
-  return short === name ? '' : short
-}
-
 const groups = computed(() => {
   const rows = props.facilities.map((f) => {
     const slots = Array.from({ length: f.displaySlots }, (_, i) => ({
@@ -34,7 +29,7 @@ const groups = computed(() => {
     }))
     return {
       facility: f,
-      shortName: shortStationName(f.name),
+      shortName: props.config ? '' : shortStationName(f.name, props.locale),
       slots,
       left: Math.max(0, ...f.works.map((w) => w.end - props.elapsed)),
     }
