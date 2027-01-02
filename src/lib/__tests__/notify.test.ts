@@ -250,6 +250,49 @@ describe('notify', () => {
     },
   )
 
+  it.each(['tw', 'jp'] as const)('resets %s read state on a shared reset but not a filtered list', async (region) => {
+    const other = region === 'tw' ? 'jp' : 'tw'
+    vi.stubGlobal('window', new EventTarget())
+    const setItem = vi.fn()
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem })
+    try {
+      const { createPinia } = await import('pinia')
+      const { nextTick } = await import('vue')
+      const { api } = await import('@/lib/backend')
+      const { useNotifyStore } = await import('@/stores/notify')
+      const notices = vi.spyOn(api, 'notifications')
+      const store = useNotifyStore(createPinia())
+      const at = Date.now() / 1000
+      const rift = n(2, { at, kind: 'abyss' })
+      const load = async (host: string, items: Notification[], historyReset?: boolean) => {
+        setGameRegion(host)
+        notices.mockResolvedValueOnce({
+          items,
+          upcoming: [],
+          historyReset,
+          rift: { seq: 1, region: host, schedule: null },
+        })
+        await store.load()
+        await nextTick()
+      }
+      await load(region, [rift])
+      store.markRead()
+      await load(other, [])
+      await load(region, [rift])
+      expect(store.unread).toBe(0)
+      await load(other, [], true)
+      setItem.mockClear()
+      await load(other, [], true)
+      expect(setItem.mock.calls.filter(([key]) => key.startsWith('mmk.notify.'))).toHaveLength(0)
+      await load(region, [n(1, { at, kind: 'abyss' })])
+      expect(store.unread).toBe(1)
+      store.$dispose()
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('expires history and the badge at 24 hours without removing scheduled notices', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(1000 * 1000)

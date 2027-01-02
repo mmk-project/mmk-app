@@ -138,7 +138,13 @@ export const useNotifyStore = defineStore('notify', () => {
       const visible = (n: Notification) => n.kind !== 'abyss' || sameRegion(l.rift)
       items.value = l.items.filter((n) => n.at > asOf.value - DAY && visible(n))
       upcoming.value = l.upcoming.filter(visible)
-      updateSeen(Math.min, sameRegion(l.rift) ? activeRegion.value : null)
+      // A filtered list can be empty. Only the host knows whether the shared ID sequence restarted.
+      if (l.historyReset && !l.items.length) {
+        if (lastRift('tw') || lastRift('jp')) riftSeen.value = { tw: 0, jp: 0 }
+        seen.value = 0
+      } else {
+        updateSeen(Math.min, sameRegion(l.rift) ? activeRegion.value : null)
+      }
     } catch (e) {
       // Asked again on the next reconnect.
       if (current === request && connection === epoch && before === sequence) sample.value = null

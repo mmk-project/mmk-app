@@ -1295,7 +1295,15 @@ export type RiftSample = { seq: number; region?: string; schedule: RiftSchedule 
 /**
  * The notices sent, newest first, and those to come, soonest first.
  */
-export type NotifyList = { items: Array<Notification>; upcoming: Array<Notification>; rift?: RiftSample }
+export type NotifyList = {
+  items: Array<Notification>
+  upcoming: Array<Notification>
+  /**
+   * True only if the shared store has issued no notice IDs, regardless of region.
+   */
+  historyReset?: boolean
+  rift?: RiftSample
+}
 
 /**
  * What a device does with notices: its own, never the host's (`notify_device`).

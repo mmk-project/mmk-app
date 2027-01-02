@@ -809,6 +809,10 @@ pub struct Notification {
 pub struct NotifyList {
     pub items: Vec<Notification>,
     pub upcoming: Vec<Notification>,
+    /// True only if the shared store has issued no notice IDs, regardless of region.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub history_reset: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub rift: Option<crate::abyss::RiftSample>,
@@ -1439,6 +1443,7 @@ impl Store {
         NotifyList {
             items,
             upcoming,
+            history_reset: (self.next_id == 0 && self.log.is_empty()).then_some(true),
             rift: None,
         }
     }
@@ -2813,6 +2818,28 @@ mod tests {
                 left: 1,
                 reset: until,
             },
+        }
+    }
+
+    #[test]
+    fn abyss_filtered_or_expired_history_is_not_a_shared_store_reset() {
+        for (region, other) in [(Region::Tw, Region::Jp), (Region::Jp, Region::Tw)] {
+            let mut store = Store::default();
+            let list = |s: &Store, at| {
+                serde_json::to_value(s.list(Some(other), &[], at, Language::ZhTw)).unwrap()
+            };
+            assert_eq!(list(&store, NOW)["historyReset"], true);
+            let mut p = planned("rift", NOW, NOW + 60.);
+            p.subject = Subject::Abyss {
+                region,
+                stage: crate::abyss::Stage::Hint,
+            };
+            store.due(&[p], &NotifyConfig::default(), NOW, false);
+            assert_eq!(store.next_id, 1);
+            assert_eq!(list(&store, NOW)["items"], serde_json::json!([]));
+            assert!(list(&store, NOW).get("historyReset").is_none());
+            store.log.clear();
+            assert!(list(&store, NOW + DAY).get("historyReset").is_none());
         }
     }
 
