@@ -1,7 +1,7 @@
 // The altering (加工) facilities' queues at a moment: how far each work is and how long it has left, and how long each
 // facility has left in all. Works are made one after another, each starting when the one before it ends; one done stays
 // in the queue (to be taken) until the game is told otherwise.
-import { N, t, type Key } from '@/lib/i18n'
+import { N, t, type Key, type Lang } from '@/lib/i18n'
 import type { AlterStation, AlterStationState, GameNames } from '@/types'
 
 type BoardSource = {
@@ -39,6 +39,12 @@ export const FACILITY_NAME: Record<AlterStation, Key> = {
 /** A facility's name as the game shows it, else ours. */
 export const facilityName = (names: Pick<GameNames, 'alteringFacilities'>, f: AlterStation) =>
   names.alteringFacilities?.[f] || t(FACILITY_NAME[f])
+
+export function shortStationName(name: string, locale: Lang) {
+  if (locale === 'zh-TW') return ''
+  const short = name.replace(locale === 'en' ? /\s+processing$/i : /\s*加工$/, '')
+  return short === name ? '' : short
+}
 
 /** The file name of a facility's icon where the game data names one ('': none). */
 export const facilityIconName = (names: Pick<GameNames, 'alteringFacilityIcons'>, f: AlterStation) =>
