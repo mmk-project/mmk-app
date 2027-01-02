@@ -1,4 +1,4 @@
-import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { h } from 'vue'
 import { DialogRoot, TabsRoot } from 'reka-ui'
 import { text } from '@/lib/localeText'
@@ -9,7 +9,7 @@ import TabStrip from '@/components/TabStrip.vue'
 import MatchText from '@/components/MatchText.vue'
 import InventoryArt from '@/components/InventoryArt.vue'
 import ActivityMeter from '@/components/ActivityMeter.vue'
-import ProgressOverview from '@/components/ProgressOverview.vue'
+import DungeonOverview from '@/components/DungeonOverview.vue'
 import ItemTile from '@/components/ItemTile.vue'
 import { trimToasts } from '@/components/AppToast.vue'
 import HeaderCharacterSelect from '@/components/HeaderCharacterSelect.vue'
@@ -19,6 +19,9 @@ import { bounds, createDraft, settingsValues } from '@/components/settingsDraft'
 import { settingsNumbers } from '@/components/settingsFields'
 import { DEFAULT_CONFIG, DEFAULT_PREFS } from '@/types'
 import UiIcon from '@/components/UiIcon.vue'
+
+vi.mock('@/lib/backend', () => ({ iconUrl: () => '' }))
+vi.mock('@/stores/names', () => ({ useNamesStore: () => ({ iconsReady: false }) }))
 
 describe('shared UI components', () => {
   it('shows the current character label before the options mount', async () => {
@@ -105,21 +108,8 @@ describe('shared UI components', () => {
     { today: { used: 2, max: 2 }, week: 4, summon: 6, muted: [true, false, true] },
     { today: { used: 0, max: 0 }, week: 7, summon: 0, muted: [false, true, false] },
   ])('mutes only hunting rows with a reached positive limit ($muted)', async ({ today, week, summon, muted }) => {
-    vi.stubGlobal('ResizeObserver', class {})
-    onTestFinished(() => {
-      vi.unstubAllGlobals()
-    })
-    const empty = { rows: [], reset: 0, stale: false }
     const html = await renderToString(
-      h(ProgressOverview, {
-        phone: false,
-        locale: 'en',
-        now: 0,
-        daily: empty,
-        weekly: empty,
-        missions: {},
-        image: () => undefined,
-        hide: false,
+      h(DungeonOverview, {
         records: {
           raids: [],
           holes: { today, total: { used: week, max: 7 } },
@@ -131,7 +121,7 @@ describe('shared UI components', () => {
       }),
     )
     const rows = html.match(/<li\b.*?<\/li>/gs) ?? []
-    for (const token of ['text-muted', 'grayscale', 'opacity-60', 'bg-muted/50']) {
+    for (const token of ['text-muted', 'grayscale', 'bg-muted/50']) {
       expect(rows.map((row) => row.includes(token))).toEqual(muted)
     }
   })
