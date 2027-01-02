@@ -519,6 +519,14 @@ ul {
 .dashboard header {
   position: relative;
 }
+@container dungeons (width >= 94rem) {
+  .dashboard .four .boss {
+    min-height: clamp(2.8rem, 3.1cqw, 5rem);
+  }
+  .dashboard .four .caption {
+    padding-block: 0.15em;
+  }
+}
 @container dungeons (48rem <= width < 75rem) {
   .dashboard .raid {
     width: clamp(3.75rem, 7.7cqw, 5.5rem);
@@ -595,26 +603,27 @@ ul {
     font-size: 1.1em;
   }
   :root[data-short] .dashboard .groups {
-    @apply grid-flow-row grid-cols-1 py-0 gap-1;
+    @apply grid-flow-row grid-cols-1 gap-1 pt-0 pb-1;
+  }
+  :root[data-short] .dashboard .groups:has(.kind:nth-child(3)) {
+    grid-template-rows: 1fr 1fr 1.3fr;
   }
   :root[data-short] .dashboard .kind {
-    @apply items-center gap-x-1.5;
-    grid-template-columns: 18% minmax(0, 1fr);
-    grid-template-rows: auto;
+    @apply grid-cols-1 gap-0.5;
+    grid-template-rows: auto 1fr;
   }
   :root[data-short] .dashboard h3 {
     @apply gap-0.5;
     font-size: 1.1em;
   }
-  :root[data-short] .dashboard .reward,
+  :root[data-short] .dashboard .reward {
+    @apply ml-auto w-auto;
+  }
   :root[data-short] .dashboard .counter span {
     @apply ml-0;
   }
-  :root[data-short] .dashboard .reward {
-    flex-basis: calc(100% - 2.25em);
-  }
   :root[data-short] .dashboard ul {
-    @apply grid-cols-3 gap-2;
+    @apply grid-cols-3 gap-1;
   }
   :root[data-short] .dashboard .raids ul {
     @apply grid-cols-2;
@@ -639,22 +648,19 @@ ul {
     height: 2px;
   }
   :root[data-short] .dashboard .depths .boss {
-    @apply overflow-visible;
-    min-height: 3em;
+    @apply flex-col self-stretch overflow-visible min-h-0 gap-0.5;
   }
   :root[data-short] .dashboard .boss .art {
     @apply relative;
-    height: clamp(1.5rem, 8vh, 2.25rem);
   }
   :root[data-short] .dashboard .raid {
     @apply w-8;
+    height: clamp(1.5rem, 8vh, 2.25rem);
   }
   :root[data-short] .dashboard .abyss {
-    width: 40%;
+    @apply w-full flex-1;
+    min-height: 1.65em;
     mask-image: none;
-  }
-  :root[data-short] .dashboard .four .abyss {
-    width: 30%;
   }
   :root[data-short] .dashboard .abyss img {
     @apply w-200% max-w-none left-auto;
@@ -662,14 +668,16 @@ ul {
   :root[data-short] .dashboard .caption {
     @apply flex-col items-start gap-0.5 m-0 p-0;
   }
+  :root[data-short] .dashboard .depths .caption {
+    @apply flex-none text-center items-center;
+  }
 }
 @container dashboard (31rem <= width < 40rem) and (height < 17rem) {
   :root[data-short] .dashboard .groups {
     @apply gap-0.5;
   }
-  :root[data-short] .dashboard .kind,
-  :root[data-short] .dashboard ul {
-    @apply gap-1;
+  :root[data-short]:lang(en) .dashboard .groups:has(.kind:nth-child(3)) {
+    grid-template-rows: auto auto 1fr;
   }
   :root[data-short] .dashboard .counter,
   :root[data-short] .dashboard .caption {
@@ -677,14 +685,12 @@ ul {
   }
   :root[data-short] .dashboard h3 {
     font-size: 1em;
-    display: block;
   }
-  :root[data-short] .dashboard h3 .field {
-    @apply inline-block align-middle mr-0.5;
+  :root[data-short] .dashboard .raid {
+    @apply size-7;
   }
-  :root[data-short] .dashboard .reward::before {
-    content: '';
-    display: block;
+  :root[data-short] .dashboard .hunt {
+    gap: 0.15em;
   }
 }
 @container dungeons (width < 31rem) {

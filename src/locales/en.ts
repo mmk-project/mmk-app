@@ -424,6 +424,7 @@ export default {
     "Counted from the DoubleHit hit flag. Double hit points go with its rate, but the game's double hit numbers are not yet matched to it hit by hit, so this is inferred.",
   'meter.markSelf': 'Mark as you',
   'meter.ownerSkills': '{name}’s skill breakdown',
+  'meter.health': 'Remaining health',
   'meter.noTarget': 'No target selected',
   'meter.rapidRate': 'Rapid hit rate',
   'meter.resizeHint': 'Drag to resize, double-click to reset',

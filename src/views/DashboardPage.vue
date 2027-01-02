@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useWindowSize } from '@vueuse/core'
 import ActivityHeader from '@/components/ActivityHeader.vue'
 import ChallengeRing from '@/components/ChallengeRing.vue'
+import DashboardCombat from '@/components/DashboardCombat.vue'
 import DashboardJobs from '@/components/DashboardJobs.vue'
 import DashboardStations from '@/components/DashboardStations.vue'
 import DungeonOverview from '@/components/DungeonOverview.vue'
@@ -67,9 +68,6 @@ const jobs = computed(() => received.value?.quests && charNow.value?.arbeit)
 const stale = computed(
   () => !!jobs.value && (jobs.value.stale || (jobs.value.next > 0 && jobs.value.next <= now.value)),
 )
-const allOpen = computed(
-  () => !!jobs.value && jobs.value.rows.length > 0 && jobs.value.rows.every((row) => row.status === 'open'),
-)
 const work = computed(() => {
   if (!received.value?.altering) return
   const latest = latestAltering(chars.value, char.value)
@@ -94,6 +92,7 @@ const work = computed(() => {
   </Teleport>
   <div class="home h-full tabular-nums" data-testid="dashboard">
     <div class="board grid grid-cols-1 bg-panel wrap-anywhere" :class="{ previous: stale }">
+      <DashboardCombat />
       <RiftSchedule dashboard class="rift-area" />
       <section class="summaries grid items-center">
         <template v-if="challenges">
@@ -175,7 +174,6 @@ const work = computed(() => {
                   ><b class="text-accent">{{ jobs.done }}</b
                   >/{{ jobs.rows.length }}</span
                 >
-                <small v-if="allOpen">{{ t('quests.notAccepted') }}</small>
                 <small v-if="jobs.next" class="ml-auto">{{
                   t('dashboard.refresh', { time: countdown(jobs.next - now) })
                 }}</small>
@@ -190,7 +188,6 @@ const work = computed(() => {
             :rows="jobs.rows"
             :now="now"
             :stale="stale"
-            :all-open="allOpen"
             :tabindex="effective(width, height, percent).short ? 0 : undefined"
           />
         </template>
@@ -217,8 +214,8 @@ const work = computed(() => {
   font-size: clamp(0.8125rem, min(1.2cqw, 2.12cqh), 1.375rem);
   line-height: 1.25;
   min-height: 100%;
-  grid-template-areas: 'rift' 'summary' 'dungeons' 'work' 'jobs';
-  grid-template-rows: auto auto auto auto 1fr;
+  grid-template-areas: 'combat' 'rift' 'summary' 'dungeons' 'work' 'jobs';
+  grid-template-rows: auto auto auto auto auto 1fr;
 }
 .rift-area {
   grid-area: rift;
@@ -323,9 +320,9 @@ h2 span {
 }
 @container dashboard ((width >= 45rem) and (height < 47rem)) or (width >= 62rem) {
   .board {
-    grid-template-areas: 'rift jobs' 'summary jobs' 'dungeons jobs' 'work work';
+    grid-template-areas: 'combat jobs' 'rift jobs' 'summary jobs' 'dungeons jobs' 'work work';
     grid-template-columns: minmax(0, 1fr) clamp(15rem, 29%, 26.25rem);
-    grid-template-rows: auto auto 1fr auto;
+    grid-template-rows: auto auto auto 1fr auto;
   }
   .jobs {
     border-width: 0 0 0 1px;
@@ -334,8 +331,8 @@ h2 span {
 @container dashboard (width >= 45rem) {
   .board.previous {
     grid-template-columns: minmax(0, 1fr) clamp(15rem, 29%, 26.25rem);
-    grid-template-rows: auto auto 1fr auto;
-    grid-template-areas: 'rift rift' 'summary summary' 'dungeons dungeons' 'work jobs';
+    grid-template-rows: auto auto auto 1fr auto;
+    grid-template-areas: 'combat combat' 'rift rift' 'summary summary' 'dungeons dungeons' 'work jobs';
   }
   .previous .jobs {
     border-width: 1px 0 0 1px;
@@ -345,6 +342,10 @@ h2 span {
   .board {
     --activity-pad: 0.75rem;
     --gap: 0.65rem;
+  }
+  .board.previous {
+    --gap: 0.35rem;
+    --rift-height: 4.75rem;
   }
   .summary {
     column-gap: 0.4em;
@@ -365,6 +366,12 @@ h2 span {
     align-self: start;
   }
 }
+@container dashboard (45rem <= width < 62rem) and (47rem <= height < 62rem) {
+  .board:not(.previous) {
+    --rift-height: 11.5cqh;
+    --gap: 0.75rem;
+  }
+}
 @container dashboard (width >= 99rem) {
   .rift-area {
     --rift-font: clamp(1.125rem, 2.4cqw, 1.625rem);
@@ -372,15 +379,17 @@ h2 span {
   }
   .board,
   .board.previous {
-    grid-template-areas: 'rift summary' 'dungeons dungeons' 'work jobs';
+    /* Size both flexible rows from the available space, even when the fourth abyss needs a taller row. */
+    height: 100%;
+    grid-template-areas: 'rift summary' 'combat combat' 'dungeons dungeons' 'work jobs';
     grid-template-columns: minmax(0, 0.96fr) minmax(0, 1fr);
-    grid-template-rows: auto 1fr 1fr;
-    --rift-height: min(18cqh, 15rem);
+    grid-template-rows: auto auto 1fr 1fr;
+    --rift-height: min(16.5cqh, 15rem);
   }
   .board.previous {
     grid-template-columns: minmax(0, 0.98fr) minmax(0, 0.32fr) minmax(0, 0.7fr);
-    grid-template-areas: 'rift summary summary' 'dungeons dungeons dungeons' 'work work jobs';
-    grid-template-rows: auto 1fr auto;
+    grid-template-areas: 'rift summary summary' 'combat combat combat' 'dungeons dungeons dungeons' 'work work jobs';
+    grid-template-rows: auto auto 1fr auto;
   }
   .jobs {
     border-top-width: 1px;
@@ -393,9 +402,12 @@ h2 span {
     --ring-size: clamp(1.75rem, 8.8cqh, 2.25rem);
     font-size: 0.6875rem;
     line-height: 1.15;
-    grid-template-areas: 'rift summary summary' 'dungeons dungeons jobs' 'work work jobs';
-    grid-template-columns: 50% minmax(0, 1fr) calc(100% / 3);
-    grid-template-rows: auto 1fr auto;
+    grid-template-areas: 'rift summary summary' 'dungeons combat jobs' 'dungeons work jobs';
+    grid-template-columns: 40% 29% 31%;
+    grid-template-rows: auto 1fr 1.1fr;
+  }
+  :root[data-short] .work {
+    border-left-width: 1px;
   }
   :root[data-short] .jobs {
     @apply min-h-0;
@@ -424,14 +436,7 @@ h2 span {
   }
   :root[data-short] h2 > a {
     font-size: 1.1em;
-  }
-  :root[data-short] .jobs h2 > a {
     column-gap: 0.18em;
-  }
-}
-@container dashboard (width >= 47.5rem) {
-  :root[data-short] .board {
-    grid-template-columns: 50% minmax(0, 1fr) 25%;
   }
 }
 @container dashboard (31rem <= width < 40rem) {

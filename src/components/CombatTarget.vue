@@ -6,7 +6,7 @@ import { computed, ref, watch } from 'vue'
 import { AvatarRoot, AvatarImage, AvatarFallback } from 'reka-ui'
 import UiIcon from './UiIcon.vue'
 import { lang, t } from '@/lib/i18n'
-import type { TargetSnapshotView, CombatEffect } from './combat'
+import { healthValue, targetHealth, type TargetSnapshotView, type CombatEffect } from './combat'
 
 const props = defineProps<{ target: TargetSnapshotView | null; historic: boolean }>()
 const labels = computed(
@@ -14,7 +14,6 @@ const labels = computed(
     ({
       'zh-TW': {
         history: '此紀錄無目標資訊',
-        health: '剩餘生命',
         effects: '狀態效果',
         buff: '增益',
         debuff: '減益',
@@ -25,7 +24,6 @@ const labels = computed(
       },
       en: {
         history: 'No recorded target',
-        health: 'Remaining health',
         effects: 'Effects',
         buff: 'Buffs',
         debuff: 'Debuffs',
@@ -36,7 +34,6 @@ const labels = computed(
       },
       ja: {
         history: 'この記録にターゲット情報はありません',
-        health: '残りHP',
         effects: '状態効果',
         buff: 'バフ',
         debuff: 'デバフ',
@@ -48,12 +45,7 @@ const labels = computed(
     })[lang.value],
 )
 const mode = ref('all')
-const health = computed(() => {
-  const { current, maximum } = props.target ?? {}
-  if (current == null || !maximum || maximum === '0') return null
-  return Math.round((1000 * Number(current)) / Number(maximum)) / 10
-})
-const value = (n: string | null) => (n == null ? '—' : BigInt(n).toLocaleString())
+const health = computed(() => targetHealth(props.target))
 const effects = computed(() => props.target?.effects ?? [])
 const negative = computed(() => effects.value.filter((e) => e.negative).length)
 const filters = computed(() => [
@@ -99,12 +91,12 @@ watch([() => props.target?.id, () => props.target?.instance], () => {
         >
         <div class="flex items-baseline justify-between gap-1 tabular-nums">
           <strong v-if="health != null" class="text-accent text-base">{{ health }}%</strong>
-          <span class="break-all">{{ value(target.current) }} / {{ value(target.maximum) }}</span>
+          <span class="break-all">{{ healthValue(target.current) }} / {{ healthValue(target.maximum) }}</span>
         </div>
         <div
           v-if="health != null"
           role="meter"
-          :aria-label="labels.health"
+          :aria-label="t('meter.health')"
           aria-valuemin="0"
           aria-valuemax="100"
           :aria-valuenow="health"
@@ -138,7 +130,19 @@ watch([() => props.target?.id, () => props.target?.instance], () => {
         <InfoTip
           v-for="e in shown"
           :key="e.instance"
-          v-memo="[target.id, target.instance, mode, lang, e.name, e.image, e.mine, e.negative, e.stacks, e.left, e.remainingRatio]"
+          v-memo="[
+            target.id,
+            target.instance,
+            mode,
+            lang,
+            e.name,
+            e.image,
+            e.mine,
+            e.negative,
+            e.stacks,
+            e.left,
+            e.remainingRatio,
+          ]"
           :text="info(e)"
           class="ctl-focus inline-flex rounded cursor-help"
           data-testid="effect"

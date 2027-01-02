@@ -413,6 +413,7 @@ const zhTW = {
     '以命中旗標 DoubleHit 計算。追擊點數與它的比率相關，但遊戲畫面上的追擊數字尚未逐擊對上，所以是推論。',
   'meter.markSelf': '標記為自己',
   'meter.ownerSkills': '{name} 的技能明細',
+  'meter.health': '剩餘生命',
   'meter.noTarget': '未鎖定目標',
   'meter.rapidRate': '連擊率',
   'meter.resizeHint': '拖曳調整高度，雙擊還原',

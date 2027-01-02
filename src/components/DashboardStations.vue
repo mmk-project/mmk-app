@@ -42,12 +42,12 @@ const stations = computed(() =>
 <template>
   <div class="stations grid grid-cols-3 items-center">
     <div v-for="station in stations" :key="station.key" data-testid="station" class="station min-w-0">
-      <h3 class="flex items-center" :class="station.count ? 'font-bold' : 'text-chip'">
+      <h3 class="flex items-center" :class="station.count ? 'font-bold' : 'text-chip'" :title="station.name">
         <AvatarRoot aria-hidden="true" class="symbol grid place-items-center shrink-0">
           <AvatarImage v-if="station.image" :src="station.image" alt="" class="size-full object-contain" />
           <AvatarFallback as-child><UiIcon name="pickaxe" class="size-full!" /></AvatarFallback>
         </AvatarRoot>
-        <span class="name flex-1 min-w-0" :title="station.name">
+        <span class="name flex-1 min-w-0">
           <template v-if="station.short">
             <span class="long">{{ station.name }}</span><span class="short" :aria-label="station.name">{{
               station.short
@@ -193,32 +193,19 @@ h3 {
 }
 @container dashboard (width >= 31rem) {
   :root[data-short] .stations {
-    @apply grid-cols-3;
-    gap: 0.3em 3.2cqw;
-    font-size: 0.6875rem;
+    @apply grid-cols-3 flex-1 gap-1;
   }
-
-  :root[data-short] h3 {
-    width: 100%;
-    gap: 0.25em;
+  :root[data-short] .stations .station h3 {
+    @apply w-full flex-col gap-0.5;
   }
   :root[data-short] .symbol {
-    @apply size-[1.2em];
+    @apply size-[1.5em];
+  }
+  :root[data-short] .name {
+    @apply sr-only;
   }
   :root[data-short] .slots {
-    margin-top: 0.2em;
-    gap: 0.125rem;
-  }
-}
-@container dashboard (31rem <= width < 40rem) {
-  :root[data-short] .stations {
-    font-size: 0.625rem;
-  }
-  :root[data-short] .symbol {
-    @apply size-[1em];
-  }
-  :root[data-short] h3 {
-    gap: 0.1em;
+    display: none;
   }
 }
 </style>

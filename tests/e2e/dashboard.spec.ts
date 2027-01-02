@@ -1,5 +1,54 @@
-import { emit, expect, fits, go, open, test } from './lib'
+import { DUNGEON, emit, expect, fits, fixture, go, open, test } from './lib'
 import { sampleProgress } from '../../src/dev/progress'
+
+test('home keeps live team DPS and target health independent of personal stats and clears both on reset', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('mmk.personalCards', 'true')
+    localStorage.setItem('mmk.units', '"en"')
+  })
+  await open(page, { viewer: true, fights: [DUNGEON] })
+  const card = page.getByTestId('dashboard-combat')
+  const bar = card.getByRole('meter')
+  await expect(card).toHaveText('等待戰鬥')
+  const idle = await card.boundingBox()
+  const view = { ...fixture(DUNGEON).frames.at(-1)!.view, dps: 12345678 }
+  await emit(page, 'meter', { ...view, target: null })
+  await expect(card).toContainText('未鎖定目標')
+  await expect(card).toContainText('全隊 DPS')
+  await expect(card).toContainText('12.3M')
+  await expect(bar).toHaveCount(0)
+  const target = {
+    id: '9007199254740993',
+    instance: '1',
+    npc: null,
+    name: '訓練目標',
+    current: '7',
+    maximum: '12',
+    effects: [],
+  }
+  await emit(page, 'meter', { ...view, target })
+  await expect(card).toContainText(target.name)
+  await expect(bar).toHaveAttribute('aria-valuenow', '58.3')
+  await expect(card).toContainText('58.3%')
+  expect(await card.boundingBox()).toEqual(idle)
+  await page.getByTestId('character').click()
+  await page.getByRole('option').nth(1).click()
+  await expect(card).toContainText('12.3M')
+  await expect(card).toContainText(target.name)
+  await emit(page, 'meter', { ...view, target: { ...target, name: null, current: '0' } })
+  await expect(card).toContainText('單位 ' + target.id)
+  await expect(bar).toHaveAttribute('aria-valuenow', '0')
+  await emit(page, 'meter', { ...view, target: { ...target, current: null } })
+  await expect(bar).toHaveCount(0)
+  await expect(card).not.toContainText('%')
+  await emit(page, 'meter', { ...view, target, hits: 0 })
+  await expect(card).toHaveText('等待戰鬥')
+  await expect(bar).toHaveCount(0)
+  await card.click()
+  await expect(page).toHaveURL(/#\/meter$/)
+})
 
 test('processing can arrive before the name, missions and other timestamps', async ({ page }) => {
   await open(page)
@@ -50,20 +99,22 @@ test('home uses the selected character for progress and quests and the account f
   await expect(home.getByText('6/12', { exact: true })).toBeVisible()
   await expect(home.getByTestId('jobs').getByText('1/3', { exact: true })).toBeVisible()
   await expect(by('station')).toHaveCount(6)
-  await expect(
-    by('station')
-      .first()
-      .getByRole('img', { name: /錠塊甲.*可領取/ }),
-  ).toBeVisible()
+  const station = by('station').first()
+  const { width, height } = page.viewportSize()!
+  async function checkAccountQueue() {
+    await expect(station).toContainText('3/6')
+    if (width > height && height <= 500) {
+      await expect(home.getByRole('link', { name: '加工進度' })).toContainText('可領取 4')
+    } else {
+      await expect(station.getByRole('img', { name: /錠塊甲.*可領取/ })).toBeVisible()
+    }
+  }
+  await checkAccountQueue()
   await by('character').click()
   await page.getByRole('option').nth(1).click()
   await expect(home.getByRole('progressbar', { name: '每日挑戰' })).toHaveAttribute('aria-valuenow', '0')
   await expect(home.getByTestId('jobs').getByText('1/3', { exact: true })).toHaveCount(0)
-  await expect(
-    by('station')
-      .first()
-      .getByRole('img', { name: /錠塊甲.*可領取/ }),
-  ).toBeVisible()
+  await checkAccountQueue()
   await home.getByRole('link', { name: '例行進度' }).click()
   await expect(by('daily')).toContainText('已重置')
   await by('character').click()
@@ -232,6 +283,8 @@ test('home summarizes challenges and quests, retaining each job after the board 
   await expect(entries).toHaveCount(3)
   await expect(entries.first()).toContainText(/兼職甲.*進行中/)
   await expect(entries.nth(1)).toContainText(/兼職乙.*商人甲.*城市/)
+  await expect(board).not.toContainText('未接取')
+  await expect(home.getByRole('link', { name: '任務進度' })).toContainText('未接取')
   await expect(entries.nth(1).locator('[data-star]')).toHaveCount(3)
   await expect(entries.last()).toContainText(/兼職丙.*已完成/)
   await expect(entries.last().getByRole('img', { name: '高額獎勵' })).toBeVisible()
@@ -249,6 +302,7 @@ test('home summarizes challenges and quests, retaining each job after the board 
   })
   await expect(board).toContainText('看板已刷新')
   await expect(board).toContainText('上次記錄')
+  await expect(board).not.toContainText('未接取')
   await expect(board).not.toContainText('1/3')
   await expect(entries.first()).toContainText('測試獎勵')
   await page.setViewportSize({ width: 800, height: 600 })
@@ -288,17 +342,28 @@ test('landscape phones scroll six full-width jobs without moving the dashboard',
       .find((e) => new URL(e.name).pathname === '/src/lib/backend.ts')!.name
     const { api } = (await import(url)) as typeof import('../../src/lib/backend')
     const current = await api.progressNow()
-    const jobs = current!.characters[0]!.arbeit!.rows
+    const report = current!.characters[0]!.arbeit!
+    const jobs = report.rows
+    report.done = 0
+    for (const job of jobs) job.status = 'open'
     jobs.push(...jobs.map((job) => ({ ...job, quest: job.quest + 3 })))
     api.progressNow = async () => current
+    const names = (await api.gameNames())!
+    const groups = [1, 2, 3, 4]
+    names.abyssGroups = Object.fromEntries(groups.map((id) => [id, { name: '測試深淵', season: 1, icon: 'sample' }]))
+    names.abyssSchedules = [{ season: 1, start: 0, end: Date.now() / 1000 + 3600, groups, maxWeeklyRewards: 3 }]
+    api.gameNames = async () => names
+    Reflect.get(window, '__fixtureEmit')('names')
     Reflect.get(window, '__fixtureEmit')('progress', await api.progress())
   })
   await expect(rows).toHaveCount(6)
-  for (const [width, height, share] of [
-    [568, 320, 1 / 3],
-    [740, 360, 1 / 3],
-    [852, 393, 1 / 4],
-    [932, 360, 1 / 4],
+  await expect(board).not.toContainText('未接取')
+  await expect(board).toContainText('0/6')
+  for (const [width, height] of [
+    [568, 320],
+    [740, 360],
+    [852, 393],
+    [932, 360],
   ] as const) {
     await page.setViewportSize({ width, height })
     await expect(list).toHaveAttribute('tabindex', '0')
@@ -308,23 +373,29 @@ test('landscape phones scroll six full-width jobs without moving the dashboard',
     const heading = board.getByRole('heading')
     const before = await heading.boundingBox()
     const outer = await home.boundingBox()
-    expect((await board.boundingBox())!.width / outer!.width).toBeCloseTo(share, 2)
     const dungeons = home.getByTestId('dungeons')
     const work = home.locator('.work')
-    const dungeonIcon = (await dungeons.locator('header > svg').boundingBox())!
-    const workIcon = (await work.locator('h2 > a > svg:first-child').boundingBox())!
-    expect(dungeonIcon.x).toBeCloseTo(workIcon.x, 0)
-    expect((await dungeons.boundingBox())!.width).toBeCloseTo((await work.boundingBox())!.width, 0)
+    const left = (await dungeons.boundingBox())!
+    expect(left.width / outer!.width).toBeCloseTo(0.4, 2)
+    const center = (await home.getByTestId('dashboard-combat').boundingBox())!
+    const right = (await board.boundingBox())!
+    expect(right.width / outer!.width).toBeCloseTo(0.31, 2)
+    expect(left.x + left.width).toBeCloseTo(center.x, 0)
+    expect(center.x + center.width).toBeCloseTo(right.x, 0)
+    expect((await work.boundingBox())!.x).toBeCloseTo(center.x, 0)
+    expect((await work.boundingBox())!.y).toBeCloseTo(center.y + center.height, 0)
+    const art = dungeons.locator('.depths .abyss')
+    await expect(art.locator('img')).toHaveCount(4)
+    expect(
+      await art.evaluateAll((items) =>
+        items.every((el) => el.getBoundingClientRect().bottom <= el.nextElementSibling!.getBoundingClientRect().top),
+      ),
+    ).toBe(true)
     const stations = work.getByTestId('station')
     await expect(stations).toHaveCount(6)
-    const unused = await stations.getByRole('list').evaluateAll((queues) =>
-      queues.map((queue) => {
-        const first = queue.firstElementChild!.getBoundingClientRect()
-        const last = queue.lastElementChild!.getBoundingClientRect()
-        return queue.getBoundingClientRect().width - (last.right - first.left)
-      }),
-    )
-    for (const gap of unused) expect(gap).toBeCloseTo(0, 0)
+    await expect(stations.first()).toContainText('3/6')
+    await expect(stations.getByRole('list')).toHaveCount(0)
+    await expect(work.getByRole('link')).toContainText(/可領取 \d+/)
     expect(await page.locator('main').evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
     await expect(rows.last()).not.toBeInViewport({ ratio: 1 })
     await list.press('End')
@@ -336,7 +407,13 @@ test('landscape phones scroll six full-width jobs without moving the dashboard',
     await page.setViewportSize({ width: height, height: width })
     await expect(page.locator('#page-header time')).toBeHidden()
     await expect(list).toHaveCSS('overflow-y', 'visible')
+    await expect(stations.first().getByRole('listitem')).toHaveCount(6)
   }
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await expect(list).toHaveCSS('overflow-y', 'visible')
+  await expect
+    .poll(() => page.locator('main').evaluate((el) => el.scrollHeight - el.clientHeight))
+    .toBeLessThanOrEqual(1)
 })
 
 test('portrait scrolls through six queues and each job, with the timestamp restored on rotation', async ({ page }) => {
