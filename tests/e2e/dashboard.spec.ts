@@ -108,7 +108,9 @@ test('one missing activity stream cannot block the rift or the other sections', 
 test('forecast stays unconfirmed and a host update replaces its countdown immediately', async ({ page }) => {
   await open(page, { rift: 'forecast' })
   const rift = page.getByTestId('rift')
-  await expect(rift).toContainText('距預估開放')
+  await expect(rift).toContainText('下次預估')
+  await expect(rift).not.toContainText('距預估開放')
+  await expect(rift.locator('[data-countdown]')).toBeVisible()
   await expect(rift).not.toContainText('開放中')
   const empty = { nowMs: Date.now(), measured: null, next: null, openUntil: null }
   await emit(page, 'rift', { seq: 200, schedule: { ...empty, state: 'maintenance' } })

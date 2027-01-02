@@ -487,7 +487,13 @@ export default {
   'progress.abyss': 'アビス',
   'progress.abyssGroup': 'アビス {g}',
   'progress.blackHoles': '黒穴',
+  'progress.claimed': '受取済み',
+  'progress.dailyChallenges': 'デイリーチャレンジ',
   'progress.dailyMissions': 'デイリークエスト',
+  'progress.reset': 'リセット済み',
+  'progress.dayLabel': '本日',
+  'progress.weekLabel': '今週',
+  'progress.weeklyChallenges': 'ウィークリーチャレンジ',
   'progress.dungeons': 'ダンジョン',
   'progress.huntingGrounds': 'フィールド',
   'progress.member': 'メンバーシップ',
@@ -536,6 +542,8 @@ export default {
   'replay.replaySpeed': '再生速度',
 
   // rift
+  'rift.heading': '深淵へ続く黒い穴',
+  'rift.previous': '前回の開放',
   'rift.title': '紫の穴',
   'rift.zone': '台湾版 UTC+8',
   'rift.measured': '直近の実測',

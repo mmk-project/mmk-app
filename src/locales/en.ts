@@ -488,7 +488,13 @@ export default {
   'progress.abyss': 'Abyss',
   'progress.abyssGroup': 'Abyss {g}',
   'progress.blackHoles': 'Black holes',
+  'progress.claimed': 'Claimed',
+  'progress.dailyChallenges': 'Daily challenges',
   'progress.dailyMissions': 'Daily missions',
+  'progress.reset': 'Reset',
+  'progress.dayLabel': 'Today',
+  'progress.weekLabel': 'This week',
+  'progress.weeklyChallenges': 'Weekly challenges',
   'progress.dungeons': 'Dungeons',
   'progress.huntingGrounds': 'Hunting grounds',
   'progress.member': 'Member',
@@ -537,6 +543,8 @@ export default {
   'replay.replaySpeed': 'Replay speed',
 
   // rift
+  'rift.heading': 'Black Hole to the Abyss',
+  'rift.previous': 'Last opening',
   'rift.title': 'Purple rift',
   'rift.zone': 'TW UTC+8',
   'rift.measured': 'Last observed',
