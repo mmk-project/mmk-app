@@ -248,8 +248,10 @@ const zhTW = {
   'common.weeklyMissionsUnfinished': '每週任務未完成',
 
   // dashboard
-  'dashboard.slots': '已用槽位',
-  'dashboard.idle': '空閒',
+  'dashboard.questProgress': '任務進度',
+  'dashboard.refreshed': '看板已刷新',
+  'dashboard.previous': '上次記錄',
+  'dashboard.refresh': '{time} 刷新',
   'dashboard.ready': '可領取 {count}',
   'dashboard.noWorkData': '尚無加工資料',
 
@@ -477,7 +479,8 @@ const zhTW = {
   'progress.abyss': '深淵',
   'progress.abyssGroup': '深淵 {g}',
   'progress.blackHoles': '黑色坑洞',
-  'progress.dailyMissions': '每日任務',
+  'progress.claimed': '已領取',
+  'progress.dailyChallenges': '每日挑戰',
   'progress.dungeons': '副本',
   'progress.huntingGrounds': '狩獵區',
   'progress.member': '會員',
@@ -486,13 +489,14 @@ const zhTW = {
   'progress.noMembership': '沒有{name}：做了也領不到獎勵',
   'progress.notCleared': '未通關',
   'progress.raids': '團隊副本',
+  'progress.reset': '已重置',
   'progress.resetPending': '已重置，進度要等這個角色上線後才會更新。',
   'progress.resetsIn': '{time} 重置',
   'progress.summoningBarrier': '召喚結界',
   'progress.tierN': '{best} 階',
-  'progress.today': '本日 {used}/{max}',
-  'progress.week': '本週 {used}/{max}',
-  'progress.weeklyMissions': '每週任務',
+  'progress.dayLabel': '本日',
+  'progress.weekLabel': '本週',
+  'progress.weeklyChallenges': '每週挑戰',
   'progress.weeklyReward': '每週獎勵',
 
   // quests
@@ -526,6 +530,8 @@ const zhTW = {
   'replay.replaySpeed': '重播速度',
 
   // rift
+  'rift.heading': '通往深淵的黑色坑洞',
+  'rift.previous': '上次開放',
   'rift.title': '紫洞',
   'rift.zone': '台服 UTC+8',
   'rift.measured': '最近實測',

@@ -249,8 +249,10 @@ export default {
   'common.weeklyMissionsUnfinished': 'ウィークリーミッション未完了',
 
   // dashboard
-  'dashboard.slots': '使用枠',
-  'dashboard.idle': '空き',
+  'dashboard.questProgress': 'クエスト進捗',
+  'dashboard.refreshed': '掲示板は更新済み',
+  'dashboard.previous': '前回の記録',
+  'dashboard.refresh': '{time}後に更新',
   'dashboard.ready': '受取可能 {count}',
   'dashboard.noWorkData': '加工データはまだありません',
 
@@ -487,7 +489,12 @@ export default {
   'progress.abyss': 'アビス',
   'progress.abyssGroup': 'アビス {g}',
   'progress.blackHoles': '黒穴',
-  'progress.dailyMissions': 'デイリークエスト',
+  'progress.claimed': '受取済み',
+  'progress.dailyChallenges': 'デイリーチャレンジ',
+  'progress.reset': 'リセット済み',
+  'progress.dayLabel': '本日',
+  'progress.weekLabel': '今週',
+  'progress.weeklyChallenges': 'ウィークリーチャレンジ',
   'progress.dungeons': 'ダンジョン',
   'progress.huntingGrounds': 'フィールド',
   'progress.member': 'メンバーシップ',
@@ -500,9 +507,6 @@ export default {
   'progress.resetsIn': '{time}後にリセット',
   'progress.summoningBarrier': '召喚結界',
   'progress.tierN': '{best} 階',
-  'progress.today': '本日 {used}/{max}',
-  'progress.week': '今週 {used}/{max}',
-  'progress.weeklyMissions': 'ウィークリークエスト',
   'progress.weeklyReward': '週間報酬',
 
   // quests
@@ -536,6 +540,8 @@ export default {
   'replay.replaySpeed': '再生速度',
 
   // rift
+  'rift.heading': '深淵へ続く黒い穴',
+  'rift.previous': '前回の開放',
   'rift.title': '紫の穴',
   'rift.zone': '台湾版 UTC+8',
   'rift.measured': '直近の実測',

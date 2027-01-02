@@ -4,7 +4,12 @@ import { computed } from 'vue'
 import HeaderCharacterSelect from './HeaderCharacterSelect.vue'
 import UiIcon from './UiIcon.vue'
 import { text, type Lang } from '@/lib/localeText'
-const props = defineProps<{ people: { id: string; name: string; updated: number }[]; now: number; locale: Lang }>()
+const props = defineProps<{
+  people: { id: string; name: string; updated: number }[]
+  now: number
+  locale: Lang
+  hideTime?: boolean
+}>()
 const selected = defineModel<string>({ required: true })
 const person = computed(() => props.people.find((p) => p.id === selected.value)!)
 const date = computed(() => new Date(person.value.updated * 1000))
@@ -28,6 +33,7 @@ const stale = computed(() => props.now - person.value.updated > 86400)
     <slot />
     <time
       v-if="hasTime"
+      v-show="!hideTime"
       :datetime="date.toISOString()"
       :title="updated"
       :aria-label="updated"
@@ -42,7 +48,7 @@ const stale = computed(() => props.now - person.value.updated > 86400)
       >
     </time>
     <InfoTip
-      v-if="hasTime && stale"
+      v-if="!hideTime && hasTime && stale"
       :text="updated"
       data-testid="outdated"
       :aria-label="updated"

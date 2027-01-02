@@ -250,8 +250,10 @@ export default {
   'common.weeklyMissionsUnfinished': 'Weekly missions unfinished',
 
   // dashboard
-  'dashboard.slots': 'Slots used',
-  'dashboard.idle': 'Idle',
+  'dashboard.questProgress': 'Quest progress',
+  'dashboard.refreshed': 'Board refreshed',
+  'dashboard.previous': 'Last recorded',
+  'dashboard.refresh': 'Refresh in {time}',
   'dashboard.ready': '{count} ready',
   'dashboard.noWorkData': 'No processing data yet',
 
@@ -488,7 +490,12 @@ export default {
   'progress.abyss': 'Abyss',
   'progress.abyssGroup': 'Abyss {g}',
   'progress.blackHoles': 'Black holes',
-  'progress.dailyMissions': 'Daily missions',
+  'progress.claimed': 'Claimed',
+  'progress.dailyChallenges': 'Daily challenges',
+  'progress.reset': 'Reset',
+  'progress.dayLabel': 'Today',
+  'progress.weekLabel': 'This week',
+  'progress.weeklyChallenges': 'Weekly challenges',
   'progress.dungeons': 'Dungeons',
   'progress.huntingGrounds': 'Hunting grounds',
   'progress.member': 'Member',
@@ -501,9 +508,6 @@ export default {
   'progress.resetsIn': 'resets in {time}',
   'progress.summoningBarrier': 'Summoning barrier',
   'progress.tierN': 'Tier {best}',
-  'progress.today': 'Today {used}/{max}',
-  'progress.week': 'This week {used}/{max}',
-  'progress.weeklyMissions': 'Weekly missions',
   'progress.weeklyReward': 'Weekly reward',
 
   // quests
@@ -537,6 +541,8 @@ export default {
   'replay.replaySpeed': 'Replay speed',
 
   // rift
+  'rift.heading': 'Black Hole to the Abyss',
+  'rift.previous': 'Last opening',
   'rift.title': 'Purple rift',
   'rift.zone': 'TW UTC+8',
   'rift.measured': 'Last observed',
