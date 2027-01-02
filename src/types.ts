@@ -1273,7 +1273,7 @@ export type Notification = {
 export type RiftWindow = { startsAt: number; expiresAt: number }
 
 /**
- * TW purple rift. All times are Unix milliseconds on the host's corrected clock.
+ * All times are Unix milliseconds on the host's corrected clock.
  */
 export type RiftSchedule = {
   nowMs: number
@@ -1290,7 +1290,7 @@ export type RiftSchedule = {
  * A list read and a live event may arrive out of order. A withdrawal
  * carries the same host-local sequence even when there is no schedule.
  */
-export type RiftSample = { seq: number; schedule: RiftSchedule | null }
+export type RiftSample = { seq: number; region?: string; schedule: RiftSchedule | null }
 
 /**
  * The notices sent, newest first, and those to come, soonest first.

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { activeRegion } from '@/lib/i18n'
 import { settingsGroups, settingsTabs } from '@/components/settingsFields'
 import { settingsValues, createDraft, displayPatch, configPatch } from '@/components/settingsDraft'
 import { risksFor } from '@/components/settingsRisks'
@@ -21,10 +22,16 @@ describe('settings drafts', () => {
   it.each(['local', 'host', 'viewer'] as const)('credits MMDtw in a read-only About row on %s', (target) => {
     const caps = { manage: true, push: 'unknown' as const, awake: false, capturing: true }
     for (const locale of ['zh-TW', 'en', 'ja'] as const) {
-      const rows = settingsGroups('about', target, locale, caps, true).flatMap((group) => group.rows)
-      const credits = rows.filter((row) => row.label.includes('MMDtw'))
-      expect(credits).toMatchObject([{ kind: 'info' }])
-      if (locale === 'zh-TW') expect(credits[0]?.label).toBe('感謝 MMDtw 提供紫洞時段預測。')
+      const credits = (region: 'jp' | 'tw' | null) => {
+        activeRegion.value = region
+        return settingsGroups('about', target, locale, caps, true)
+          .flatMap((group) => group.rows)
+          .filter((row) => row.label.includes('MMDtw'))
+      }
+      expect(credits('tw')).toMatchObject([{ kind: 'info' }])
+      if (locale === 'zh-TW') expect(credits('tw')[0]?.label).toBe('感謝 MMDtw 提供通往深淵的黑色坑洞時段預測。')
+      expect(credits('jp')).toEqual([])
+      expect(credits(null)).toEqual([])
     }
   })
 

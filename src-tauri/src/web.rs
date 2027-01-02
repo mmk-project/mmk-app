@@ -1280,7 +1280,7 @@ mod tests {
             "mode":"ready","confirmed":{"startsAt":1_800_000_000_000i64,"expiresAt":1_800_000_900_000i64},
             "next":null,"source":"mmk","sourceUpdatedAt":1_800_000_000_000i64
         })).unwrap();
-        assert!(state.merge_snapshot(snapshot, now));
+        assert!(state.merge_snapshot(crate::abyss::Region::Tw, snapshot, now));
         let rules = crate::notify::NotifyConfig::default();
         let before = state.sample("tw", false, &rules, now);
         let delayed = before
@@ -1304,7 +1304,7 @@ mod tests {
             serde_json::from_str(&rift_update(&mut rift).await.unwrap()).unwrap();
         assert_eq!(
             latest,
-            serde_json::json!({"seq":revoked.seq,"schedule":null})
+            serde_json::json!({"seq":revoked.seq,"region":"tw","schedule":null})
         );
         assert!(revoked.seq > before.seq);
         assert!(!rift.has_changed().unwrap());

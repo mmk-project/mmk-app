@@ -468,10 +468,10 @@ export default {
   'notice.test.title': 'MMK の通知',
   'notice.unknownWord': '（不明）',
   'notice.summonCircle.title': '召喚結界の通知',
-  'notice.abyss.title': '紫の穴の通知',
+  'notice.abyss.title': 'アビスに通じる黒穴の通知',
   'notice.abyss.preview': '開放時間：{start} ～ {end}',
-  'notice.abyss.open': '紫の穴が開きました。開放時間：{start} ～ {end}',
-  'notice.abyss.hint': '紫の穴の信号を検知しました。すでに開いている可能性があります。',
+  'notice.abyss.open': 'アビスに通じる黒穴が開きました。開放時間：{start} ～ {end}',
+  'notice.abyss.hint': 'アビスに通じる黒穴の信号を検知しました。すでに開いている可能性があります。',
   'notice.summonCircle.body': '{who}・報酬を受け取れる回数は残り{left}回です。',
   'notice.weekly.title': 'ウィークリーミッション未完了',
 
@@ -541,10 +541,10 @@ export default {
   'replay.replaySpeed': '再生速度',
 
   // rift
-  'rift.heading': '深淵へ続く黒い穴',
+  'rift.heading': 'アビスに通じる黒穴',
   'rift.previous': '前回の開放',
-  'rift.title': '紫の穴',
-  'rift.zone': '台湾版 UTC+8',
+  'rift.zoneJp': '日本版 UTC+9',
+  'rift.zoneTw': '台湾版 UTC+8',
   'rift.measured': '直近の実測',
   'rift.next': '次回予測',
   'rift.open': '開放中',
@@ -553,7 +553,6 @@ export default {
   'rift.maintenance': 'メンテナンス中',
   'rift.expired': '時間切れ',
   'rift.unknown': '時間情報なし',
-  'rift.unsupported': '台湾版のみ対応',
 
   // scan
   'scan.cameraDenied': 'カメラを開けません。カメラを許可するか、リンクを貼り付けてください。',

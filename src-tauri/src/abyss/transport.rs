@@ -1,7 +1,7 @@
 //! The desktop owns one read-only connection. Only the core receives the
 //! separate, synchronous permission to share a live observation.
 
-use super::{Clock, Inbox, Input, protocol};
+use super::{Clock, Inbox, Input, Region, protocol};
 use crate::{config::Config, engine::Status, mmk_core};
 use futures_util::{Stream, StreamExt};
 use parking_lot::Mutex;
@@ -17,14 +17,24 @@ use tokio_tungstenite::{
     tungstenite::{Error, Message, protocol::WebSocketConfig},
 };
 
-const ENDPOINT: &str = "wss://mmk.single-dog.com/v1/subscribe?region=TW";
+pub(super) fn endpoint(region: Region) -> &'static str {
+    match region {
+        Region::Tw => "wss://mmk.single-dog.com/v1/subscribe?region=TW",
+        Region::Jp => "wss://mmk.single-dog.com/v1/subscribe?region=JP",
+    }
+}
+
+pub(crate) fn can_report(region: &str, minor: u32) -> bool {
+    Region::from_host(region).is_some() && minor >= 6
+}
+
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
-async fn connect() -> Option<impl Stream<Item = Result<Message, Error>> + Unpin> {
+async fn connect(region: Region) -> Option<impl Stream<Item = Result<Message, Error>> + Unpin> {
     let config = WebSocketConfig::default()
         .max_message_size(Some(protocol::MAX_BYTES))
         .max_frame_size(Some(protocol::MAX_BYTES));
-    let (socket, _) = connect_async_with_config(ENDPOINT, Some(config), false)
+    let (socket, _) = connect_async_with_config(endpoint(region), Some(config), false)
         .await
         .ok()?;
     Some(socket)
@@ -83,9 +93,9 @@ impl Subscription {
         F: Future<Output = Option<S>>,
         S: Stream<Item = Result<Message, Error>> + Unpin,
     {
-        if region != "tw" {
+        let Some(region) = Region::from_host(region) else {
             return;
-        }
+        };
         let prefs = cancel.clone();
         loop {
             let current = *cancel.borrow_and_update();
@@ -107,7 +117,7 @@ impl Subscription {
                     },
                     _ = async {
                         if let Ok(Some(socket)) = timeout(OPEN_TIMEOUT, open()).await {
-                            Self::read(socket, &prefs, current, &inbox, &mut failures).await;
+                            Self::read(region, socket, &prefs, current, &inbox, &mut failures).await;
                         }
                         sleep(backoff(failures)).await;
                         failures = failures.saturating_add(1);
@@ -118,6 +128,7 @@ impl Subscription {
     }
 
     async fn read(
+        region: Region,
         mut socket: impl Stream<Item = Result<Message, Error>> + Unpin,
         prefs: &watch::Receiver<Preference>,
         current: Preference,
@@ -141,7 +152,7 @@ impl Subscription {
                 _ => break,
             };
             let now = Clock::at(crate::notify::unix_now());
-            let Some(snapshot) = protocol::decode(&text, now.ms) else {
+            let Some(snapshot) = protocol::decode(region, &text, now.ms) else {
                 break;
             };
             deadline = None;
@@ -284,8 +295,14 @@ impl Host {
     pub(crate) fn new(region: &'static str, inbox: Inbox, status: Arc<Mutex<Status>>) -> Self {
         let (subscription, prefs) = Subscription::new(inbox.clone());
         // Isolated desktop fixtures and test hosts never open a live socket.
-        if !cfg!(test) && !tauri::is_dev() && crate::dev::dev_data_dir().is_none() {
-            tauri::async_runtime::spawn(Subscription::run(region, prefs, inbox, connect));
+        if !cfg!(test)
+            && !tauri::is_dev()
+            && crate::dev::dev_data_dir().is_none()
+            && let Some(service) = Region::from_host(region)
+        {
+            tauri::async_runtime::spawn(Subscription::run(region, prefs, inbox, move || {
+                connect(service)
+            }));
         }
         Self {
             region,
@@ -315,14 +332,12 @@ impl Host {
         change(&mut prefs);
         prefs.replay = crate::dev::replay().is_some();
         let core = mmk_core::get();
-        let supported = core
-            .as_ref()
-            .map(|c| c.info.minor >= 6 && host.region == "tw");
+        let supported = core.as_ref().map(|c| can_report(host.region, c.info.minor));
         let reporting = prefs.sync(supported, |on| {
             core.as_ref().is_some_and(|c| c.set_abyss_reporting(on))
         });
         host.subscription
-            .enable(host.region == "tw" && prefs.receiving());
+            .enable(Region::from_host(host.region).is_some() && prefs.receiving());
         host.publish(app, reporting);
         if let Some(core) = core {
             let app = app.clone();

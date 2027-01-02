@@ -303,6 +303,7 @@ export async function createFixture(source?: {
     return reply
   }
   let editing: NativePlacement | undefined
+  const region = params.get('region') ?? 'tw'
   const riftAnchor = Date.now()
   let riftSeq = 0
   const commands: Partial<Record<Command, (args: Record<string, unknown>) => unknown>> = {
@@ -546,9 +547,9 @@ export async function createFixture(source?: {
     problems: () => (window as unknown as { __fixtureProblems?: unknown[] }).__fixtureProblems ?? [],
     dye_unknown_icons: () => ['sample_top'],
     region_info: () => ({
-      active: params.get('region') === 'jp' ? 'jp' : 'tw',
+      active: region,
       setting: 'auto',
-      running: [params.get('region') === 'jp' ? 'jp' : 'tw'],
+      running: [region],
     }),
     web_access: () => ({ running: false, error: null, urls: [] }),
     build_info: () => ({
@@ -563,8 +564,8 @@ export async function createFixture(source?: {
     notifications: ({ device }) => {
       const d = devices.get(String(device))
       const l = sampleNotices(deviceLang(d?.lang, d?.browser ?? ''), Date.now() / 1000)
-      const schedule = params.get('region') === 'jp' ? null : sampleRift(params.get('rift'), riftAnchor)
-      const rift = { seq: ++riftSeq, schedule }
+      const schedule = region === 'tw' || region === 'jp' ? sampleRift(params.get('rift'), riftAnchor) : null
+      const rift = { seq: ++riftSeq, region, schedule }
       return { ...l, items: [...sent, ...l.items], rift }
     },
     notify_device: ({ id, lang, browser }) => {

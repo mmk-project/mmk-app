@@ -1011,6 +1011,17 @@ fn status_log() -> Option<&'static PathBuf> {
         .as_ref()
 }
 
+// CheckSource can identify a different running client from the one selected
+// by the host. Only a matching live source may authorize reports or feed local alerts.
+fn abyss_source(host: &str, info: &wire::SourceInfo, minor: u32) -> bool {
+    crate::abyss::transport::can_report(host, minor)
+        && info
+            .protocol_version
+            .as_ref()
+            .is_some_and(|version| !version.is_empty())
+        && crate::region::of_wire(info.service()) == Some(host)
+}
+
 impl Ctx {
     /// Recording the packets stopped (or never began): said in the log and in the status bar. The recording is the
     /// only source history can be rebuilt from, so this must not go unseen.
@@ -1067,8 +1078,11 @@ impl Ctx {
         }
         match source {
             Source::Live { device, .. } => {
+                let mut abyss_live = false;
                 let source = match dec.check_source(None) {
                     Ok(info) if info.protocol_version.is_some() => {
+                        abyss_live =
+                            abyss_source(self.store.lock().region(), &info, dec.info.minor);
                         self.tracker.lock().source = crate::history::Source::new(&dec.info, info);
                         None
                     }
@@ -1085,7 +1099,7 @@ impl Ctx {
                     );
                 }
                 let rec = Recorder::new(self.recording.clone());
-                self.pump(&dec, Packets::Live(rec), Some(device), source)
+                self.pump(&dec, Packets::Live(rec), Some(device), source, abyss_live)
             }
             Source::Replay { path, speed } => {
                 // A folder: its recordings one after another, in name (= time) order.
@@ -1108,7 +1122,7 @@ impl Ctx {
                     };
                 self.tracker.lock().source = crate::history::Source::new(&dec.info, info);
                 match Replay::new(files, speed) {
-                    Ok(r) => self.pump(&dec, Packets::Replay(r), None, None),
+                    Ok(r) => self.pump(&dec, Packets::Replay(r), None, None, false),
                     Err(e) => self.set_error(Msg::text(e)),
                 }
             }
@@ -1122,6 +1136,7 @@ impl Ctx {
         mut src: Packets,
         device: Option<String>,
         source_warning: Option<String>,
+        abyss_live: bool,
     ) {
         // No raw packets yet: a live capture's recording tells the core as it starts (`start_live`).
         let started = Tracker::connect(dec, false).and_then(|rx| {
@@ -1135,14 +1150,15 @@ impl Ctx {
         match started {
             Ok(rx) => {
                 // Both Tracker::connect and the actual device start succeeded.
-                let live = device.is_some()
+                let live = abyss_live
+                    && device.is_some()
                     && source_warning.is_none()
                     && !self.stop.load(Ordering::Relaxed);
                 crate::abyss::transport::Host::capture(&self.app, live);
                 if let Some(attempt) = self.startup.lock().take() {
                     attempt.finish(true)
                 }
-                self.count(dec, &mut src, &rx, source_warning)
+                self.count(dec, &mut src, &rx, source_warning, live)
             }
             Err(e) => self.set_error(Msg::text(e)),
         }
@@ -1187,6 +1203,7 @@ impl Ctx {
         src: &mut Packets,
         rx: &Receiver<wire::Events>,
         source_warning: Option<String>,
+        abyss_live: bool,
     ) {
         let mut dirty = false;
         let mut history_dirty = true;
@@ -1275,7 +1292,11 @@ impl Ctx {
                 crate::tracker::apply_at(&self.tracker, got, &mut news, now, |tracker| {
                     crate::profile::told(&mut self.store.lock(), tracker)
                 });
-            if !stopping && !self.stop.load(Ordering::Relaxed) && !applied.abyss.is_empty() {
+            if abyss_live
+                && !stopping
+                && !self.stop.load(Ordering::Relaxed)
+                && !applied.abyss.is_empty()
+            {
                 let _ = self
                     .app
                     .state::<crate::abyss::Inbox>()
@@ -1577,6 +1598,30 @@ mod usage_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn abyss_requires_live_source_for_the_same_host_and_current_contract() {
+        use super::{abyss_source, wire};
+        for (service, host, other) in [
+            (wire::Region::Tw, "tw", "jp"),
+            (wire::Region::Jp, "jp", "tw"),
+        ] {
+            let mut info = wire::SourceInfo {
+                service: service as i32,
+                protocol_version: Some("layout".into()),
+                ..Default::default()
+            };
+            assert!(abyss_source(host, &info, 6));
+            assert!(!abyss_source(host, &info, 5));
+            assert!(!abyss_source(other, &info, 6));
+            assert!(!abyss_source("other", &info, 6));
+            info.service = wire::Region::Unspecified as i32;
+            assert!(!abyss_source(host, &info, 6));
+            info.service = service as i32;
+            info.protocol_version = None;
+            assert!(!abyss_source(host, &info, 6));
+        }
+    }
+
     #[test]
     fn command_once_replay_reports_start_or_failure_without_marking_live_capture() {
         use super::{CaptureAttempt, CaptureStarts};

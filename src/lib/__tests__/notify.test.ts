@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { setLangPref } from '@/lib/i18n'
+import { setGameRegion, setLangPref } from '@/lib/i18n'
 import { ago, channelNames, popsUp, unreadCount, upcomingAt, withNotice } from '@/lib/notify'
 import type { Notification, NotifyList, RiftSchedule } from '@/types'
 
@@ -28,6 +28,7 @@ describe('notify', () => {
       const { createPinia } = await import('pinia')
       const { api } = await import('@/lib/backend')
       const { useNotifyStore } = await import('@/stores/notify')
+      setGameRegion('tw')
       const store = useNotifyStore(createPinia())
       const next = { startsAt: 131_500_000, expiresAt: 132_400_000 }
       const rift: RiftSchedule = {
@@ -78,7 +79,7 @@ describe('notify', () => {
       const { createPinia } = await import('pinia')
       const { api } = await import('@/lib/backend')
       const { useNotifyStore } = await import('@/stores/notify')
-      const { setGameRegion } = await import('@/lib/i18n')
+      setGameRegion('tw')
       const store = useNotifyStore(createPinia())
       const old = Promise.withResolvers<NotifyList>()
       const rift: RiftSchedule = { state: 'unknown', nowMs: 1_000_000, measured: null, next: null, openUntil: null }
@@ -125,7 +126,36 @@ describe('notify', () => {
       expect(current()?.state).toBe('maintenance')
       setGameRegion('jp')
       expect(current()).toBeNull()
+      const ordinary = n(11, { at: Date.now() / 1000 })
+      const notice = n(12, { kind: 'abyss', at: Date.now() / 1000 })
+      vi.mocked(api.notifications).mockResolvedValueOnce({
+        items: [notice, ordinary],
+        upcoming: [notice, ordinary],
+        rift: { ...maintenance, region: 'tw' },
+      })
+      await store.load()
+      expect(store.items).toEqual([ordinary])
+      expect(store.upcoming).toEqual([ordinary])
+      store.updateRift({ seq: 1, region: 'jp', schedule: rift })
+      expect(current()?.state).toBe('unknown')
+      store.updateRift({ ...maintenance, region: 'tw' })
+      store.updateRift(maintenance) // legacy TW host
+      expect(current()?.state).toBe('unknown')
+      store.updateRift({ seq: 2, region: 'jp', schedule: null })
+      store.updateRift({ seq: 1, region: 'jp', schedule: rift })
+      expect(current()).toBeNull()
+      store.updateRift({ seq: 3, region: 'jp', schedule: rift })
+      const late = Promise.withResolvers<NotifyList>()
+      vi.mocked(api.notifications).mockReturnValueOnce(late.promise)
+      const loadingJp = store.load()
       setGameRegion('tw')
+      late.resolve({ ...list, rift: { ...maintenance, region: 'jp' } })
+      await loadingJp
+      expect(current()).toBeNull()
+      store.updateRift(maintenance)
+      expect(current()?.state).toBe('maintenance')
+      setGameRegion('other')
+      store.updateRift({ ...maintenance, seq: 5 })
       expect(current()).toBeNull()
       store.$dispose()
     } finally {

@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { useDisplayTime } from '@/lib/displayTime'
 import { countdown } from '@/lib/format'
-import { gameRegion, t } from '@/lib/i18n'
+import { activeRegion, t } from '@/lib/i18n'
 import { useNotifyStore } from '@/stores/notify'
 import type { RiftWindow } from '@/types'
 import { AvatarRoot, AvatarImage } from 'reka-ui'
@@ -21,16 +21,21 @@ const notify = useNotifyStore()
 const now = useDisplayTime()
 const schedule = computed(() => notify.riftAt(now.value))
 
-// The host sends Unix milliseconds. Show TW wall time even on an overseas viewer.
-function stamp(ms: number) {
-  const iso = new Date(ms + 8 * 3_600_000).toISOString()
+// Use the host's game service even when the viewer is in a different time zone.
+const zone = computed(() => {
+  if (activeRegion.value === 'jp') return { label: t('rift.zoneJp'), hours: 9 }
+  if (activeRegion.value === 'tw') return { label: t('rift.zoneTw'), hours: 8 }
+  return null
+})
+function stamp(ms: number, hours: number) {
+  const iso = new Date(ms + hours * 3_600_000).toISOString()
   return { date: iso.slice(5, 10).replace('-', '/'), clock: iso.slice(11, 16) }
 }
 
 function range(window: RiftWindow | null | undefined) {
-  if (!window) return
-  const start = stamp(window.startsAt)
-  const end = stamp(window.expiresAt)
+  if (!window || !zone.value) return
+  const start = stamp(window.startsAt, zone.value.hours)
+  const end = stamp(window.expiresAt, zone.value.hours)
   return {
     start: start.date + ' ' + start.clock,
     end: (end.date === start.date ? '' : end.date + ' ') + end.clock,
@@ -45,7 +50,6 @@ const times = computed(() => [
 ])
 const status = computed(() => {
   const s = schedule.value
-  if (gameRegion.value === 'jp') return { label: t('rift.unsupported') }
   if (s?.state === 'open' && s.measured)
     return { label: t('rift.open'), time: countdown((s.measured.expiresAt - s.nowMs) / 1000), open: true }
   if (s?.state === 'forecast' && s.next) {
@@ -59,11 +63,7 @@ const status = computed(() => {
 </script>
 
 <template>
-  <section
-    data-testid="rift"
-    :aria-label="t(hero || dashboard ? 'rift.heading' : 'rift.title')"
-    class="rift min-w-0 tabular-nums"
-  >
+  <section data-testid="rift" :aria-label="t('rift.heading')" class="rift min-w-0 tabular-nums">
     <div v-if="hero || dashboard" class="banner relative isolate grid items-center bg-panel wrap-anywhere">
       <RiftVista :icon="icon" class="-z-1" />
       <div class="details">
@@ -80,7 +80,7 @@ const status = computed(() => {
             class="ctl-focus grid place-items-center cursor-pointer text-chip hover:text-strong"
             ><UiIcon name="lastSeen" class="size-[1.2em]!"
           /></InfoTip>
-          <span v-if="gameRegion !== 'jp'" class="zone text-chip">{{ t('rift.zone') }}</span>
+          <span v-if="zone" class="zone text-chip">{{ zone.label }}</span>
         </div>
         <div class="timing flex items-center flex-wrap">
           <span v-if="status.open || !status.time" :class="status.open ? 'text-guaranteed' : 'text-chip'">{{
@@ -102,9 +102,9 @@ const status = computed(() => {
     <div v-else class="schedule" :class="{ compact }">
       <div class="title flex items-center gap-x-2 gap-y-0.5 flex-wrap">
         <strong class="flex items-center gap-1.5 text-hit-target">
-          <UiIcon v-if="!compact" name="ongoing" :size="20" />{{ t('rift.title') }}
+          <UiIcon v-if="!compact" name="ongoing" :size="20" />{{ t('rift.heading') }}
         </strong>
-        <span v-if="gameRegion !== 'jp'" class="zone text-muted">{{ t('rift.zone') }}</span>
+        <span v-if="zone" class="zone text-muted">{{ zone.label }}</span>
       </div>
       <div class="state flex items-center gap-x-2 flex-wrap" :class="status.open ? 'text-guaranteed' : 'text-chip'">
         <span>{{ status.label }}</span>

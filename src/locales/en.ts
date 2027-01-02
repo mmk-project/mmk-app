@@ -469,10 +469,10 @@ export default {
   'notice.test.title': 'MMK notification',
   'notice.unknownWord': '(unknown)',
   'notice.summonCircle.title': 'Summoning barrier reminder',
-  'notice.abyss.title': 'Purple rift reminder',
+  'notice.abyss.title': 'Black Hole to the Abyss reminder',
   'notice.abyss.preview': 'Time: {start} – {end}',
-  'notice.abyss.open': 'The purple rift is open. Time: {start} – {end}',
-  'notice.abyss.hint': 'Purple rift signal detected. The rift may already be open.',
+  'notice.abyss.open': 'The Black Hole to the Abyss is open. Time: {start} – {end}',
+  'notice.abyss.hint': 'Black Hole to the Abyss signal detected. It may already be open.',
   'notice.summonCircle.body': '{who} · Remaining rewards: {left}',
   'notice.weekly.title': 'Weekly missions unfinished',
 
@@ -544,8 +544,8 @@ export default {
   // rift
   'rift.heading': 'Black Hole to the Abyss',
   'rift.previous': 'Last opening',
-  'rift.title': 'Purple rift',
-  'rift.zone': 'TW UTC+8',
+  'rift.zoneJp': 'JP UTC+9',
+  'rift.zoneTw': 'TW UTC+8',
   'rift.measured': 'Last observed',
   'rift.next': 'Next estimate',
   'rift.open': 'Open',
@@ -554,7 +554,6 @@ export default {
   'rift.maintenance': 'Under maintenance',
   'rift.expired': 'Schedule expired',
   'rift.unknown': 'No schedule yet',
-  'rift.unsupported': 'TW server only',
 
   // scan
   'scan.cameraDenied': 'Can’t open the camera: allow camera access or paste the link.',
