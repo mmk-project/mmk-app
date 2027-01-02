@@ -393,9 +393,13 @@ h2 span {
     --ring-size: clamp(1.75rem, 8.8cqh, 2.25rem);
     font-size: 0.6875rem;
     line-height: 1.15;
-    grid-template-areas: 'rift summary' 'dungeons jobs' 'work jobs';
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: 'rift summary summary' 'dungeons dungeons jobs' 'work work jobs';
+    grid-template-columns: 50% minmax(0, 1fr) calc(100% / 3);
     grid-template-rows: auto 1fr auto;
+  }
+  :root[data-short] .dungeons {
+    width: 50cqw;
+    justify-self: center;
   }
   :root[data-short] .jobs {
     @apply min-h-0;
@@ -424,6 +428,11 @@ h2 span {
   }
   :root[data-short] h2 > a {
     font-size: 1.1em;
+  }
+}
+@container dashboard (width >= 47.5rem) {
+  :root[data-short] .board {
+    grid-template-columns: 50% minmax(0, 1fr) 25%;
   }
 }
 @container dashboard (31rem <= width < 40rem) {

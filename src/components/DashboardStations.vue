@@ -208,6 +208,11 @@ h3 {
     margin-top: 0.2em;
     gap: 1px;
   }
+  :root[data-short] .slot {
+    max-width: 2.3cqw;
+    width: 100%;
+    justify-self: center;
+  }
 }
 @container dashboard (31rem <= width < 40rem) {
   :root[data-short] .stations {

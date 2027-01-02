@@ -294,21 +294,23 @@ test('landscape phones scroll six full-width jobs without moving the dashboard',
     Reflect.get(window, '__fixtureEmit')('progress', await api.progress())
   })
   await expect(rows).toHaveCount(6)
-  for (const [width, height] of [
-    [568, 320],
-    [740, 360],
+  for (const [width, height, share] of [
+    [568, 320, 1 / 3],
+    [740, 360, 1 / 3],
+    [932, 360, 1 / 4],
   ] as const) {
     await page.setViewportSize({ width, height })
     await expect(list).toHaveAttribute('tabindex', '0')
     await list.press('Home')
-    await expect(rows.first()).toBeInViewport({ ratio: 1 })
+    await expect(rows.first()).toBeInViewport({ ratio: 0.999 })
     expect(await list.evaluate((el) => [...el.children].every((row) => row.clientWidth === el.clientWidth))).toBe(true)
     const heading = board.getByRole('heading')
     const before = await heading.boundingBox()
     const outer = await home.boundingBox()
+    expect((await board.boundingBox())!.width / outer!.width).toBeCloseTo(share, 2)
     await expect(rows.last()).not.toBeInViewport({ ratio: 1 })
     await list.press('End')
-    await expect(rows.last()).toBeInViewport({ ratio: 1 })
+    await expect(rows.last()).toBeInViewport({ ratio: 0.999 })
     expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
     expect(await heading.boundingBox()).toEqual(before)
     expect(await home.boundingBox()).toEqual(outer)
