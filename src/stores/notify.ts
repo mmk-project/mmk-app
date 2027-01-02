@@ -4,7 +4,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { api, readOnly } from '@/lib/backend'
 import { activeRegion, lang, langPref } from '@/lib/i18n'
-import { browserTag, DEFAULT_PREFS, deviceId, popsUp, unreadCount, withNotice } from '@/lib/notify'
+import { browserTag, DEFAULT_PREFS, deviceId, popsUp, unreadIds as findUnread, withNotice } from '@/lib/notify'
 import { usePersisted } from '@/lib/persisted'
 import type { DevicePrefs, Notification, RiftSample, RiftSchedule } from '@/types'
 import { report } from '@/lib/report'
@@ -18,10 +18,25 @@ export const useNotifyStore = defineStore('notify', () => {
   const items = ref<Notification[]>([])
   const upcoming = ref<Notification[]>([])
   const toasts = ref<Notification[]>([])
-  /** The id of the newest notice looked at. */
+  // The legacy cursor covered shared notices and TW rifts. Save its TW value before the shared cursor changes.
   const seen = usePersisted<number>('mmk.notify.seen', 0)
+  const riftSeen = usePersisted<Partial<Record<'tw' | 'jp', number>>>('mmk.notify.riftSeen', {})
+  const lastRift = (region: 'tw' | 'jp') => riftSeen.value[region] ?? (region === 'tw' ? seen.value : 0)
   const prefs = usePersisted<DevicePrefs>('mmk.notify.prefs', DEFAULT_PREFS)
-  const unread = computed(() => unreadCount(items.value, seen.value))
+  const unreadIds = computed(() =>
+    findUnread(items.value, seen.value, activeRegion.value ? lastRift(activeRegion.value) : 0),
+  )
+  const unread = computed(() => unreadIds.value.size)
+
+  // Only reset a cursor against its own list when the host's file starts over.
+  function updateSeen(advance: typeof Math.max, region: typeof activeRegion.value) {
+    const newest = (rift: boolean) => items.value.find((n) => (n.kind === 'abyss') === rift)?.id ?? 0
+    const shared = advance(seen.value, newest(false))
+    const next = { tw: lastRift('tw'), jp: lastRift('jp') }
+    if (region) next[region] = advance(next[region], newest(true))
+    if (shared !== seen.value || (region && next[region] !== lastRift(region))) riftSeen.value = next
+    seen.value = shared
+  }
 
   const sample = shallowRef<{ data: RiftSchedule; received: number; mono: number } | null>(null)
   let epoch = 0
@@ -123,9 +138,7 @@ export const useNotifyStore = defineStore('notify', () => {
       const visible = (n: Notification) => n.kind !== 'abyss' || sameRegion(l.rift)
       items.value = l.items.filter((n) => n.at > asOf.value - DAY && visible(n))
       upcoming.value = l.upcoming.filter(visible)
-      // The host's list started over (another game service, or its file was removed): what was seen is of the old one.
-      const top = l.items[0]?.id ?? 0
-      if (top < seen.value) seen.value = top
+      updateSeen(Math.min, sameRegion(l.rift) ? activeRegion.value : null)
     } catch (e) {
       // Asked again on the next reconnect.
       if (current === request && connection === epoch && before === sequence) sample.value = null
@@ -167,7 +180,7 @@ export const useNotifyStore = defineStore('notify', () => {
   }
   /** Every notice listed is seen now. */
   function markRead() {
-    seen.value = Math.max(seen.value, items.value[0]?.id ?? 0)
+    updateSeen(Math.max, activeRegion.value)
   }
 
   let started = false
@@ -191,6 +204,7 @@ export const useNotifyStore = defineStore('notify', () => {
     seen,
     prefs,
     unread,
+    unreadIds,
     riftAt,
     updateRift,
     load,

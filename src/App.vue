@@ -107,7 +107,7 @@ function notice(n: Notification) {
     (n.failed.length ? ' ' + t('notify.notDeliveredTo', { channels: channelNames(n.failed) }) : '')
   return { icon: icons[n.kind], title: n.title, body, time: ago(n.at, notify.asOf) }
 }
-const notices = computed(() => notify.items.map(notice))
+const notices = computed(() => notify.items.map((n) => ({ ...notice(n), unread: notify.unreadIds.has(n.id) })))
 const upcoming = computed(() =>
   notify.upcoming.map((n) => {
     const label = (n.kind === 'altering' || n.kind === 'alteringAll' ? n.body : n.character) || t('common.accountWide')

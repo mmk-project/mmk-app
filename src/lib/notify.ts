@@ -29,9 +29,9 @@ export function popsUp(n: Notification, prefs: DevicePrefs, remote: boolean): bo
   return n.channels.includes(remote ? 'remote' : 'app') && prefs.toasts && !n.quiet && !prefs.muted.includes(n.kind)
 }
 
-/** How many of `items` came after the last one seen (`seen`: its id). */
-export function unreadCount(items: readonly Notification[], seen: number): number {
-  return items.filter((n) => n.id > seen).length
+/** A newer shared notice may already be read while an older regional one is still unread. */
+export function unreadIds(items: readonly Notification[], seen: number, riftSeen: number): Set<number> {
+  return new Set(items.filter((n) => n.id > (n.kind === 'abyss' ? riftSeen : seen)).map((n) => n.id))
 }
 
 /** `n` put first in `items`, once (the host sends each once, but a reconnect can bring it again). */
