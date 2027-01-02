@@ -11,7 +11,13 @@ test('home keeps live team DPS and target health independent of personal stats a
   await open(page, { viewer: true, fights: [DUNGEON] })
   const card = page.getByTestId('dashboard-combat')
   const bar = card.getByRole('meter')
-  await expect(card).toHaveText('等待戰鬥')
+  const title = card.getByRole('heading', { name: '即時戰況' })
+  const spark = card.locator('canvas[data-spark="dps"]')
+  await expect(title).toBeVisible()
+  await expect(title.locator('svg').first()).toBeVisible()
+  await expect(title.locator('svg').nth(1)).toBeVisible()
+  await expect(card).toContainText('等待戰鬥')
+  await expect(spark).toHaveCount(0)
   const idle = await card.boundingBox()
   const view = { ...fixture(DUNGEON).frames.at(-1)!.view, dps: 12345678 }
   await emit(page, 'meter', { ...view, target: null })
@@ -19,6 +25,18 @@ test('home keeps live team DPS and target health independent of personal stats a
   await expect(card).toContainText('全隊 DPS')
   await expect(card).toContainText('12.3M')
   await expect(bar).toHaveCount(0)
+  await expect(title).toBeVisible()
+  await expect(spark).toBeVisible()
+  await expect
+    .poll(() =>
+      spark.evaluate((el: HTMLCanvasElement) =>
+        el
+          .getContext('2d')!
+          .getImageData(0, 0, el.width, el.height)
+          .data.some((value) => value !== 0),
+      ),
+    )
+    .toBe(true)
   const target = {
     id: '9007199254740993',
     instance: '1',
@@ -32,6 +50,8 @@ test('home keeps live team DPS and target health independent of personal stats a
   await expect(card).toContainText(target.name)
   await expect(bar).toHaveAttribute('aria-valuenow', '58.3')
   await expect(card).toContainText('58.3%')
+  await expect(title).toBeVisible()
+  await expect(spark).toBeVisible()
   expect(await card.boundingBox()).toEqual(idle)
   await page.getByTestId('character').click()
   await page.getByRole('option').nth(1).click()
@@ -44,9 +64,11 @@ test('home keeps live team DPS and target health independent of personal stats a
   await expect(bar).toHaveCount(0)
   await expect(card).not.toContainText('%')
   await emit(page, 'meter', { ...view, target, hits: 0 })
-  await expect(card).toHaveText('等待戰鬥')
+  await expect(card).toContainText('等待戰鬥')
+  await expect(card).not.toContainText(/DPS|訓練目標|12.3M/)
+  await expect(spark).toHaveCount(0)
   await expect(bar).toHaveCount(0)
-  await card.click()
+  await title.locator('svg').nth(1).click()
   await expect(page).toHaveURL(/#\/meter$/)
 })
 
@@ -359,6 +381,17 @@ test('landscape phones scroll six full-width jobs without moving the dashboard',
   await expect(rows).toHaveCount(6)
   await expect(board).not.toContainText('未接取')
   await expect(board).toContainText('0/6')
+  const combat = home.getByTestId('dashboard-combat')
+  const view = fixture(DUNGEON).frames.at(-1)!.view
+  const target = {
+    id: '1',
+    instance: '1',
+    npc: null,
+    name: '訓練目標',
+    current: '525000000',
+    maximum: '900000000',
+    effects: [],
+  }
   for (const [width, height] of [
     [568, 320],
     [740, 360],
@@ -377,7 +410,19 @@ test('landscape phones scroll six full-width jobs without moving the dashboard',
     const work = home.locator('.work')
     const left = (await dungeons.boundingBox())!
     expect(left.width / outer!.width).toBeCloseTo(0.4, 2)
-    const center = (await home.getByTestId('dashboard-combat').boundingBox())!
+    const center = (await combat.boundingBox())!
+    await emit(page, 'meter', { ...view, target })
+    const health = combat.getByText('525,000,000 / 900,000,000')
+    await expect(health).toBeInViewport({ ratio: 1 })
+    await expect(combat.getByRole('meter')).toBeVisible()
+    await expect(combat.getByText('58.3%')).toBeVisible()
+    expect((await health.boundingBox())!.y).toBeGreaterThan((await combat.getByText(target.name).boundingBox())!.y)
+    expect(
+      await health.evaluate(
+        (el) => el.scrollWidth <= el.clientWidth && el.clientHeight < 2 * parseFloat(getComputedStyle(el).lineHeight),
+      ),
+    ).toBe(true)
+    expect(await combat.boundingBox()).toEqual(center)
     const right = (await board.boundingBox())!
     expect(right.width / outer!.width).toBeCloseTo(0.31, 2)
     expect(left.x + left.width).toBeCloseTo(center.x, 0)
@@ -404,6 +449,7 @@ test('landscape phones scroll six full-width jobs without moving the dashboard',
     expect(await heading.boundingBox()).toEqual(before)
     expect(await home.boundingBox()).toEqual(outer)
     await fits(page)
+    await emit(page, 'meter', { ...view, hits: 0 })
     await page.setViewportSize({ width: height, height: width })
     await expect(page.locator('#page-header time')).toBeHidden()
     await expect(list).toHaveCSS('overflow-y', 'visible')

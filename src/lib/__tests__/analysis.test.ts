@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { chartActors, liveParty } from '@/lib/party'
-import { groupAverage, analysisRows, inRange, statLines, best, buildFight, folded, gaps, hitKindRates, skillRows, spanOf, spanSecs, stats, type Naming } from '@/lib/analysis'
+import { groupAverage, analysisRows, inRange, dpsLine, statLines, best, buildFight, folded, gaps, hitKindRates, skillRows, spanOf, spanSecs, stats, type Naming } from '@/lib/analysis'
 import type { ActorSeries, ActorView, MeterView, TimelineDetail } from '@/types'
 import { detailStamp, healthAt } from '@/lib/detail'
 
@@ -285,6 +285,11 @@ describe('hitKindRates', () => {
     expect(hitKindRates([actor(3, { kind: 'pet', hits: 5 })])).toBeNull()
     expect(hitKindRates([])).toBeNull()
   })
+})
+
+it('plots running team DPS through quiet slots and a partial final step without actor detail', () => {
+  expect(Array.from(dpsLine([30, 0, 20], 0.5, 1.25))).toEqual([60, 30, 40])
+  expect(dpsLine([], 1, 0)).toHaveLength(0)
 })
 
 it('accumulates sparse hits through quiet slots and resets at the exact selection bounds', () => {
