@@ -7,7 +7,7 @@ Use stable Rust and Node.js. Run `npm ci` to install the locked dependencies and
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Run the Tauri desktop app with Vite |
-| `npm run dev:ui` | Run the browser UI with [saved examples](../tests/e2e/README.md) |
+| `npm run dev:ui` | Run the browser UI with [saved examples](tests/e2e/README.md) |
 | `npm run build` / `npm run build:release` | Build a debug or release executable |
 | `npm run type-check` | Check Vue and TypeScript |
 | `npm run lint` | Check the frontend, browser tests and tools with ESLint |
@@ -114,7 +114,7 @@ Set a separate `MMK_DATA_DIR` for launch-time playback with `MMK_REPLAY=<file.pc
 
 Add each key to `src/locales/zh-TW.ts`, `ja.ts` and `en.ts`. Name keys by location, such as `settings.capture.nic`. Use `common` for shared labels. Render with `t(key, values)`, use `{name}` for a value or `{n|one|other}` for a count, and mark stored keys with `N(key)`.
 
-Rust sends a `Msg` with an `err.` or `status.` key and any named values. Keep system messages as `Msg::text`. Preserve failed calls with `asMsg(e)` and display them with `host()`. Run `npm run locales:check`, `npm run types:check` and the [translation tests](../src/lib/__tests__/i18n.test.ts).
+Rust sends a `Msg` with an `err.` or `status.` key and any named values. Keep system messages as `Msg::text`. Preserve failed calls with `asMsg(e)` and display them with `host()`. Run `npm run locales:check`, `npm run types:check` and the [translation tests](src/lib/__tests__/i18n.test.ts).
 
 ## Before publishing
 
@@ -127,12 +127,12 @@ This repository is public. Use fictional examples. Keep recordings and personal 
 
 ## Tests and releases
 
-Linux CI runs the shared Rust tests and Vitest. The Windows job builds and verifies the desktop executable after those tests pass. Run `npm test` on Windows for desktop tests. [Playwright](../tests/e2e/README.md) runs locally. The merge gate checks draft status, the `hold` label and a Conventional Commits title.
+Linux CI runs the shared Rust tests and Vitest. The Windows job builds and verifies the desktop executable after those tests pass. Run `npm test` on Windows for desktop tests. [Playwright](tests/e2e/README.md) runs locally. The merge gate checks draft status, the `hold` label and a Conventional Commits title.
 
-Use [testkit](../tests/testkit/src/lib.rs) for reproducible events and stateful sessions. Set `PROPTEST_RNG_SEED=1` to match Linux CI. For local DLL integration tests, set `MMK_CORE_DLL` to a trusted compatible file and explicitly select the ignored tests. They require the DLL when run.
+Use [testkit](tests/testkit/src/lib.rs) for reproducible events and stateful sessions. Set `PROPTEST_RNG_SEED=1` to match Linux CI. For local DLL integration tests, set `MMK_CORE_DLL` to a trusted compatible file and explicitly select the ignored tests. They require the DLL when run.
 
-[The meter build](../meter/build.rs) hashes `meter/src`, `proto/src` and `proto/proto` for `RULES_VERSION`. Even edits to comments there can invalidate saved summaries.
+[The meter build](meter/build.rs) hashes `meter/src`, `proto/src` and `proto/proto` for `RULES_VERSION`. Even edits to comments there can invalidate saved summaries.
 
-The app version is `[workspace.package].version` in `Cargo.toml`. Before 1.0, increment MINOR for features and breaking changes, PATCH for fixes. From 1.0, use [SemVer](https://semver.org). See [the contract](../proto/proto/mmk.proto) for compatibility rules. The record and container formats have separate counters, `CODEC_VERSION` and `CONTAINER_VERSION`.
+The app version is `[workspace.package].version` in `Cargo.toml`. Before 1.0, increment MINOR for features and breaking changes, PATCH for fixes. From 1.0, use [SemVer](https://semver.org). See [the contract](proto/proto/mmk.proto) for compatibility rules. The record and container formats have separate counters, `CODEC_VERSION` and `CONTAINER_VERSION`.
 
-Draft a GitHub release for `vX.Y.Z` with its notes, then push the matching tag. The [release workflow](../.github/workflows/release.yml) checks the version, builds and signs the executable, uploads `MMK.exe`, `MMK.exe.sig` and `latest.json`, then publishes the draft.
+Draft a GitHub release for `vX.Y.Z` with its notes, then push the matching tag. The [release workflow](.github/workflows/release.yml) checks the version, builds and signs the executable, uploads `MMK.exe`, `MMK.exe.sig` and `latest.json`, then publishes the draft.

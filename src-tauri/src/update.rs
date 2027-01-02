@@ -77,7 +77,7 @@ pub(crate) fn get(url: &str, progress: &dyn Fn(u64, u64)) -> Result<Vec<u8>, Msg
 }
 
 /// A release's version as every release file and file name writes it: `MAJOR.MINOR.PATCH` and nothing else (no `v`,
-/// no spaces, no pre-release or build part; docs/CONTRIBUTING.md, Versioning). Anything else is None: it is refused, not
+/// no spaces, no pre-release or build part; CONTRIBUTING.md, Versioning). Anything else is None: it is refused, not
 /// read as some version close to it.
 pub(crate) fn version(v: &str) -> Option<semver::Version> {
     semver::Version::parse(v)

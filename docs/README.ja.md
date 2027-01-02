@@ -11,4 +11,4 @@ MMK は非公式ツールです。通信を受動的に読み取り、ゲーム�
 
 [リモート表示](GUIDE.ja.md#remote)はプライベートネットワークでご利用ください。[スマホへのプッシュ通知](GUIDE.ja.md#home-screen)には [HTTPS](GUIDE.ja.md#tailscale) が必要です。
 
-[使い方](GUIDE.ja.md) · [よくある質問](GUIDE.ja.md#help) · [問題を報告](https://github.com/mmk-project/mmk-app/issues) · [開発に参加](CONTRIBUTING.md) · [MIT ライセンス](../LICENSE)
+[使い方](GUIDE.ja.md) · [よくある質問](GUIDE.ja.md#help) · [問題を報告](https://github.com/mmk-project/mmk-app/issues) · [開発に参加](../CONTRIBUTING.md) · [MIT ライセンス](../LICENSE)
