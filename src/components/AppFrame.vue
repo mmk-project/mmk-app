@@ -46,7 +46,7 @@ const props = defineProps<{
     app: Usage
     ui: Usage
   }
-  notices: readonly (Notice & { body: string })[]
+  notices: readonly (Notice & { body: string; unread: boolean })[]
   upcoming: readonly Notice[]
   updateReminder: { version: string; showToast: boolean } | null
   updateDisabled: boolean
@@ -527,9 +527,9 @@ watch(toasts, (items) => trimToasts(items, close, 3))
                         v-for="(notice, i) in notices"
                         :key="i"
                         class="flex items-start gap-2 px-3 py-2"
-                        :class="{ 'bg-raised/40': i < unread }"
+                        :class="{ 'bg-raised/40': notice.unread }"
                       >
-                        <UiIcon :name="notice.icon" :size="18" :class="i < unread ? 'text-accent' : 'text-chip'" />
+                        <UiIcon :name="notice.icon" :size="18" :class="notice.unread ? 'text-accent' : 'text-chip'" />
                         <div class="min-w-0 flex-1 wrap-anywhere">
                           <strong>{{ notice.title }}</strong>
                           <div class="text-xs text-muted">{{ notice.body }}</div>

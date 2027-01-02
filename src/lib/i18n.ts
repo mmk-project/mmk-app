@@ -51,6 +51,8 @@ function stored(): LangPref {
 /** The service MMK follows ("tw", "jp"), as the host last said; null until known. Remembered like the choice, to
  * start in the right language before the host answers. */
 export const gameRegion = ref<string | null>(storedRegion())
+/** Only the connected host can select regional data. The remembered language hint may be stale. */
+export const activeRegion = ref<'tw' | 'jp' | null>(null)
 function storedRegion(): string | null {
   try {
     const v = localStorage.getItem(REGION_KEY)
@@ -62,7 +64,11 @@ function storedRegion(): string | null {
 }
 /** The host's service (`region_info.active`): the language of `region` follows it, with no restart of the page. */
 export function setGameRegion(r: string) {
-  if (r !== 'tw' && r !== 'jp') return
+  if (r !== 'tw' && r !== 'jp') {
+    activeRegion.value = null
+    return
+  }
+  activeRegion.value = r
   gameRegion.value = r
   try {
     localStorage.setItem(REGION_KEY, r)

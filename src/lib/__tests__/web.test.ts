@@ -56,6 +56,8 @@ describe('a viewer whose connection comes back', () => {
   it('withdraws the live rift on disconnect and requests the host list again on reconnect', async () => {
     const web = await createWeb()
     const updates: unknown[] = []
+    const regions: string[] = []
+    await web.listen<{ active: string }>('region', (value) => regions.push(value.active))
     await web.listen('rift', (value) => updates.push(value))
     await web.listen('notices', () => updates.push('reload'))
     const source = FakeSource.last
@@ -72,6 +74,7 @@ describe('a viewer whose connection comes back', () => {
     source.emit('rift', sample)
     source.emit('error')
     expect(updates).toEqual([sample, null])
+    expect(regions).toEqual([''])
     answers.notifications = { items: [], upcoming: [], rift: sample }
     try {
       const list = await web.invoke<{ rift?: unknown }>('notifications')
@@ -79,8 +82,14 @@ describe('a viewer whose connection comes back', () => {
     } finally {
       delete answers.notifications
     }
-    source.emit('open')
-    await vi.waitFor(() => expect(updates).toEqual([sample, null, 'reload']))
+    answers.region_info = { active: 'jp' }
+    try {
+      source.emit('open')
+      await vi.waitFor(() => expect(updates).toEqual([sample, null, 'reload']))
+      expect(regions).toEqual(['', 'jp'])
+    } finally {
+      delete answers.region_info
+    }
   })
 
   it('revokes authority on disconnect and keeps newer status while the old reply is pending', async () => {

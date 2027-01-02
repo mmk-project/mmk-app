@@ -458,10 +458,10 @@ const zhTW = {
   'notice.test.title': 'MMK 通知',
   'notice.unknownWord': '（不明）',
   'notice.summonCircle.title': '召喚結界提醒',
-  'notice.abyss.title': '紫洞提醒',
+  'notice.abyss.title': '通往深淵的黑色坑洞提醒',
   'notice.abyss.preview': '時段：{start} ~ {end}',
-  'notice.abyss.open': '紫洞已開放，時段：{start} ~ {end}',
-  'notice.abyss.hint': '偵測到紫洞訊號，紫洞可能已經開放。',
+  'notice.abyss.open': '通往深淵的黑色坑洞已開放，時段：{start} ~ {end}',
+  'notice.abyss.hint': '偵測到通往深淵的黑色坑洞訊號，可能已經開放。',
   'notice.summonCircle.body': '{who}・剩餘可領獎次數 {left} 次',
   'notice.weekly.title': '每週任務還沒完成',
 
@@ -533,8 +533,8 @@ const zhTW = {
   // rift
   'rift.heading': '通往深淵的黑色坑洞',
   'rift.previous': '上次開放',
-  'rift.title': '紫洞',
-  'rift.zone': '台服 UTC+8',
+  'rift.zoneJp': '日服 UTC+9',
+  'rift.zoneTw': '台服 UTC+8',
   'rift.measured': '最近實測',
   'rift.next': '下次預估',
   'rift.open': '開放中',
@@ -543,7 +543,6 @@ const zhTW = {
   'rift.maintenance': '維護中',
   'rift.expired': '時段已過期',
   'rift.unknown': '暫無時段資料',
-  'rift.unsupported': '僅支援台服',
 
   // scan
   'scan.cameraDenied': '無法開啟相機，請允許相機權限或改貼上連結。',

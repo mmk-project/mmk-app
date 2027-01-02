@@ -1345,9 +1345,10 @@ fn notice_plan(
     dispatch: bool,
 ) -> Option<(Vec<notify::Planned>, notify::PlanScope)> {
     let st = app.state::<App>();
-    let rift = st.region.region == "tw" && replay().is_none();
-    let rift_plan = |login: Option<(String, f64)>| {
+    let rift = abyss::Region::from_host(st.region.region).filter(|_| replay().is_none());
+    let rift_plan = |region, login: Option<(String, f64)>| {
         app.state::<notify::Notifier>().plan_abyss(
+            region,
             login.as_ref().map(|(id, _)| id.as_str()),
             rules,
             now,
@@ -1355,9 +1356,9 @@ fn notice_plan(
         )
     };
     let Some(game) = st.game.get() else {
-        return rift.then(|| {
+        return rift.map(|region| {
             let login = st.engine.tracker.lock().live_login();
-            (rift_plan(login), notify::PlanScope::AbyssOnly)
+            (rift_plan(region, login), notify::PlanScope::AbyssOnly)
         });
     };
     let barter = get_barter(app.state());
@@ -1374,8 +1375,8 @@ fn notice_plan(
         rules,
         now,
     );
-    if rift {
-        plan.extend(rift_plan(login));
+    if let Some(region) = rift {
+        plan.extend(rift_plan(region, login));
         plan.sort_by(|a, b| a.at.total_cmp(&b.at).then_with(|| a.key.cmp(&b.key)));
     }
     let mut unknown = std::collections::BTreeMap::new();
@@ -1422,17 +1423,19 @@ fn notifications(app: AppHandle, device: Option<String>) -> notify::NotifyList {
     let plan = notice_plan(&app, now, &rules, false)
         .map(|(plan, _)| plan)
         .unwrap_or_default();
-    let region = app.state::<App>().region.region;
+    let region = abyss::Region::from_host(app.state::<App>().region.region);
     let replaying = replay().is_some();
     let notifier = app.state::<notify::Notifier>();
     let store = notifier.store.lock();
-    let mut list = store.list(&plan, now, lang);
-    list.rift = Some(store.abyss.sample(
-        region,
-        replaying,
-        &rules,
-        abyss::Clock::at(notify::unix_now()),
-    ));
+    let mut list = store.list(region, &plan, now, lang);
+    list.rift = region.map(|region| {
+        store.rift_sample(
+            region,
+            replaying,
+            &rules,
+            abyss::Clock::at(notify::unix_now()),
+        )
+    });
     list
 }
 
@@ -1570,19 +1573,21 @@ fn watch_notices(app: AppHandle, inbox: std::sync::mpsc::Receiver<Vec<abyss::Inp
             // Changes can arrive without a notice. Send only the small projection,
             // after releasing the store and before any potentially slow delivery.
             let replaying = replay().is_some();
-            let sample = notifier.store.lock().abyss.sample(
-                st.region.region,
-                replaying,
-                &rules,
-                abyss::Clock::at(notify::unix_now()),
-            );
-            let rift = sample.schedule;
-            if match (&rift, &last_rift) {
-                (Some(current), Some(prior)) => current.changed_since(prior),
-                _ => rift.is_some() != last_rift.is_some(),
-            } {
-                last_rift = rift;
-                web::emit_rift(&app, sample);
+            if let Some(region) = abyss::Region::from_host(st.region.region) {
+                let sample = notifier.store.lock().rift_sample(
+                    region,
+                    replaying,
+                    &rules,
+                    abyss::Clock::at(notify::unix_now()),
+                );
+                let rift = sample.schedule;
+                if match (&rift, &last_rift) {
+                    (Some(current), Some(prior)) => current.changed_since(prior),
+                    _ => rift.is_some() != last_rift.is_some(),
+                } {
+                    last_rift = rift;
+                    web::emit_rift(&app, sample);
+                }
             }
             if let Some((plan, scope)) = planned {
                 let quiet = rules.quiet.contains(engine::local_minute(now));
@@ -1620,7 +1625,9 @@ fn wait_for_notices(
         match inbox.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
             Ok(mut batch) => {
                 batch.extend(inbox.try_iter().flatten());
-                if region == "tw" && notifier.observe_abyss(batch, notify::unix_now()) {
+                if let Some(region) = abyss::Region::from_host(region)
+                    && notifier.observe_abyss(region, batch, notify::unix_now())
+                {
                     break;
                 }
             }

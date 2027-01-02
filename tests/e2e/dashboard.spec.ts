@@ -200,8 +200,21 @@ test('forecast stays unconfirmed and a host update replaces its countdown immedi
   await emit(page, 'rift', { seq: 201, schedule: { ...empty, state: 'expired' } })
   await expect(rift).toContainText('時段已過期')
   await open(page, { region: 'jp', rift: 'open' })
-  await expect(rift).toContainText('僅支援台服')
-  await expect(rift.locator('[data-countdown]')).toHaveCount(0)
+  await expect(rift).toContainText('日服 UTC+9')
+  await expect(rift).toContainText('開放中')
+  await expect(rift.locator('[data-countdown]')).toBeVisible()
+  const start = Date.parse('2026-12-31T23:55:00+09:00')
+  const measured = { startsAt: start, expiresAt: start + 900_000 }
+  await emit(page, 'rift', {
+    region: 'jp',
+    seq: 100,
+    schedule: { nowMs: start + 120_000, state: 'open', measured, next: null, openUntil: measured.expiresAt },
+  })
+  await expect(rift).toContainText('12/31 23:55')
+  await expect(rift).toContainText('01/01 00:10')
+  await go(page, '#/progress')
+  await expect(rift).toContainText('日服 UTC+9')
+  await expect(rift).toContainText('01/01 00:10')
 })
 
 test('only a measured opening counts down to close, with both TW dates over midnight', async ({ page }) => {

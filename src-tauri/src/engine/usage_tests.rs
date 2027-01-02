@@ -129,7 +129,7 @@ fn blocked_usage_allows_shutdown() {
     let (tx, rx) = channel();
     let capture = thread::spawn(move || {
         let mut src = Packets::Live(Recorder::new(ctx.recording.clone()));
-        ctx.count(&core, &mut src, &rx, Some("test warning".into()));
+        ctx.count(&core, &mut src, &rx, Some("test warning".into()), false);
     });
     *engine.running.lock() = Some((stop, capture));
     started.recv_timeout(TIMEOUT).expect("sampling never began");

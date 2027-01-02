@@ -69,6 +69,7 @@ export async function createWeb(): Promise<Backend> {
     s.addEventListener('error', () => {
       if (s !== source) return
       ++connection
+      fire('region', { active: '' })
       fire('rift', null)
       fire('web-role', false)
       lost = true
@@ -150,6 +151,7 @@ export async function createWeb(): Promise<Backend> {
     if (requestedKey !== key) throw new KeyRejected(t('viewer.wrongKey'))
     if (r.status === 401 || r.status === 403) fire('web-role', false)
     if (r.status === 401) {
+      fire('region', { active: '' })
       fire('rift', null)
       failed(order, 'auth')
       throw new KeyRejected(t('viewer.wrongKey'))
@@ -260,6 +262,7 @@ export async function createWeb(): Promise<Backend> {
           show(null)
           source?.close()
           source = null
+          fire('region', { active: '' })
           fire('rift', null)
           fire('web-role', admin)
           lost = true

@@ -13,6 +13,7 @@
 //! language a notice.
 
 use crate::BarterTrack;
+use crate::abyss::{AbyssState, Region};
 use crate::config::Language;
 use crate::game::GameNames;
 use crate::progress::{ArbeitStatus, CharacterProgress, Progress, QuestStatus};
@@ -311,6 +312,8 @@ pub enum Subject {
         left: u32,
     },
     Abyss {
+        #[serde(default = "Region::legacy_notice")]
+        region: Region,
         stage: crate::abyss::Stage,
     },
     Barter {
@@ -327,6 +330,10 @@ pub enum Subject {
 }
 
 impl Subject {
+    fn in_region(&self, active: Option<Region>) -> bool {
+        !matches!(self, Self::Abyss { region, .. } if Some(*region) != active)
+    }
+
     fn is_processing(&self) -> bool {
         matches!(self, Self::Altering { .. } | Self::AlteringAll { .. })
     }
@@ -802,6 +809,10 @@ pub struct Notification {
 pub struct NotifyList {
     pub items: Vec<Notification>,
     pub upcoming: Vec<Notification>,
+    /// True only if the shared store has issued no notice IDs, regardless of region.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub history_reset: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(test, ts(optional))]
     pub rift: Option<crate::abyss::RiftSample>,
@@ -844,7 +855,7 @@ fn named(name: &Option<String>, lang: Language) -> String {
 pub fn words(s: &Subject, character: &str, at: f64, lang: Language) -> (String, String) {
     let who = character;
     match s {
-        Subject::Abyss { stage } => stage.words(lang),
+        Subject::Abyss { stage, .. } => stage.words(lang),
         Subject::Altering {
             item,
             facility,
@@ -1029,8 +1040,11 @@ impl Planned {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Store {
+    // Keep the original member and receipt keys for existing TW installations.
     #[serde(default)]
-    pub abyss: crate::abyss::AbyssState,
+    pub abyss: AbyssState,
+    #[serde(default)]
+    pub abyss_jp: AbyssState,
     /// When notices were first made here (Unix seconds): none due before it is sent, so the first run does not send
     /// what was due long ago.
     pub since: f64,
@@ -1118,8 +1132,40 @@ pub enum PlanScope {
 }
 
 impl Store {
+    pub fn rift_sample(
+        &self,
+        region: Region,
+        replay: bool,
+        rules: &NotifyConfig,
+        now: crate::abyss::Clock,
+    ) -> crate::abyss::RiftSample {
+        self.abyss_for(region)
+            .sample(region.id(), replay, rules, now)
+    }
+
+    fn abyss_for(&self, region: Region) -> &AbyssState {
+        match region {
+            Region::Tw => &self.abyss,
+            Region::Jp => &self.abyss_jp,
+        }
+    }
+
+    fn abyss_for_mut(&mut self, region: Region) -> &mut AbyssState {
+        match region {
+            Region::Tw => &mut self.abyss,
+            Region::Jp => &mut self.abyss_jp,
+        }
+    }
+
+    fn receipt(&self, p: &Planned) -> Option<u64> {
+        let Subject::Abyss { region, .. } = p.subject else {
+            return None;
+        };
+        self.abyss_for(region).receipt(p)
+    }
+
     fn sent_before(&self, p: &Planned) -> bool {
-        if self.sent.contains_key(&p.key) || self.abyss.receipt(p).is_some() {
+        if self.sent.contains_key(&p.key) || self.receipt(p).is_some() {
             return true;
         }
         if !p.subject.is_processing() {
@@ -1183,12 +1229,13 @@ impl Store {
         self.sent.retain(|_, until| *until > now);
         let mut out = vec![];
         for p in plan {
-            if let Some(id) = self.abyss.receipt(p) {
+            if let Some(id) = self.receipt(p) {
                 if let Some(n) = self.log.iter_mut().find(|n| n.id == id)
                     && matches!(
                         p.subject,
                         Subject::Abyss {
-                            stage: crate::abyss::Stage::Open(_) | crate::abyss::Stage::Preview(_)
+                            stage: crate::abyss::Stage::Open(_) | crate::abyss::Stage::Preview(_),
+                            ..
                         }
                     )
                 {
@@ -1208,11 +1255,13 @@ impl Store {
                 // A confirmed opening remains due even after a clock correction.
                 Subject::Abyss {
                     stage: crate::abyss::Stage::Open(_),
+                    ..
                 } => p.at == now,
                 // The rift planner already enforces the armed wake deadline.
                 // A first game-data load can fall between arming and delivery.
                 Subject::Abyss {
                     stage: crate::abyss::Stage::Preview(_),
+                    ..
                 } => first_run,
                 _ => false,
             };
@@ -1225,7 +1274,10 @@ impl Store {
             }
             self.sent.insert(p.key.clone(), p.until);
             self.next_id += 1;
-            self.abyss.sent(p, self.next_id);
+            if let Subject::Abyss { region, .. } = p.subject {
+                let id = self.next_id;
+                self.abyss_for_mut(region).sent(p, id);
+            }
             out.push(Notice {
                 id: self.next_id,
                 at: p.at,
@@ -1240,6 +1292,7 @@ impl Store {
         self.log.extend(out.iter().cloned());
         // A cancelled source, expired hint, muted rule or changed character
         // must not leak a queued retry into the next live session.
+        let active: HashSet<_> = plan.iter().filter_map(|p| self.receipt(p)).collect();
         self.retries.retain(|r| {
             !self
                 .log
@@ -1247,7 +1300,7 @@ impl Store {
                 .any(|n| n.id == r.notice && matches!(n.subject, Subject::Abyss { .. }))
                 || (!quiet
                     && rules.abyss.channels.contains(&r.channel)
-                    && plan.iter().any(|p| self.abyss.receipt(p) == Some(r.notice)))
+                    && active.contains(&r.notice))
         });
         let over = self.log.len().saturating_sub(LOG_MAX);
         self.log.drain(..over);
@@ -1367,23 +1420,30 @@ impl Store {
     }
 
     /// The list for a device in `lang`: what was sent, newest first, and what `plan` has to come after `now`.
-    pub fn list(&self, plan: &[Planned], now: f64, lang: Language) -> NotifyList {
+    pub fn list(
+        &self,
+        region: Option<Region>,
+        plan: &[Planned],
+        now: f64,
+        lang: Language,
+    ) -> NotifyList {
         let items = self
             .log
             .iter()
             .rev()
-            .filter(|n| n.at > now - rules::DAY)
+            .filter(|n| n.at > now - rules::DAY && n.subject.in_region(region))
             .map(|n| n.shown(lang))
             .collect();
         let upcoming = plan
             .iter()
-            .filter(|p| p.at > now && !self.sent_before(p))
+            .filter(|p| p.at > now && p.subject.in_region(region) && !self.sent_before(p))
             .take(UPCOMING_MAX)
             .map(|p| p.shown(lang))
             .collect();
         NotifyList {
             items,
             upcoming,
+            history_reset: (self.next_id == 0 && self.log.is_empty()).then_some(true),
             rift: None,
         }
     }
@@ -1421,13 +1481,13 @@ pub struct Notifier {
 
 impl Notifier {
     /// Only the notice worker consumes these inputs. It never takes the capture lock.
-    pub fn observe_abyss(&self, batch: Vec<crate::abyss::Input>, now: f64) -> bool {
+    pub fn observe_abyss(&self, region: Region, batch: Vec<crate::abyss::Input>, now: f64) -> bool {
         let mut store = self.store.lock();
         let clock = crate::abyss::Clock::at(now);
         let mut save = false;
         let mut wake = false;
         for input in batch {
-            let effects = store.abyss.apply(input, clock);
+            let effects = store.abyss_for_mut(region).apply(region, input, clock);
             save |= effects.persist;
             wake |= effects.wake;
         }
@@ -1439,17 +1499,24 @@ impl Notifier {
 
     pub fn plan_abyss(
         &self,
+        region: Region,
         login: Option<&str>,
         rules: &NotifyConfig,
         now: f64,
         dispatch: bool,
     ) -> Vec<Planned> {
         let mut store = self.store.lock();
-        let mut state = store.abyss.clone();
-        let plan = crate::abyss::plan_abyss(&mut state, login, rules, crate::abyss::Clock::at(now));
+        let mut state = store.abyss_for(region).clone();
+        let plan = crate::abyss::plan_abyss(
+            region,
+            &mut state,
+            login,
+            rules,
+            crate::abyss::Clock::at(now),
+        );
         if dispatch {
-            let changed = state.persisted_changed(&store.abyss);
-            store.abyss = state;
+            let changed = state.persisted_changed(store.abyss_for(region));
+            *store.abyss_for_mut(region) = state;
             if changed {
                 self.save(&store);
             }
@@ -2051,7 +2118,10 @@ mod tests {
         };
         assert_eq!(store.due(&jobs, &rules, NOW + 61., false).len(), 1);
         assert_eq!(
-            store.list(&jobs, NOW + 61., Language::ZhTw).upcoming.len(),
+            store
+                .list(Some(Region::Tw), &jobs, NOW + 61., Language::ZhTw)
+                .upcoming
+                .len(),
             1
         );
         assert_eq!(store.due(&jobs, &rules, NOW + 62., false).len(), 1);
@@ -2125,7 +2195,7 @@ mod tests {
         assert_eq!(
             n.store
                 .lock()
-                .list(&jobs, NOW, Language::ZhTw)
+                .list(Some(Region::Tw), &jobs, NOW, Language::ZhTw)
                 .upcoming
                 .len(),
             1
@@ -2152,7 +2222,7 @@ mod tests {
             reopened
                 .store
                 .lock()
-                .list(&drift, NOW, Language::ZhTw)
+                .list(Some(Region::Tw), &drift, NOW, Language::ZhTw)
                 .upcoming
                 .is_empty()
         );
@@ -2752,6 +2822,28 @@ mod tests {
     }
 
     #[test]
+    fn abyss_filtered_or_expired_history_is_not_a_shared_store_reset() {
+        for (region, other) in [(Region::Tw, Region::Jp), (Region::Jp, Region::Tw)] {
+            let mut store = Store::default();
+            let list = |s: &Store, at| {
+                serde_json::to_value(s.list(Some(other), &[], at, Language::ZhTw)).unwrap()
+            };
+            assert_eq!(list(&store, NOW)["historyReset"], true);
+            let mut p = planned("rift", NOW, NOW + 60.);
+            p.subject = Subject::Abyss {
+                region,
+                stage: crate::abyss::Stage::Hint,
+            };
+            store.due(&[p], &NotifyConfig::default(), NOW, false);
+            assert_eq!(store.next_id, 1);
+            assert_eq!(list(&store, NOW)["items"], serde_json::json!([]));
+            assert!(list(&store, NOW).get("historyReset").is_none());
+            store.log.clear();
+            assert!(list(&store, NOW + DAY).get("historyReset").is_none());
+        }
+    }
+
+    #[test]
     fn each_is_sent_once_when_due_and_not_from_before_the_first_run() {
         let mut s = Store::default();
         let plan = vec![
@@ -2873,6 +2965,7 @@ mod tests {
             until: NOW + 363.,
             character: String::new(),
             subject: Subject::Abyss {
+                region: Region::Tw,
                 stage: crate::abyss::Stage::Preview(crate::abyss::Window {
                     starts_at: ((NOW + 363.) * 1000.) as i64,
                     expires_at: ((NOW + 1263.) * 1000.) as i64,
@@ -2909,12 +3002,12 @@ mod tests {
         .unwrap();
         let mut state = AbyssState::default();
         let now = Clock::at(at);
-        state.merge_snapshot(snapshot, now);
+        state.merge_snapshot(Region::Tw, snapshot, now);
         let mut store = Store {
             abyss: state,
             ..Default::default()
         };
-        let plan = plan_abyss(&mut store.abyss, None, &rules, now);
+        let plan = plan_abyss(Region::Tw, &mut store.abyss, None, &rules, now);
         let fresh = store.due(&plan, &rules, at, false);
         assert_eq!(fresh.len(), 1);
         store.delivered(
@@ -2924,7 +3017,13 @@ mod tests {
             at,
         );
         assert_eq!(store.retries.len(), 1);
-        let plan = plan_abyss(&mut store.abyss, None, &rules, Clock::at(at + 60.));
+        let plan = plan_abyss(
+            Region::Tw,
+            &mut store.abyss,
+            None,
+            &rules,
+            Clock::at(at + 60.),
+        );
         store.due(&plan, &rules, at + 60., false);
         assert_eq!(
             store
@@ -2976,6 +3075,7 @@ mod tests {
             let first = if retry { NOW - 60. } else { NOW };
             let observed = (first * 1000.) as i64;
             n.observe_abyss(
+                Region::Tw,
                 vec![Input::Signal(
                     AbyssSignal {
                         kind: Kind::Window as i32,
@@ -2990,7 +3090,7 @@ mod tests {
                 first,
             );
             if retry {
-                let initial = n.plan_abyss(None, &rules, first, true);
+                let initial = n.plan_abyss(Region::Tw, None, &rules, first, true);
                 let mut s = n.store.lock();
                 let fresh = s.due(&initial, &rules, first, false);
                 s.delivered(
@@ -3001,7 +3101,7 @@ mod tests {
                 );
             }
             let mut plan = vec![planned("earlier", NOW, NOW + 60.)];
-            plan.extend(n.plan_abyss(None, &rules, NOW, true));
+            plan.extend(n.plan_abyss(Region::Tw, None, &rules, NOW, true));
             assert!(
                 plan.iter()
                     .any(|p| matches!(p.subject, Subject::Abyss { .. }))
@@ -3072,14 +3172,18 @@ mod tests {
                 Origin::Live,
             )
         };
-        assert!(notifier.observe_abyss(vec![signal(Kind::Announcement, start)], NOW));
-        let plan = |at| notifier.plan_abyss(None, &rules, at, true);
+        assert!(notifier.observe_abyss(Region::Tw, vec![signal(Kind::Announcement, start)], NOW));
+        let plan = |at| notifier.plan_abyss(Region::Tw, None, &rules, at, true);
         let tick = |at| {
             notifier.tick_with_clock(&plan(at), &rules, at, false, PlanScope::AbyssOnly, || at)
         };
         assert_eq!(tick(NOW), 1);
         assert_eq!(*refreshed.lock(), 0);
-        assert!(notifier.observe_abyss(vec![signal(Kind::Window, start + 1000)], NOW + 1.));
+        assert!(notifier.observe_abyss(
+            Region::Tw,
+            vec![signal(Kind::Window, start + 1000)],
+            NOW + 1.
+        ));
         assert_eq!(tick(NOW + 1.), 0);
         assert_eq!(*refreshed.lock(), 1);
         assert_eq!(tick(NOW + 2.), 0);
@@ -3089,13 +3193,20 @@ mod tests {
             assert_eq!(seen.lock()[0].id, 1);
             assert_eq!(
                 seen.lock()[0].shown(Language::ZhTw).body,
-                "偵測到紫洞訊號，紫洞可能已經開放。"
+                "偵測到通往深淵的黑色坑洞訊號，可能已經開放。"
             );
         }
-        let list = notifier.store.lock().list(&[], NOW + 1., Language::ZhTw);
+        let list = notifier
+            .store
+            .lock()
+            .list(Some(Region::Tw), &[], NOW + 1., Language::ZhTw);
         assert_eq!(list.items.len(), 1);
         assert_eq!(list.items[0].id, 1);
-        assert!(list.items[0].body.starts_with("紫洞已開放，時段："));
+        assert!(
+            list.items[0]
+                .body
+                .starts_with("通往深淵的黑色坑洞已開放，時段：")
+        );
         let persisted: Store =
             serde_json::from_slice(&serde_json::to_vec(&*notifier.store.lock()).unwrap()).unwrap();
         written(&path, &persisted);
@@ -3115,7 +3226,10 @@ mod tests {
         n.tick(&plan, &rules, NOW - 1.0, false);
         assert_eq!(n.tick(&plan, &rules, NOW + 1.0, false), 2);
         let at = NOW + DAY;
-        let list = n.store.lock().list(&plan, at, Language::ZhTw);
+        let list = n
+            .store
+            .lock()
+            .list(Some(Region::Tw), &plan, at, Language::ZhTw);
         assert_eq!(list.items.len(), 1);
         assert_eq!(list.items[0].id, 2);
         assert_eq!(list.upcoming.len(), 1);

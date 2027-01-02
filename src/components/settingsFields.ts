@@ -1,3 +1,4 @@
+import { activeRegion } from '@/lib/i18n'
 import type { Status } from '@/types'
 import type { UiIconName } from './UiIcon.vue'
 import { LANGS, TABLES, text, type Lang } from '@/lib/localeText'
@@ -437,7 +438,7 @@ export function settingsGroups(
             ...(viewer
               ? [info('page', t.pageVersion, 'a91de21')]
               : [{ kind: 'command' as const, key: 'update' as const, label: l['settings.update.title'] }]),
-            info('riftCredit', t.riftCredit),
+            ...(activeRegion.value === 'tw' ? [info('riftCredit', t.riftCredit)] : []),
           ],
         },
       ]

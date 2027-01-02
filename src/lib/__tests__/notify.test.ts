@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { setLangPref } from '@/lib/i18n'
-import { ago, channelNames, popsUp, unreadCount, upcomingAt, withNotice } from '@/lib/notify'
+import { setGameRegion, setLangPref } from '@/lib/i18n'
+import { ago, channelNames, popsUp, unreadIds, upcomingAt, withNotice } from '@/lib/notify'
 import type { Notification, NotifyList, RiftSchedule } from '@/types'
 
 const n = (id: number, over: Partial<Notification> = {}): Notification => ({
@@ -28,6 +28,7 @@ describe('notify', () => {
       const { createPinia } = await import('pinia')
       const { api } = await import('@/lib/backend')
       const { useNotifyStore } = await import('@/stores/notify')
+      setGameRegion('tw')
       const store = useNotifyStore(createPinia())
       const next = { startsAt: 131_500_000, expiresAt: 132_400_000 }
       const rift: RiftSchedule = {
@@ -78,7 +79,7 @@ describe('notify', () => {
       const { createPinia } = await import('pinia')
       const { api } = await import('@/lib/backend')
       const { useNotifyStore } = await import('@/stores/notify')
-      const { setGameRegion } = await import('@/lib/i18n')
+      setGameRegion('tw')
       const store = useNotifyStore(createPinia())
       const old = Promise.withResolvers<NotifyList>()
       const rift: RiftSchedule = { state: 'unknown', nowMs: 1_000_000, measured: null, next: null, openUntil: null }
@@ -125,7 +126,36 @@ describe('notify', () => {
       expect(current()?.state).toBe('maintenance')
       setGameRegion('jp')
       expect(current()).toBeNull()
+      const ordinary = n(11, { at: Date.now() / 1000 })
+      const notice = n(12, { kind: 'abyss', at: Date.now() / 1000 })
+      vi.mocked(api.notifications).mockResolvedValueOnce({
+        items: [notice, ordinary],
+        upcoming: [notice, ordinary],
+        rift: { ...maintenance, region: 'tw' },
+      })
+      await store.load()
+      expect(store.items).toEqual([ordinary])
+      expect(store.upcoming).toEqual([ordinary])
+      store.updateRift({ seq: 1, region: 'jp', schedule: rift })
+      expect(current()?.state).toBe('unknown')
+      store.updateRift({ ...maintenance, region: 'tw' })
+      store.updateRift(maintenance) // legacy TW host
+      expect(current()?.state).toBe('unknown')
+      store.updateRift({ seq: 2, region: 'jp', schedule: null })
+      store.updateRift({ seq: 1, region: 'jp', schedule: rift })
+      expect(current()).toBeNull()
+      store.updateRift({ seq: 3, region: 'jp', schedule: rift })
+      const late = Promise.withResolvers<NotifyList>()
+      vi.mocked(api.notifications).mockReturnValueOnce(late.promise)
+      const loadingJp = store.load()
       setGameRegion('tw')
+      late.resolve({ ...list, rift: { ...maintenance, region: 'jp' } })
+      await loadingJp
+      expect(current()).toBeNull()
+      store.updateRift(maintenance)
+      expect(current()?.state).toBe('maintenance')
+      setGameRegion('other')
+      store.updateRift({ ...maintenance, seq: 5 })
       expect(current()).toBeNull()
       store.$dispose()
     } finally {
@@ -155,11 +185,112 @@ describe('notify', () => {
 
   it('counts those after the last seen, and takes each notice once', () => {
     const items = [n(3), n(2), n(1)]
-    expect(unreadCount(items, 1)).toBe(2)
-    expect(unreadCount(items, 3)).toBe(0)
+    expect(unreadIds(items, 1, 0).size).toBe(2)
+    expect(unreadIds(items, 3, 0).size).toBe(0)
     expect(withNotice(items, n(4)).map((x) => x.id)).toEqual([4, 3, 2, 1])
     expect(withNotice(items, n(2)).map((x) => x.id)).toEqual([3, 2, 1])
     expect(withNotice(items, n(4), 2).map((x) => x.id)).toEqual([4, 3])
+  })
+
+  it.each(['tw', 'jp'] as const)(
+    'tracks read rifts on %s independently of the other service and shared items',
+    async (region) => {
+      const other = region === 'tw' ? 'jp' : 'tw'
+      // Upgrading a legacy device carries seen rifts over to TW only.
+      const kept = new Map([['mmk.notify.seen', '2']])
+      vi.stubGlobal('window', new EventTarget())
+      vi.stubGlobal('localStorage', {
+        getItem: (k: string) => kept.get(k) ?? null,
+        setItem: (k: string, v: string) => kept.set(k, v),
+      })
+      try {
+        const { createPinia } = await import('pinia')
+        const { nextTick } = await import('vue')
+        const { api } = await import('@/lib/backend')
+        const { useNotifyStore } = await import('@/stores/notify')
+        const notices = vi.spyOn(api, 'notifications')
+        const at = Date.now() / 1000
+        const first = n(1, { at })
+        const rift = n(2, { at, kind: 'abyss' })
+        const shared = n(3, { at })
+        const foreign = n(4, { at, kind: 'abyss' })
+        let store = useNotifyStore(createPinia())
+        const load = async (host: string, items: Notification[]) => {
+          setGameRegion(host)
+          notices.mockResolvedValueOnce({ items, upcoming: [], rift: { seq: 1, region: host, schedule: null } })
+          await store.load()
+        }
+        await load(region, [rift, first])
+        expect(store.unread).toBe(region === 'tw' ? 0 : 1)
+        store.markRead()
+        await load(other, [first])
+        expect(store.unread).toBe(0)
+        await load(region, [rift, first])
+        expect(store.unread).toBe(0)
+        await load(other, [foreign, shared, first])
+        expect(store.unread).toBe(2)
+        await load(region, [n(5, { at }), shared, rift, first])
+        store.markRead()
+        await nextTick()
+        store.$dispose()
+        store = useNotifyStore(createPinia())
+        await load(other, [n(5, { at }), foreign, shared, first])
+        expect(store.unread).toBe(1)
+        expect([...store.unreadIds]).toEqual([4])
+        store.markRead()
+        expect(store.unread).toBe(0)
+        await load(other, [])
+        await load(other, [n(2, { at }), n(1, { at, kind: 'abyss' })])
+        expect(store.unread).toBe(2)
+        store.$dispose()
+      } finally {
+        vi.restoreAllMocks()
+        vi.unstubAllGlobals()
+      }
+    },
+  )
+
+  it.each(['tw', 'jp'] as const)('resets %s read state on a shared reset but not a filtered list', async (region) => {
+    const other = region === 'tw' ? 'jp' : 'tw'
+    vi.stubGlobal('window', new EventTarget())
+    const setItem = vi.fn()
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem })
+    try {
+      const { createPinia } = await import('pinia')
+      const { nextTick } = await import('vue')
+      const { api } = await import('@/lib/backend')
+      const { useNotifyStore } = await import('@/stores/notify')
+      const notices = vi.spyOn(api, 'notifications')
+      const store = useNotifyStore(createPinia())
+      const at = Date.now() / 1000
+      const rift = n(2, { at, kind: 'abyss' })
+      const load = async (host: string, items: Notification[], historyReset?: boolean) => {
+        setGameRegion(host)
+        notices.mockResolvedValueOnce({
+          items,
+          upcoming: [],
+          historyReset,
+          rift: { seq: 1, region: host, schedule: null },
+        })
+        await store.load()
+        await nextTick()
+      }
+      await load(region, [rift])
+      store.markRead()
+      await load(other, [])
+      await load(region, [rift])
+      expect(store.unread).toBe(0)
+      await load(other, [], true)
+      setItem.mockClear()
+      await load(other, [], true)
+      expect(setItem.mock.calls.filter(([key]) => key.startsWith('mmk.notify.'))).toHaveLength(0)
+      await load(region, [n(1, { at, kind: 'abyss' })])
+      expect(store.unread).toBe(1)
+      store.$dispose()
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('expires history and the badge at 24 hours without removing scheduled notices', async () => {

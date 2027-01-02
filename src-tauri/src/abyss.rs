@@ -1,4 +1,4 @@
-//! Live evidence and notification planning for the TW purple rift.
+//! Live evidence and notification planning for regional rifts.
 //! Packet time and subscription time remain separate. Only the scheduler
 //! reconciles them and converts milliseconds to the host's notice clock.
 
@@ -11,6 +11,51 @@ use std::time::Instant;
 
 mod protocol;
 pub(crate) mod transport;
+
+/// Only pre-region notice records implicitly belong to TW. Always
+/// resolve a live host explicitly before reading or updating a schedule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Region {
+    Tw,
+    Jp,
+}
+
+impl Region {
+    pub fn legacy_notice() -> Self {
+        Self::Tw
+    }
+
+    pub fn from_host(host: &str) -> Option<Self> {
+        match host {
+            "tw" => Some(Self::Tw),
+            "jp" => Some(Self::Jp),
+            _ => None,
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Tw => "tw",
+            Self::Jp => "jp",
+        }
+    }
+
+    fn accepts(self, snapshot: &Snapshot) -> bool {
+        match self {
+            Self::Tw => snapshot.region == "TW",
+            Self::Jp => {
+                snapshot.region == "JP"
+                    && snapshot.source != Source::Mmd
+                    && snapshot.next.is_none_or(|next| {
+                        snapshot
+                            .confirmed
+                            .is_some_and(|w| w.valid() && w.next() == next)
+                    })
+            }
+        }
+    }
+}
 
 const DURATION: i64 = 900_000;
 const INTERVAL: i64 = 130_500_000;
@@ -63,7 +108,7 @@ pub enum RiftState {
     Unknown,
 }
 
-/// TW purple rift. All times are Unix milliseconds on the host's corrected clock.
+/// All times are Unix milliseconds on the host's corrected clock.
 #[derive(Clone, Copy, Debug, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]
@@ -98,6 +143,8 @@ impl RiftSchedule {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct RiftSample {
     pub seq: u64,
+    #[cfg_attr(test, ts(optional))]
+    pub region: Option<&'static str>,
     pub schedule: Option<RiftSchedule>,
     #[serde(skip)]
     at: Clock,
@@ -274,9 +321,9 @@ impl Slot {
         self.start.unwrap_or(self.id).saturating_add(DURATION)
     }
 
-    fn key(&self, preview: bool) -> String {
+    fn key(&self, region: Region, preview: bool) -> String {
         let phase = if preview { "preview" } else { "open" };
-        format!("abyss:tw:{}:{phase}", self.id)
+        format!("abyss:{}:{}:{phase}", region.id(), self.id)
     }
 
     fn receipt(&self, preview: bool) -> Option<u64> {
@@ -362,6 +409,7 @@ impl AbyssState {
         static SEQ: AtomicU64 = AtomicU64::new(1);
         RiftSample {
             seq: SEQ.fetch_add(1, Ordering::Relaxed),
+            region: Region::from_host(region).map(Region::id),
             schedule: self.rift(region, replay, rules, now),
             at: now,
         }
@@ -375,7 +423,13 @@ impl AbyssState {
         rules: &NotifyConfig,
         now: Clock,
     ) -> Option<RiftSchedule> {
-        if region != "tw" || replay {
+        let region = Region::from_host(region)?;
+        if replay
+            || self
+                .community
+                .as_ref()
+                .is_some_and(|(_, s)| !region.accepts(s))
+        {
             return None;
         }
         let connected = self
@@ -582,9 +636,9 @@ impl AbyssState {
         effects
     }
 
-    pub fn merge_snapshot(&mut self, s: Snapshot, now: Clock) -> bool {
+    pub fn merge_snapshot(&mut self, region: Region, s: Snapshot, now: Clock) -> bool {
         if s.schema_version != 1
-            || s.region != "TW"
+            || !region.accepts(&s)
             || s.server_now_ms <= 0
             || s.server_now_ms.abs_diff(now.ms) > UNCERTAINTY as u64
             || s.confirmed
@@ -635,7 +689,7 @@ impl AbyssState {
         false
     }
 
-    pub fn apply(&mut self, input: Input, now: Clock) -> Effects {
+    pub fn apply(&mut self, region: Region, input: Input, now: Clock) -> Effects {
         let mut persist = false;
         match input {
             Input::Signal(signal, origin) => return self.observe(signal, origin, now),
@@ -653,7 +707,7 @@ impl AbyssState {
             Input::Reset => persist = self.end_session(now),
             Input::Snapshot(Some((s, received))) => {
                 return Effects {
-                    wake: self.merge_snapshot(s, received),
+                    wake: self.merge_snapshot(region, s, received),
                     persist: false,
                 };
             }
@@ -667,22 +721,26 @@ impl AbyssState {
     }
 
     pub fn receipt(&self, p: &Planned) -> Option<u64> {
-        let Subject::Abyss { stage } = &p.subject else {
+        let Subject::Abyss { region, stage } = &p.subject else {
             return None;
         };
         let preview = matches!(stage, Stage::Preview(_));
         self.slots
             .iter()
-            .find(|s| s.key(preview) == p.key)?
+            .find(|s| s.key(*region, preview) == p.key)?
             .receipt(preview)
     }
 
     pub fn sent(&mut self, p: &Planned, id: u64) {
-        let Subject::Abyss { stage } = &p.subject else {
+        let Subject::Abyss { region, stage } = &p.subject else {
             return;
         };
         let preview = matches!(stage, Stage::Preview(_));
-        if let Some(slot) = self.slots.iter_mut().find(|s| s.key(preview) == p.key) {
+        if let Some(slot) = self
+            .slots
+            .iter_mut()
+            .find(|s| s.key(*region, preview) == p.key)
+        {
             if preview {
                 slot.preview = Some(id)
             } else {
@@ -724,6 +782,7 @@ fn windows_with(
 /// Called on the dispatcher's copy of the store. The bell uses a copy for
 /// its read-only preview, so opening it cannot arm or suppress a delivery.
 pub fn plan_abyss(
+    region: Region,
     state: &mut AbyssState,
     login: Option<&str>,
     rules: &NotifyConfig,
@@ -760,11 +819,12 @@ pub fn plan_abyss(
         let due = utc <= at || (armed == Some(at) && utc - at < 1_000);
         if !slot.closed && utc < w.starts_at && (slot.preview.is_some() || due) {
             plan.push(Planned {
-                key: slot.key(true),
+                key: slot.key(region, true),
                 at: host(at),
                 until: host(w.starts_at),
                 character: String::new(),
                 subject: Subject::Abyss {
+                    region,
                     stage: Stage::Preview(w),
                 },
             });
@@ -816,7 +876,7 @@ pub fn plan_abyss(
     // or progress changed. Expire such a revision for delivery immediately.
     if deliver || (slot.notice.is_some() && current.is_some()) {
         plan.push(Planned {
-            key: slot.key(false),
+            key: slot.key(region, false),
             at: seconds(now.ms),
             until: if deliver {
                 host(until)
@@ -824,7 +884,7 @@ pub fn plan_abyss(
                 seconds(now.ms)
             },
             character: String::new(),
-            subject: Subject::Abyss { stage },
+            subject: Subject::Abyss { region, stage },
         });
     }
     plan

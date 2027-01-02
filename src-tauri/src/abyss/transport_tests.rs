@@ -1,4 +1,4 @@
-use super::{AbyssState, Clock, Input, Source, protocol, transport::*};
+use super::{AbyssState, Clock, Input, Region, Source, protocol, transport::*};
 use crate::config::Config;
 use futures_util::{StreamExt, stream};
 use serde_json::json;
@@ -58,10 +58,46 @@ fn snapshot(now: i64) -> serde_json::Value {
 }
 
 #[test]
+fn only_supported_services_share_and_subscribe_to_fixed_endpoints() {
+    for (host, service) in [("tw", "TW"), ("jp", "JP")] {
+        let region = Region::from_host(host).unwrap();
+        assert_eq!(
+            endpoint(region),
+            format!("wss://mmk.single-dog.com/v1/subscribe?region={service}")
+        );
+        assert!(can_report(host, 6));
+        assert!(!can_report(host, 5));
+    }
+    for host in ["", "us", "TW", "jp&region=TW"] {
+        assert!(Region::from_host(host).is_none());
+        assert!(!can_report(host, 6));
+    }
+}
+
+#[test]
+fn japanese_snapshots_never_accept_foreign_or_mmd_data() {
+    let now = 1_800_000_000_000;
+    let mut data = snapshot(now);
+    assert!(protocol::decode(Region::Jp, &data.to_string(), now).is_none());
+    data["region"] = json!("JP");
+    assert!(protocol::decode(Region::Jp, &data.to_string(), now).is_some());
+    data["confirmed"] = json!(null);
+    assert!(protocol::decode(Region::Jp, &data.to_string(), now).is_none());
+    data["source"] = json!("mmd");
+    assert!(protocol::decode(Region::Jp, &data.to_string(), now).is_none());
+    data["mode"] = json!("maintenance");
+    data["next"] = json!(null);
+    assert!(protocol::decode(Region::Jp, &data.to_string(), now).is_none());
+    data["source"] = json!("none");
+    data["sourceUpdatedAt"] = json!(null);
+    assert!(protocol::decode(Region::Jp, &data.to_string(), now).is_some());
+}
+
+#[test]
 fn validates_complete_snapshots_before_accepting_a_revision() {
     let now = 1_800_000_000_000;
     let valid = snapshot(now);
-    assert!(protocol::decode(&valid.to_string(), now).is_some());
+    assert!(protocol::decode(Region::Tw, &valid.to_string(), now).is_some());
     for (key, bad) in [
         ("region", json!("JP")),
         ("schemaVersion", json!(2)),
@@ -77,7 +113,7 @@ fn validates_complete_snapshots_before_accepting_a_revision() {
         let mut invalid = valid.clone();
         invalid[key] = bad;
         assert!(
-            protocol::decode(&invalid.to_string(), now).is_none(),
+            protocol::decode(Region::Tw, &invalid.to_string(), now).is_none(),
             "{key}"
         );
     }
@@ -85,24 +121,26 @@ fn validates_complete_snapshots_before_accepting_a_revision() {
     future["source"] = json!("mmd");
     future["confirmed"] = json!(null);
     assert_eq!(
-        protocol::decode(&future.to_string(), now).unwrap().source,
+        protocol::decode(Region::Tw, &future.to_string(), now)
+            .unwrap()
+            .source,
         Source::Mmd
     );
     future.as_object_mut().unwrap().remove("confirmed");
-    assert!(protocol::decode(&future.to_string(), now).is_none());
-    assert!(protocol::decode(&format!("{valid}{}", " ".repeat(65536)), now).is_none());
+    assert!(protocol::decode(Region::Tw, &future.to_string(), now).is_none());
+    assert!(protocol::decode(Region::Tw, &format!("{valid}{}", " ".repeat(65536)), now).is_none());
     let mut stale = valid.clone();
     stale["serverNowMs"] = json!(now + 131399000);
-    assert!(protocol::decode(&stale.to_string(), now + 131399000).is_none());
+    assert!(protocol::decode(Region::Tw, &stale.to_string(), now + 131399000).is_none());
     let empty = json!({"schemaVersion":1,"region":"TW","revision":0,"serverNowMs":now,"mode":"unknown","confirmed":null,"next":null,"source":"none","sourceUpdatedAt":null});
-    assert!(protocol::decode(&empty.to_string(), now).is_some());
+    assert!(protocol::decode(Region::Tw, &empty.to_string(), now).is_some());
 }
 
 #[test]
 fn skipped_revisions_replace_all_fields_and_equal_only_refreshes_the_clock() {
     let now = 1_800_000_000_000;
     let mut state = AbyssState::default();
-    let one = protocol::decode(&snapshot(now).to_string(), now).unwrap();
+    let one = protocol::decode(Region::Tw, &snapshot(now).to_string(), now).unwrap();
     let mut two = one.clone();
     two.revision += 5;
     two.confirmed = None;
@@ -110,17 +148,17 @@ fn skipped_revisions_replace_all_fields_and_equal_only_refreshes_the_clock() {
     let at = Clock::at(now as f64 / 1000.);
     assert!(
         state
-            .apply(Input::Snapshot(Some((one.clone(), at))), at)
+            .apply(Region::Tw, Input::Snapshot(Some((one.clone(), at))), at)
             .wake
     );
     assert!(
         state
-            .apply(Input::Snapshot(Some((two.clone(), at))), at)
+            .apply(Region::Tw, Input::Snapshot(Some((two.clone(), at))), at)
             .wake
     );
     assert!(
         !state
-            .apply(Input::Snapshot(Some((one.clone(), at))), at)
+            .apply(Region::Tw, Input::Snapshot(Some((one.clone(), at))), at)
             .wake
     );
     assert_eq!(state.community.as_ref().unwrap().1, two);
@@ -128,9 +166,9 @@ fn skipped_revisions_replace_all_fields_and_equal_only_refreshes_the_clock() {
     same.revision = two.revision;
     same.server_now_ms += 1000;
     two.server_now_ms += 1000;
-    state.merge_snapshot(same, Clock::at(now as f64 / 1000. + 1.));
+    state.merge_snapshot(Region::Tw, same, Clock::at(now as f64 / 1000. + 1.));
     assert_eq!(state.community.as_ref().unwrap().1, two);
-    assert!(state.apply(Input::Snapshot(None), at).wake);
+    assert!(state.apply(Region::Tw, Input::Snapshot(None), at).wake);
     assert!(state.community.is_none());
 }
 
@@ -257,7 +295,7 @@ fn independent_opt_ins_do_not_reauthorize_on_replay_or_after_revocation() {
     let mut p = Consent::default();
     let mut sent = vec![];
     let mut sync = |p: &mut Consent| {
-        p.sync(Some(true), |enabled| {
+        p.sync(Some(can_report("jp", 6)), |enabled| {
             sent.push(enabled);
             true
         })
@@ -442,12 +480,45 @@ async fn a_dropped_stream_marks_the_last_snapshot_offline_before_retrying() {
 }
 
 #[tokio::test]
-async fn no_subscription_for_a_different_region() {
+async fn japanese_subscription_accepts_only_its_own_frames_and_revokes() {
+    let (tx, rx) = mpsc::channel();
+    let (sub, prefs) = Subscription::new(tx);
+    sub.enable(true);
+    let reader = tokio::spawn(Subscription::run(
+        "jp",
+        prefs,
+        sub.inbox.clone(),
+        || async {
+            let now = Clock::at(crate::notify::unix_now()).ms;
+            let mut jp = snapshot(now);
+            jp["region"] = json!("JP");
+            Some(stream::iter([
+                Ok(Message::text(jp.to_string())),
+                Ok(Message::text(snapshot(now).to_string())),
+            ]))
+        },
+    ));
+    tokio::task::yield_now().await;
+    assert!(
+        matches!(&rx.try_recv().unwrap()[..], [Input::Snapshot(Some((s, _)))] if s.region == "JP")
+    );
+    assert!(matches!(&rx.try_recv().unwrap()[..], [Input::Disconnected]));
+    sub.enable(false);
+    assert!(matches!(
+        &rx.try_recv().unwrap()[..],
+        [Input::Snapshot(None)]
+    ));
+    drop(sub);
+    reader.await.unwrap();
+}
+
+#[tokio::test]
+async fn no_subscription_for_an_unknown_region() {
     let (tx, _) = mpsc::channel();
     let (sub, prefs) = Subscription::new(tx);
     sub.enable(true);
     let mut opened = false;
-    Subscription::run("jp", prefs, sub.inbox.clone(), || {
+    Subscription::run("unknown", prefs, sub.inbox.clone(), || {
         opened = true;
         async { Some(stream::empty()) }
     })
@@ -473,7 +544,7 @@ fn a_missed_prediction_cannot_roll_forward_on_a_stale_source() {
     data["source"] = json!("mmd");
     data["confirmed"] = json!(null);
     data["sourceUpdatedAt"] = json!(now - 130_500_000);
-    assert!(protocol::decode(&data.to_string(), now).is_none());
+    assert!(protocol::decode(Region::Tw, &data.to_string(), now).is_none());
 }
 
 #[test]
@@ -636,7 +707,7 @@ async fn queued_snapshots_age_from_receipt_including_same_revision_clock_updates
             mono: std::time::Instant::now() + Duration::from_secs(10),
         };
         for input in batch {
-            assert!(state.apply(input, delayed).wake);
+            assert!(state.apply(Region::Tw, input, delayed).wake);
         }
         let utc = state.time(delayed).0;
         assert!(utc >= now.ms + step + 10_000);
@@ -673,7 +744,8 @@ async fn snapshot_wakes_the_waiting_notice_thread_and_reaches_the_sink_in_under_
             assert!(matches!(
                 n.subject,
                 notify::Subject::Abyss {
-                    stage: super::Stage::Open(_)
+                    stage: super::Stage::Open(_),
+                    ..
                 }
             ));
             self.0.send(Instant::now()).unwrap();
@@ -700,7 +772,7 @@ async fn snapshot_wakes_the_waiting_notice_thread_and_reaches_the_sink_in_under_
         ));
         let now = (notify::unix_now() * 1000.).floor() / 1000.;
         let rules = NotifyConfig::default();
-        let plan = notifier.plan_abyss(None, &rules, now, true);
+        let plan = notifier.plan_abyss(Region::Tw, None, &rules, now, true);
         assert_eq!(
             notifier.tick_scoped(&plan, &rules, now, false, notify::PlanScope::AbyssOnly),
             1
