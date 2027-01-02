@@ -84,6 +84,19 @@ describe('settings drafts', () => {
     draft.set('channels7', 3)
     expect(draft.value.lead7).toBe(60)
   })
+  it.each([
+    ['zh-TW', '分享遊戲資訊（如：紫洞）給其他玩家。', '目前無法分享。'],
+    ['en', 'Share game information such as rift times with other players.', 'Sharing is unavailable.'],
+    ['ja', '紫の穴の時刻など、ゲームの情報を他のプレイヤーと共有します。', '現在は共有できません。'],
+  ] as const)('adds a status to the %s sharing hint only when unavailable', (locale, hint, unavailable) => {
+    const caps = { manage: true, push: 'unknown' as const, awake: false, capturing: true }
+    for (const abyssReporting of [undefined, 'off', 'waiting', 'active', 'unavailable'] as const) {
+      const groups = settingsGroups('system', 'local', locale, { ...caps, abyssReporting }, true)
+      const share = groups.flatMap((group) => group.rows).find((row) => row.key === 'abyssShare')
+      expect(share?.hint).toBe(abyssReporting === 'unavailable' ? `${hint} ${unavailable}` : hint)
+    }
+  })
+
   it('requires independent desktop consent, including when notifications are off', () => {
     const local = createDraft('local', settings())
     expect(local.value).toMatchObject({ abyssShare: false })
@@ -96,7 +109,6 @@ describe('settings drafts', () => {
       if (target === 'local') {
         expect(groups[0]!.rows).toContain(switches[0])
         expect(switches[0]).toMatchObject({ kind: 'switch', label: '匿名共享遊戲資訊' })
-        expect(switches[0]?.hint).toContain('分享遊戲資訊（如：紫洞）給其他玩家')
       }
     }
     local.set('abyssShare', true)
