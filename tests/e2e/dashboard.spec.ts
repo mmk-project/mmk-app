@@ -431,6 +431,19 @@ test('landscape phones scroll six full-width jobs without moving the dashboard',
     expect((await work.boundingBox())!.y).toBeCloseTo(center.y + center.height, 0)
     const art = dungeons.locator('.depths .abyss')
     await expect(art.locator('img')).toHaveCount(4)
+    // A 720 × 144 banner's right half must stay centered even in a taller frame.
+    const offsets = await art.locator('img').evaluateAll((images) =>
+      images.map((img) => {
+        const frame = img.parentElement!.getBoundingClientRect()
+        const box = img.getBoundingClientRect()
+        const style = getComputedStyle(img)
+        const scale = Math.max(box.width / 720, box.height / 144)
+        const position = parseFloat(style.objectPosition) / 100
+        const center = box.x + (box.width - 720 * scale) * position + 540 * scale
+        return Math.abs(center - (frame.x + frame.width / 2))
+      }),
+    )
+    expect(Math.max(...offsets)).toBeLessThan(1)
     expect(
       await art.evaluateAll((items) =>
         items.every((el) => el.getBoundingClientRect().bottom <= el.nextElementSibling!.getBoundingClientRect().top),
@@ -457,6 +470,7 @@ test('landscape phones scroll six full-width jobs without moving the dashboard',
   }
   await page.setViewportSize({ width: 1920, height: 1080 })
   await expect(list).toHaveCSS('overflow-y', 'visible')
+  await expect(home.locator('.depths .abyss img').first()).toHaveCSS('object-position', '100% 50%')
   await expect
     .poll(() => page.locator('main').evaluate((el) => el.scrollHeight - el.clientHeight))
     .toBeLessThanOrEqual(1)

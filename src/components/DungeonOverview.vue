@@ -340,6 +340,11 @@ ul {
     width: min(11cqw, 3.75rem);
     height: min(11cqw, 3.75rem);
   }
+  /* The center of the visible right half is 75% across the full banner. */
+  .abyss img {
+    @apply w-200% max-w-none left-auto;
+    object-position: 75% center;
+  }
   .caption {
     @apply flex-col items-start;
   }
@@ -368,9 +373,6 @@ ul {
     @apply relative w-full;
     aspect-ratio: 2.5;
     mask-image: none;
-  }
-  .abyss img {
-    @apply w-200% max-w-none left-auto;
   }
   .depths .caption {
     @apply items-center text-center m-0 p-0;
@@ -409,9 +411,6 @@ ul {
     @apply relative w-42%;
     height: 3em;
     mask-image: none;
-  }
-  .abyss img {
-    @apply w-200% max-w-none left-auto;
   }
 }
 @container dungeons (width >= 31rem) {
@@ -481,6 +480,7 @@ ul {
   }
   :root[data-short] .abyss img {
     @apply w-200% max-w-none left-auto;
+    object-position: 75% center;
   }
   :root[data-short] .caption {
     @apply items-center justify-center text-center m-0 p-0 gap-0 flex-col;
@@ -586,6 +586,7 @@ ul {
   }
   .dashboard .abyss img {
     width: 100%;
+    object-position: right center;
   }
 }
 /* In landscape the dashboard sets the layout. Its left column can cross
@@ -664,6 +665,7 @@ ul {
   }
   :root[data-short] .dashboard .abyss img {
     @apply w-200% max-w-none left-auto;
+    object-position: 75% center;
   }
   :root[data-short] .dashboard .caption {
     @apply flex-col items-start gap-0.5 m-0 p-0;
